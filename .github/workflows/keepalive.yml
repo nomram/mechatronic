@@ -1,0 +1,72 @@
+name: keepalive
+
+# Keeps the FREE-plan Supabase project from being paused for inactivity, and makes sure a failure is NOTICED.
+# Supabase pauses a free project after "too little database activity over a week". This calls public.keepalive_ping() three times a
+# day: it reads the real tables and writes one heartbeat row - the same kind of activity a user causes. Nothing here is a guarantee
+# (Supabase does not document exactly what counts); only a paid plan cannot be paused. A failed run opens a GitHub issue (you get an
+# email) and the issue closes itself when a later run succeeds.
+# Needs two repository VARIABLES (Settings > Secrets and variables > Actions > Variables): SUPABASE_URL and SUPABASE_ANON_KEY - both public values.
+# GitHub disables scheduled workflows after 60 days without a commit on a public repo: open the Actions tab now and then.
+
+on:
+  schedule:
+    - cron: '23 1,9,17 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: keepalive
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+      SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+    steps:
+      - name: Ping
+        id: ping
+        run: |
+          set +e
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then echo "state=config" >> "$GITHUB_OUTPUT"; echo "::error::Set the repository variables SUPABASE_URL and SUPABASE_ANON_KEY."; exit 1; fi
+          code=$(curl -sS -m 30 --retry 3 --retry-all-errors --retry-delay 10 -o /tmp/body -w '%{http_code}' -X POST "$SUPABASE_URL/rest/v1/rpc/keepalive_ping" \
+            -H "apikey: $SUPABASE_ANON_KEY" -H "Authorization: Bearer $SUPABASE_ANON_KEY" -H 'Content-Type: application/json' -d '{}' 2>/tmp/err)
+          rc=$?
+          if [ "$rc" = 0 ] && [ "$code" -ge 200 ] && [ "$code" -lt 300 ]; then echo "OK: $(head -c 200 /tmp/body)"; echo "state=ok" >> "$GITHUB_OUTPUT"; exit 0; fi
+          echo "Ping failed: HTTP $code, curl exit $rc, $(head -c 300 /tmp/err) $(head -c 300 /tmp/body)"
+          if [ "$rc" = 6 ]; then echo "state=paused" >> "$GITHUB_OUTPUT"; echo "::error::The project address does not resolve - it is almost certainly PAUSED. Press Restore project in the Supabase dashboard (possible for 90 days)."
+          else echo "state=error" >> "$GITHUB_OUTPUT"; echo "::error::The database answered with an error (HTTP $code). Has supabase/schema.sql been run?"; fi
+          exit 1
+
+      - name: Open or update an issue when it fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          STATE: ${{ steps.ping.outputs.state }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Keep-alive is failing"
+          case "${STATE:-}" in
+            paused) what="The project looks **paused** (its address does not resolve). Press Restore project in the Supabase dashboard - a paused project can only be restored for 90 days." ;;
+            error)  what="The database is reachable but answered with an error. Has schema.sql been run? Is the project healthy?" ;;
+            config) what="The repository variables SUPABASE_URL and SUPABASE_ANON_KEY are not set." ;;
+            *)      what="The keep-alive could not complete. Open the run for details." ;;
+          esac
+          body="$what"$'\n\n'"Run: $RUN_URL"$'\n\n'"This issue closes itself when a later run succeeds."
+          n=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
+          if [ -n "$n" ]; then gh issue comment "$n" --body "$body"; else gh issue create --title "$title" --body "$body"; fi
+
+      - name: Close the issue once it works again
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          n=$(gh issue list --state open --search 'in:title "Keep-alive is failing"' --json number --jq '.[0].number // empty')
+          if [ -n "$n" ]; then gh issue close "$n" --comment "Healthy again."; fi

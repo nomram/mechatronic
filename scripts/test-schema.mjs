@@ -1,0 +1,272 @@
+// Runs supabase/schema.sql + seed.sql in an embedded Postgres (PGlite) with Supabase-style stubs (roles, auth.uid()) and checks the security rules:
+// RLS, role escalation, the append-only hash-chained audit log, the 24 h lock, public functions, search. No live database is touched.
+//   npm run test:schema
+import { PGlite } from '@electric-sql/pglite';
+import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
+import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm';
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+
+const SCHEMA = fs.readFileSync(process.argv[2] || fileURLToPath(new URL('../supabase/schema.sql', import.meta.url)), 'utf8');
+const SEED = fs.readFileSync(fileURLToPath(new URL('../supabase/seed.sql', import.meta.url)), 'utf8');
+const db = new PGlite({ extensions: { pgcrypto, pg_trgm } });
+let pass = 0; const fails = [];
+
+const stub = `
+create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;
+create schema auth;
+create table auth.users (id uuid primary key default gen_random_uuid(), email text, raw_user_meta_data jsonb default '{}'::jsonb);
+create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
+grant usage on schema auth, public to anon, authenticated;
+grant execute on function auth.uid() to anon, authenticated;
+-- Supabase's default privileges: everything new in public is open to the API roles - the schema must close it itself
+alter default privileges in schema public grant all on tables to anon, authenticated;
+alter default privileges in schema public grant all on functions to anon, authenticated;
+`;
+await db.exec(stub);
+await db.exec(SCHEMA);
+await db.exec('grant usage on schema extensions to anon, authenticated');
+await db.exec(SCHEMA);   // second run: idempotent
+await db.exec('grant usage on schema extensions to anon, authenticated');
+if (SEED) { await db.exec(SEED); }
+
+async function as(role, uid, sql, params = []) {
+  await db.exec(`set role ${role}`);
+  await db.query(`select set_config('request.jwt.claim.sub', $1, false)`, [uid || '']);
+  try { return await db.query(sql, params); }
+  finally { await db.exec('reset role'); await db.query(`select set_config('request.jwt.claim.sub', '', false)`); }
+}
+async function ok(name, fn) { try { await fn(); pass++; console.log('ok   ' + name); } catch (e) { fails.push(name); console.log('FAIL ' + name + '\n       ' + (e.message || e).split('\n')[0]); } }
+async function denied(name, fn, re = /permission denied|row-level security|not allowed|already exists|bad action|admin only|append-only|locked|insert-only|never deleted|cannot change|last active|violates|not exist|only done/i) {
+  try { await fn(); fails.push(name); console.log('FAIL ' + name + ' (was allowed)'); } catch (e) {
+    if (re.test(String(e.message))) { pass++; console.log('ok   ' + name + '  [' + String(e.message).split('\n')[0].slice(0, 70) + ']'); }
+    else { fails.push(name); console.log('FAIL ' + name + ' (wrong error: ' + e.message + ')'); }
+  }
+}
+
+// users
+const mk = async (email) => (await db.query(`insert into auth.users (email) values ($1) returning id`, [email])).rows[0].id;
+const A = await mk('admin@test.se'), M = await mk('mech@test.se'), M2 = await mk('mech2@test.se'), P = await mk('pending@test.se');
+await db.exec(`select public.bootstrap_first_admin('admin@test.se')`);
+await ok('the seed created models, 120 service tasks, 2 templates and a workshop', async () => {
+  const c = async (s) => Number((await db.query(s)).rows[0].n);
+  assert.equal(await c('select count(*) n from public.machine_models'), 4); assert.equal(await c('select count(*) n from public.service_tasks'), 120);
+  assert.equal(await c('select count(*) n from public.service_tasks where verified'), 0); assert.equal(await c('select count(*) n from public.inspection_templates'), 2);
+  assert.equal(await c('select count(*) n from public.workshops'), 1);
+});
+await ok('bootstrap makes the first admin, once', async () => {
+  const r = await db.query(`select role from public.profiles where id=$1`, [A]); assert.equal(r.rows[0].role, 'admin');
+});
+await denied('bootstrap refuses a second time', () => db.exec(`select public.bootstrap_first_admin('mech@test.se')`));
+await ok('admin assigns mechanic roles', async () => {
+  await as('authenticated', A, `select public.admin_set_role($1, 'mechanic')`, [M]);
+  await as('authenticated', A, `select public.admin_set_role($1, 'mechanic')`, [M2]);
+  assert.equal((await db.query(`select role from public.profiles where id=$1`, [M])).rows[0].role, 'mechanic');
+});
+await denied('a mechanic cannot assign roles', () => as('authenticated', M, `select public.admin_set_role($1, 'admin')`, [P]));
+await denied('admin cannot change their own role', () => as('authenticated', A, `select public.admin_set_role($1, 'mechanic')`, [A]));
+await denied('mechanic cannot UPDATE their role directly (escalation)', () => as('authenticated', M, `update public.profiles set role='admin' where id=$1`, [M]));
+await denied('mechanic cannot UPDATE active/workshop directly', () => as('authenticated', M, `update public.profiles set active=true, workshop_id=null where id=$1`, [M]));
+await ok('mechanic can rename only themselves', async () => {
+  await as('authenticated', M, `update public.profiles set display_name='Micke' where id=$1`, [M]);
+  const r = await as('authenticated', M, `update public.profiles set display_name='x' where id=$1 returning id`, [M2]);
+  assert.equal(r.rows.length, 0);
+});
+await denied('pending user sees nothing', async () => { const r = await as('authenticated', P, `select * from public.machines`); if (r.rows.length === 0) throw new Error('permission denied (empty)'); });
+await denied('pending user cannot read the audit log / call admin things', () => as('authenticated', P, `select public.verify_audit_chain()`));
+
+// anon
+await denied('anon cannot read machines', () => as('anon', '', `select * from public.machines`));
+await denied('anon cannot read profiles', () => as('anon', '', `select * from public.profiles`));
+await denied('anon cannot read audit_log', () => as('anon', '', `select * from public.audit_log`));
+await denied('anon cannot insert calendar events', () => as('anon', '', `insert into public.calendar_events (machine_id,kind,starts_at,ends_at,created_by) values (gen_random_uuid(),'rental',now(),now()+interval '1 day',gen_random_uuid())`));
+await denied('anon cannot call create_machine', () => as('anon', '', `select public.create_machine(gen_random_uuid(),'X')`));
+await denied('anon cannot call verify_audit_chain', () => as('anon', '', `select * from public.verify_audit_chain()`));
+await denied('anon cannot call admin_set_role', () => as('anon', '', `select public.admin_set_role($1,'admin')`, [M]));
+await denied('anon cannot call import_products', () => as('anon', '', `select public.import_products('[]'::jsonb)`));
+await ok('anon can call public_machine (unknown -> null) and keepalive_ping', async () => {
+  const r = await as('anon', '', `select public.public_machine('NOPE-1') as m`); assert.equal(r.rows[0].m, null);
+  const k = await as('anon', '', `select public.keepalive_ping() as k`); assert.equal(k.rows[0].k.ok, true);
+});
+
+// machines
+const W = (await as('authenticated', A, `insert into public.workshops (name) values ('Verkstad 1') returning id`)).rows[0].id;
+await as('authenticated', A, `insert into public.machine_models (code,name,manufacturer,manual_url) values ('IC325','IC325','HÄNY','https://example.com/m.pdf') on conflict (code) do update set manual_url = excluded.manual_url`);
+await denied('mechanic cannot add a model', () => as('authenticated', M, `insert into public.machine_models (code,name) values ('ZZ1','z')`));
+let m1;
+await ok('admin creates machines with running numbers', async () => {
+  m1 = (await as('authenticated', A, `select * from public.create_machine($1,'IC325','SN1','Pump A')`, [W])).rows[0];
+  assert.equal(m1.number, 'IC325-1');
+  const m2 = (await as('authenticated', A, `select * from public.create_machine($1,'IC325','SN2')`, [W])).rows[0];
+  assert.equal(m2.number, 'IC325-2');
+});
+await denied('mechanic cannot create a machine', () => as('authenticated', M, `select public.create_machine($1,'IC325')`, [W]));
+await denied('mechanic cannot insert into machines directly', () => as('authenticated', M, `insert into public.machines (workshop_id,model_code,seq,number) values ($1,'IC325',9,'IC325-9')`, [W]));
+await denied('mechanic cannot change a machine number', () => as('authenticated', M, `update public.machines set number='IC325-77' where id=$1`, [m1.id]));
+await denied('mechanic cannot archive via UPDATE', () => as('authenticated', M, `update public.machines set archived_at=now() where id=$1`, [m1.id]));
+await ok('mechanic can write notes', async () => {
+  await as('authenticated', M, `update public.machines set notes='Läcker lite' where id=$1`, [m1.id]);
+  assert.equal((await as('authenticated', M2, `select notes from public.machines where id=$1`, [m1.id])).rows[0].notes, 'Läcker lite');
+});
+await denied('machines cannot be deleted by anyone with an API role', () => as('authenticated', A, `delete from public.machines where id=$1`, [m1.id]));
+await ok('numbers are never reused after archiving', async () => {
+  await as('authenticated', A, `select public.archive_machine($1)`, [(await db.query(`select id from public.machines where number='IC325-2'`)).rows[0].id]);
+  const m3 = (await as('authenticated', A, `select * from public.create_machine($1,'IC325')`, [W])).rows[0];
+  assert.equal(m3.number, 'IC325-3');
+});
+
+// calendar + public availability
+await ok('mechanic books a rental; the public page shows days remaining and no history', async () => {
+  await as('authenticated', M, `insert into public.calendar_events (machine_id,kind,title,starts_at,ends_at,created_by) values ($1,'rental','Hyra', now()-interval '1 day', now()+interval '6 days 12 hours', $2)`, [m1.id, M]);
+  const r = (await as('anon', '', `select public.public_machine('ic325-1') as m`)).rows[0].m;
+  assert.equal(r.availability.state, 'uthyrd'); assert.equal(r.availability.days_remaining, 7);
+  assert.equal(r.number, 'IC325-1'); assert.equal(r.manual_url, 'https://example.com/m.pdf');
+  const keys = Object.keys(r).sort().join(',');
+  assert.equal(keys, 'accessories,availability,contact,manual_url,manufacturer,model,name,number');   // no notes / serial / order number / history
+});
+await ok('chained bookings read as one busy period', async () => {
+  await as('authenticated', A, `insert into public.calendar_events (machine_id,kind,starts_at,ends_at,created_by) values ($1,'service', now()+interval '6 days', now()+interval '9 days', $2)`, [m1.id, A]);
+  const r = (await as('anon', '', `select public.public_machine('IC325-1') as m`)).rows[0].m;
+  assert.ok(r.availability.days_remaining >= 9 && r.availability.days_remaining <= 10, 'days ' + r.availability.days_remaining);
+});
+await denied('an event cannot claim another user as its creator', () => as('authenticated', M, `insert into public.calendar_events (machine_id,kind,starts_at,ends_at,created_by) values ($1,'rental',now(),now()+interval '1 day',$2)`, [m1.id, A]));
+await denied('an event must end after it starts', () => as('authenticated', M, `insert into public.calendar_events (machine_id,kind,starts_at,ends_at,created_by) values ($1,'rental',now(),now()-interval '1 day',$2)`, [m1.id, M]));
+await denied('events are not deletable', () => as('authenticated', M, `delete from public.calendar_events`));
+await ok('archived machines vanish from the public page', async () => {
+  assert.equal((await as('anon', '', `select public.public_machine('IC325-2') as m`)).rows[0].m, null);
+  const fleet = (await as('anon', '', `select public.public_fleet() as f`)).rows[0].f;
+  assert.equal(fleet.length, 2);
+});
+
+// service records are insert-only
+let rec;
+await ok('mechanic logs a service record', async () => {
+  rec = (await as('authenticated', M, `insert into public.service_records (machine_id,task,done_by) values ($1,'Bytt oljefilter',$2) returning id`, [m1.id, M])).rows[0].id;
+});
+await denied('a service record cannot be edited', () => as('authenticated', M, `update public.service_records set task='x' where id=$1`, [rec]));
+await denied('a service record cannot be edited even by a superuser-owned path', () => db.exec(`update public.service_records set task='x'`));
+await denied('a service record cannot be deleted', () => db.exec(`delete from public.service_records`));
+await denied('records cannot be forged for another mechanic', () => as('authenticated', M, `insert into public.service_records (machine_id,task,done_by) values ($1,'x',$2)`, [m1.id, A]));
+
+// audit log
+await ok('the audit chain verifies', async () => {
+  const r = (await as('authenticated', A, `select * from public.verify_audit_chain()`)).rows[0];
+  assert.equal(r.ok, true); assert.ok(Number(r.checked) > 10, 'checked ' + r.checked);
+});
+await denied('a mechanic cannot verify or read the log', () => as('authenticated', M, `select * from public.verify_audit_chain()`));
+await ok('a mechanic sees zero audit rows', async () => assert.equal((await as('authenticated', M, `select * from public.audit_log`)).rows.length, 0));
+await ok('an admin sees the audit rows', async () => assert.ok((await as('authenticated', A, `select * from public.audit_log`)).rows.length > 10));
+await denied('audit rows cannot be updated (even by the owner)', () => db.exec(`update public.audit_log set action='x' where id=1`));
+await denied('audit rows cannot be deleted (even by the owner)', () => db.exec(`delete from public.audit_log where id=1`));
+await denied('the audit log cannot be truncated', () => db.exec(`truncate public.audit_log`));
+await denied('nobody can forge an audit row through the API', () => as('authenticated', A, `insert into public.audit_log (id,ts,action,entity,prev_hash,canon,hash) values (999,now(),'x','y','','','')`));
+await ok('a client event is logged with its prefix', async () => {
+  await as('authenticated', M, `select public.log_client_event('log.copied','{"n":5}'::jsonb)`);
+  assert.equal((await db.query(`select action from public.audit_log order by id desc limit 1`)).rows[0].action, 'client.log.copied');
+});
+await denied('client events cannot choose arbitrary action names', () => as('authenticated', M, `select public.log_client_event('machines.insert')`.replace('machines.insert', 'X; drop'), []));
+await ok('tampering with a stored row is detected (backend compromise simulation)', async () => {
+  await db.exec(`alter table public.audit_log disable trigger audit_block_update_trg`);
+  await db.exec(`update public.audit_log set canon = canon || ' tampered' where id = 5`);
+  await db.exec(`alter table public.audit_log enable trigger audit_block_update_trg`);
+  const r = (await as('authenticated', A, `select * from public.verify_audit_chain()`)).rows[0];
+  assert.equal(r.ok, false); assert.equal(String(r.broken_at), '5');
+});
+
+// 24 h lock
+let tpl, insp;
+await ok('mechanic creates a template and can edit it within 24 h', async () => {
+  tpl = (await as('authenticated', M, `insert into public.inspection_templates (kind,name,items,created_by) values ('incoming','Test','["a","b"]'::jsonb,$1) returning id`, [M])).rows[0].id;
+  await as('authenticated', M2, `update public.inspection_templates set items='["a","b","c"]'::jsonb where id=$1`, [tpl]);
+});
+await ok('after 24 h the template is set like concrete', async () => {
+  await db.exec(`update public.inspection_templates set created_at = now() - interval '25 hours' where id = '${tpl}'`);
+  await denied('  ...edit items', () => as('authenticated', M, `update public.inspection_templates set items='["z"]'::jsonb where id=$1`, [tpl]));
+  await denied('  ...rename', () => as('authenticated', A, `update public.inspection_templates set name='Nytt' where id=$1`, [tpl]));
+  await denied('  ...delete', () => db.exec(`delete from public.inspection_templates`));
+});
+await ok('inspection starts from a template, items can be ticked and unticked', async () => {
+  const t2 = (await as('authenticated', A, `insert into public.inspection_templates (kind,name,items,created_by) values ('predelivery','Före','["Provkörning","Trycktest"]'::jsonb,$1) returning id`, [A])).rows[0].id;
+  insp = (await as('authenticated', M, `select public.start_inspection($1,$2) as i`, [m1.id, t2])).rows[0].i;
+  const items = (await as('authenticated', M, `select * from public.inspection_items where inspection_id=$1 order by position`, [insp])).rows;
+  assert.equal(items.length, 2); assert.equal(items[0].label, 'Provkörning');
+  await as('authenticated', M, `update public.inspection_items set done=true, note='ok' where id=$1`, [items[0].id]);
+  let r = (await db.query(`select done, done_by from public.inspection_items where id=$1`, [items[0].id])).rows[0];
+  assert.equal(r.done, true); assert.equal(r.done_by, M);
+  await as('authenticated', M, `update public.inspection_items set done=false where id=$1`, [items[0].id]);
+  r = (await db.query(`select done, done_by from public.inspection_items where id=$1`, [items[0].id])).rows[0];
+  assert.equal(r.done, false); assert.equal(r.done_by, null);
+});
+await denied('inspection item label cannot be rewritten', async () => {
+  const id = (await db.query(`select id from public.inspection_items where inspection_id='${insp}' limit 1`)).rows[0].id;
+  await as('authenticated', M, `update public.inspection_items set label='annat' where id=$1`, [id]);
+});
+await ok('after 24 h the inspection is locked', async () => {
+  await db.exec(`update public.inspections set created_at = now() - interval '25 hours' where id = '${insp}'`);
+  const id = (await db.query(`select id from public.inspection_items where inspection_id='${insp}' limit 1`)).rows[0].id;
+  await denied('  ...tick an item', () => as('authenticated', M, `update public.inspection_items set done=true where id=$1`, [id]));
+  await denied('  ...complete the inspection', () => as('authenticated', M, `update public.inspections set status='done' where id=$1`, [insp]));
+});
+
+// products + search
+await ok('admin imports products; mechanic cannot', async () => {
+  const rows = JSON.stringify([
+    { manufacturer: 'HÄNY', part_number: '714.842', name_sv: 'Kolvtätning 80 mm', name_en: 'Piston seal 80 mm' },
+    { manufacturer: 'HÄNY', part_number: '714.900', name_sv: 'O-ring 50x3', name_en: 'O-ring 50x3' },
+    { manufacturer: 'HÄNY', part_number: '221.100', name_sv: 'Hydraulolja HLP 46', name_en: 'Hydraulic oil' },
+    { manufacturer: 'HÄNY', part_number: '', name_sv: 'tomt' },
+  ]);
+  const r = (await as('authenticated', A, `select public.import_products($1::jsonb) as r`, [rows])).rows[0].r;
+  assert.deepEqual(r, { inserted: 3, updated: 0, skipped: 1 });
+  const again = (await as('authenticated', A, `select public.import_products($1::jsonb) as r`, [rows])).rows[0].r;
+  assert.equal(again.updated, 3);
+});
+await denied('mechanic cannot import products', () => as('authenticated', M, `select public.import_products('[]'::jsonb)`));
+await denied('mechanic cannot write products directly', () => as('authenticated', M, `insert into public.products (part_number) values ('x')`));
+await ok('search: exact part number however typed, similar, and "did you mean"', async () => {
+  for (const q of ['714.842', '714 842', '714-842', '714842']) {
+    const r = (await as('authenticated', M, `select * from public.search_products($1)`, [q])).rows;
+    assert.equal(r[0].part_number, '714.842', q); assert.equal(r[0].exact, true);
+  }
+  const names = (await as('authenticated', M, `select * from public.search_products('o-ring')`)).rows;
+  assert.equal(names[0].part_number, '714.900');
+  const typo = (await as('authenticated', M, `select * from public.search_products('kolvtatning')`)).rows;
+  assert.ok(typo.length >= 1 && typo[0].part_number === '714.842' && typo[0].exact === false, JSON.stringify(typo));
+  assert.equal((await as('authenticated', M, `select public.suggest_query('hydrulolja') as s`)).rows[0].s, 'hydraulolja');
+  assert.equal((await as('authenticated', M, `select public.suggest_query('hydraulolja') as s`)).rows[0].s, '');
+});
+
+// settings / subscriptions / login tables
+await denied('mechanic cannot read settings', async () => { const r = await as('authenticated', M, `select * from public.settings`); if (!r.rows.length) throw new Error('permission denied (empty)'); });
+await denied('mechanic cannot change settings', async () => { const r = await as('authenticated', M, `update public.settings set value='"x"' where key='contact_name' returning key`); if (!r.rows.length) throw new Error('permission denied (no rows)'); });
+await ok('admin can set the contact; the public page shows it', async () => {
+  await as('authenticated', A, `update public.settings set value='"Anna"' where key='contact_name'`);
+  assert.equal((await as('anon', '', `select public.public_contact() as c`)).rows[0].c.name, 'Anna');
+});
+await denied('nobody with an API role can touch login_attempts', () => as('authenticated', A, `select * from public.login_attempts`));
+await denied('nobody with an API role can touch used_nonces', () => as('anon', '', `insert into public.used_nonces (nonce) values ('x')`));
+await denied('nobody with an API role can read subscriptions as a mechanic', async () => { const r = await as('authenticated', M, `select * from public.subscriptions`); if (!r.rows.length) throw new Error('permission denied (empty)'); });
+
+// last admin protection
+await ok('the last active admin cannot be demoted', async () => {
+  await as('authenticated', A, `select public.admin_set_role($1, 'admin')`, [M2]);       // a second admin
+  await as('authenticated', M2, `select public.admin_set_role($1, 'mechanic')`, [A]);    // demote A: fine, M2 remains
+  await denied('  ...the only admin left cannot demote or disable themselves', () => as('authenticated', M2, `select public.admin_set_role($1, 'mechanic')`, [M2]));
+});
+
+// mirror_reader: the read-only role for the backup job
+await db.exec('create role mirror_reader nologin'); await db.exec('select public.apply_mirror_grants()');
+await ok('mirror_reader can read the log and the tables', async () => {
+  assert.ok(Number((await as('mirror_reader', '', 'select count(*) n from public.audit_log')).rows[0].n) > 0);
+  assert.ok(Number((await as('mirror_reader', '', 'select count(*) n from public.machines')).rows[0].n) >= 0);
+});
+await denied('mirror_reader cannot write', () => as('mirror_reader', '', "update public.machines set notes = 'x'"));
+await denied('mirror_reader cannot delete', () => as('mirror_reader', '', 'delete from public.audit_log'));
+await denied('mirror_reader cannot read login_attempts', () => as('mirror_reader', '', 'select * from public.login_attempts'));
+await denied('mirror_reader cannot call admin functions', () => as('mirror_reader', '', 'select * from public.verify_audit_chain()'));
+
+
+
+console.log(`\n${pass} passed, ${fails.length} failed`);
+if (fails.length) { console.log('FAILED:\n - ' + fails.join('\n - ')); process.exit(1); }

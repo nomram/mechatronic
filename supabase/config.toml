@@ -1,0 +1,13 @@
+# Supabase CLI configuration for the functions (the project itself is configured in the dashboard).
+# fleet-mail also answers plain GET links from emails (confirm / unsubscribe), which carry no login, so its JWT check is off;
+# it checks the staff token itself for every action that needs one. login-gate is called before anyone has logged in with only
+# the public anon key, so it keeps the default check.
+
+[functions.fleet-mail]
+verify_jwt = false
+
+[functions.login-gate]
+verify_jwt = true
+
+[functions.admin-users]
+verify_jwt = true

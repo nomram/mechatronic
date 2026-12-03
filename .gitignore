@@ -1,0 +1,7 @@
+# local-only: never committed
+/private/
+/.claude/
+node_modules/
+*.local
+.env
+.env.*

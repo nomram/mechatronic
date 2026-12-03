@@ -1,0 +1,26 @@
+name: test
+
+# Runs every test on every push and pull request: the pure modules, the shared server logic, the database schema in an embedded
+# Postgres (RLS, privilege escalation, the append-only log, the 24 h lock), the audit query, and the backup mirror.
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run test:schema
+      - run: npm run test:audit
+      - run: node --test "scripts/tests/*.test.mjs"

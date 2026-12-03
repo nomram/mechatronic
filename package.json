@@ -1,0 +1,20 @@
+{
+  "name": "maskinpark",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Maskinpark - service, besiktning och tillgänglighet för maskinparken",
+  "scripts": {
+    "test": "node --test \"modules/tests/*.test.js\" \"supabase/functions/_shared/*.test.js\" \"scripts/tests/*.test.mjs\"",
+    "serve": "node scripts/serve.mjs",
+    "test:schema": "node scripts/test-schema.mjs",
+    "test:audit": "node scripts/audit-check.mjs"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "pg": "^8.23.1"
+  }
+}

@@ -1,0 +1,133 @@
+// Kalender: a Google-Calendar-like month and week view of every machine's rentals, services and reservations, with Swedish
+// red days. Drag over days (month) or over hours (week) to pick an approximate time, then fine-tune the exact start and
+// end in the dialog. Mechanics and admins can both book; nothing is ever deleted (bookings are cancelled).
+import { html, raw, delegate, $, $$ } from '../util.js';
+import { icon } from '../ui.js';
+import { openEventDialog } from './event-dialog.js';
+import { monthGrid, weekDays, monthName, normalizeRange, eventOnDay, todayStockholm, stockholmToIso, isoToStockholm, prettyDate } from '../../modules/calendar-range.js';
+import { addDays, dayInfo, isoWeek } from '../../modules/holidays-se.js';
+
+const state = { view: 'month', anchor: null, machine: '' };   // survives re-renders (after saving a booking)
+const KIND = { rental: 'Uthyrning', service: 'Service', reserved: 'Reserverad' };
+const WD = ['mån', 'tis', 'ons', 'tor', 'fre', 'lör', 'sön'];
+const HOUR_PX = 40;
+
+export async function render(ctx) {
+  const { api } = ctx;
+  if (!state.anchor) state.anchor = todayStockholm();
+  const today = todayStockholm();
+  const [y, mo] = state.anchor.split('-').map(Number);
+  const weeks = monthGrid(y, mo);
+  const days7 = weekDays(state.anchor);
+  const first = state.view === 'month' ? weeks[0][0] : days7[0];
+  const last = state.view === 'month' ? weeks[weeks.length - 1][6] : days7[6];
+  const [machines, events] = await Promise.all([api.machines.list(), api.events.list({ from: stockholmToIso(addDays(first, -1), '00:00'), to: stockholmToIso(addDays(last, 2), '00:00') })]);
+  const evs = events.filter((e) => !state.machine || e.machine_id === state.machine);
+  const byId = new Map(events.map((e) => [e.id, e]));
+
+  const title = state.view === 'month' ? `${monthName(mo)} ${y}` : `Vecka ${isoWeek(state.anchor)} · ${prettyDate(days7[0])} – ${prettyDate(days7[6], { year: true })}`;
+  const evChip = (e, extra = '') => html`<span class="ev ${e.kind} ${e.cancelled_at ? 'cancelled' : ''}" data-act="ev" data-id="${e.id}" title="${KIND[e.kind]} · ${e.machine_number}${e.title ? ' · ' + e.title : ''}" ${raw(extra)}>${e.machine_number}${e.title ? ' ' + e.title : ''}</span>`;
+
+  const monthHtml = html`<div class="month" id="grid">
+    <div class="dow"></div>${WD.map((d, i) => html`<div class="dow" style="${i === 6 ? 'color:var(--danger)' : ''}">${d}</div>`)}
+    ${weeks.map((w) => html`<div class="wk">${isoWeek(w[0])}</div>${w.map((d) => {
+      const info = dayInfo(d); const list = evs.filter((e) => eventOnDay(e, d) && !e.cancelled_at);
+      return html`<div class="day ${d.slice(5, 7) !== String(mo).padStart(2, '0') ? 'other' : ''} ${info.red ? 'red' : ''} ${d === today ? 'today' : ''}" data-d="${d}">
+        <span class="dn">${Number(d.slice(8))}</span>${info.name ? html`<span class="hol ${info.kind === 'eve' ? 'eve' : ''}">${info.name}</span>` : ''}
+        ${list.slice(0, 3).map((e) => evChip(e))}${list.length > 3 ? html`<span class="muted" style="font-size:11px;margin-left:6px">+${list.length - 3} till</span>` : ''}</div>`;
+    })}`)}
+  </div>`;
+
+  const dayMs = (d) => new Date(stockholmToIso(d, '00:00')).getTime();
+  const weekHtml = html`<div class="scroll-x"><div class="week" id="grid">
+    <div class="colh"></div>${days7.map((d) => { const i = dayInfo(d); return html`<div class="colh ${i.red ? 'red' : ''}"><div class="muted ${i.red ? '' : ''}" style="${i.red ? 'color:var(--danger)' : ''}">${WD[(i.weekday + 6) % 7]}</div>
+      <div class="dn" style="${d === today ? 'background:var(--primary);color:var(--primary-ink)' : i.red ? 'color:var(--danger)' : ''}">${Number(d.slice(8))}</div>${i.name ? html`<div class="hol ${i.kind === 'eve' ? 'eve' : ''}" style="font-size:10px;color:${i.kind === 'eve' ? 'var(--muted)' : 'var(--danger)'}">${i.name}</div>` : ''}</div>`; })}
+    <div class="hours" id="hours">${Array.from({ length: 24 }, (_, h) => html`<div>${String(h).padStart(2, '0')}:00</div>`)}</div>
+    ${days7.map((d) => {
+      const i = dayInfo(d); const s0 = dayMs(d); const s1 = dayMs(addDays(d, 1));
+      const list = evs.filter((e) => eventOnDay(e, d) && !e.cancelled_at);
+      // overlapping bookings share the column side by side (greedy lanes) instead of covering each other
+      const laneOf = new Map(); const ends = [];
+      list.slice().sort((a, b) => new Date(a.starts_at) - new Date(b.starts_at)).forEach((e) => {
+        const s = new Date(e.starts_at).getTime(); let i = ends.findIndex((x) => x <= s);
+        if (i < 0) { i = ends.length; ends.push(0); }
+        ends[i] = new Date(e.ends_at).getTime(); laneOf.set(e.id, i);
+      });
+      const lanes = Math.max(1, ends.length);
+      return html`<div class="col ${i.red ? 'red' : ''}" data-d="${d}" style="height:${24 * HOUR_PX}px">
+        ${Array.from({ length: 24 }, () => html`<div class="slot"></div>`)}
+        ${list.map((e) => {
+          const s = Math.max(new Date(e.starts_at).getTime(), s0); const en = Math.min(new Date(e.ends_at).getTime(), s1);
+          const top = ((s - s0) / 3600000) * HOUR_PX; const h = Math.max(18, ((en - s) / 3600000) * HOUR_PX - 2);
+          const lane = laneOf.get(e.id) || 0;
+          return evChip(e, `style="top:${top}px;height:${h}px;left:calc(${(lane * 100) / lanes}% + 2px);width:calc(${100 / lanes}% - 4px);right:auto"`);
+        })}</div>`;
+    })}
+  </div></div>`;
+
+  return {
+    title: 'Kalender',
+    html: html`<div class="stack">
+      <div class="cal-head">
+        <h1 style="margin-right:8px">Kalender</h1>
+        <button class="btn" data-act="today">Idag</button>
+        <button class="icon-btn" data-act="prev" aria-label="Föregående">${icon('prev')}</button><button class="icon-btn" data-act="next" aria-label="Nästa">${icon('next')}</button>
+        <h2>${title}</h2><span class="grow"></span>
+        <label class="field" style="min-width:170px"><span class="sr">Maskin</span><select id="mf"><option value="">Alla maskiner</option>${machines.map((m) => html`<option value="${m.id}" ${m.id === state.machine ? 'selected' : ''}>${m.number}</option>`)}</select></label>
+        <div class="seg"><button data-act="view" data-v="month" aria-pressed="${state.view === 'month'}">Månad</button><button data-act="view" data-v="week" aria-pressed="${state.view === 'week'}">Vecka</button></div>
+      </div>
+      <div class="legend"><span><i style="background:var(--rental)"></i>Uthyrning</span><span><i style="background:var(--service)"></i>Service</span><span><i style="background:var(--reserved)"></i>Reserverad</span><span style="color:var(--danger)"><i style="background:var(--danger)"></i>Röd dag / helgdag</span><span>Dra över dagar eller timmar för att boka</span></div>
+      ${state.view === 'month' ? monthHtml : weekHtml}
+      <button class="fab" data-act="new">${icon('add')} Ny bokning</button>
+    </div>`,
+    mount(root) {
+      const reload = () => ctx.refresh();
+      const step = (n) => { state.anchor = state.view === 'month' ? (() => { const d = new Date(Date.UTC(y, mo - 1 + n, 1)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-01`; })() : addDays(state.anchor, 7 * n); reload(); };
+      const book = async (range) => { if (await openEventDialog({ api, machines, machineId: state.machine, range })) reload(); };
+      delegate(root, {
+        today: () => { state.anchor = todayStockholm(); reload(); },
+        prev: () => step(-1), next: () => step(1),
+        view: (el) => { state.view = el.dataset.v; reload(); },
+        new: () => book(null),
+        ev: async (el, e) => { e.stopPropagation(); const ev = byId.get(el.dataset.id); if (await openEventDialog({ api, machines, event: ev })) reload(); },
+      });
+      $('#mf', root).addEventListener('change', (e) => { state.machine = e.target.value; reload(); });
+
+      const grid = $('#grid', root);
+      if (state.view === 'month') {
+        let from = null; let to = null; let down = false; let moved = false;
+        const paint = () => { $$('.day', grid).forEach((c) => { const d = c.dataset.d; const r = from && normalizeRange(from, to || from); c.classList.toggle('sel', !!r && d >= r.start && d <= r.end); }); };
+        const dayAt = (x, y2) => { const el = document.elementFromPoint(x, y2); const c = el && el.closest('.day'); return c ? c.dataset.d : null; };
+        grid.addEventListener('pointerdown', (e) => { if (e.target.closest('.ev')) return; const d = dayAt(e.clientX, e.clientY); if (!d) return; down = true; moved = false; from = d; to = d; paint(); });
+        grid.addEventListener('pointermove', (e) => { if (!down) return; const d = dayAt(e.clientX, e.clientY); if (d && d !== to) { to = d; moved = true; paint(); } });
+        const up = () => { if (!down) return; down = false; const r = normalizeRange(from, to || from); from = null; to = null; paint(); book({ start: r.start, end: r.end }); };
+        grid.addEventListener('pointerup', up);
+        grid.addEventListener('pointercancel', () => { down = false; from = to = null; paint(); });
+      } else {
+        const wrap = grid.parentElement; wrap.style.maxHeight = '68vh'; wrap.style.overflowY = 'auto';
+        wrap.scrollTop = 7 * HOUR_PX;
+        let col = null; let y0 = 0; let y1 = 0; let box = null;
+        const snap = (py) => Math.min(24 * 60, Math.max(0, Math.round(((py / HOUR_PX) * 60) / 30) * 30));
+        const mm = (min) => `${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+        const draw = () => {
+          if (!box) { box = document.createElement('div'); box.className = 'sel'; col.appendChild(box); }
+          const a = Math.min(y0, y1); const b = Math.max(y0, y1, a + 30);
+          box.style.top = `${(a / 60) * HOUR_PX}px`; box.style.height = `${((b - a) / 60) * HOUR_PX}px`;
+        };
+        grid.addEventListener('pointerdown', (e) => {
+          if (e.target.closest('.ev')) return;
+          const c = e.target.closest('.col'); if (!c) return;
+          col = c; const rect = c.getBoundingClientRect(); y0 = y1 = snap(e.clientY - rect.top); draw(); c.setPointerCapture(e.pointerId);
+        });
+        grid.addEventListener('pointermove', (e) => { if (!col) return; const rect = col.getBoundingClientRect(); y1 = snap(e.clientY - rect.top); draw(); });
+        grid.addEventListener('pointerup', () => {
+          if (!col) return;
+          const d = col.dataset.d; const a = Math.min(y0, y1); const b = Math.max(y0, y1, a + 60);
+          if (box) box.remove(); box = null; col = null;
+          book({ start: d, end: d, startTime: mm(a), endTime: b >= 24 * 60 ? '23:59' : mm(b) });
+        });
+        grid.addEventListener('pointercancel', () => { if (box) box.remove(); box = null; col = null; });
+      }
+    },
+  };
+}

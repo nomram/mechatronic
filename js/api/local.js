@@ -1,0 +1,385 @@
+// LOCAL (demo) backend: the same interface as the Supabase backend, stored in this browser's localStorage. It lets the
+// whole app be used - and tested - with no database and no accounts anywhere. It is selected automatically when
+// js/config.js has no Supabase URL, and the app says so on every screen ("Demoläge").
+//
+// It is NOT secure storage (anything in localStorage is readable by whoever uses this browser) and its demo accounts
+// have a published password: never put real data in it. It exists so the app can be built, shown and tried before the
+// real backend is connected. It deliberately reuses the real rules: the same lockout / drag-verify code as the Edge
+// Function, the same 24 h lock, the same hash-chained log (verifiable with modules/hash-chain.js).
+
+import { ApiError } from './errors.js';
+import { uid, clone, sleep } from '../util.js';
+import { cleanText } from '../../modules/sanitize.js';
+import { parseMachineNumber, nextMachineNumber, normalizeModelCode, isValidModelCode } from '../../modules/machine-number.js';
+import { availability, toApiShape } from '../../modules/availability.js';
+import { isLocked, DEFAULT_TEMPLATES } from '../../modules/checklist.js';
+import { nextLink, verifyChain, GENESIS } from '../../modules/hash-chain.js';
+import { searchProducts } from '../../modules/search.js';
+import { SERVICE_TEMPLATES, SEED_MODELS } from '../../modules/seed-service.js';
+import { decide } from '../../supabase/functions/_shared/lockout.js';
+import { looksHuman } from '../../supabase/functions/_shared/drag-verify.js';
+
+const KEY = 'mp_local_v1';
+const SESSION_KEY = 'mp_local_session';
+const day = 86400000;
+const iso = (ms) => new Date(ms).toISOString();
+
+function seed() {
+  const t = Date.now();
+  const W = uid();
+  const users = [
+    { id: uid(), email: 'admin@demo.local', password: 'demo', display_name: 'Demo Admin', role: 'admin', active: true, created_at: iso(t) },
+    { id: uid(), email: 'mekaniker@demo.local', password: 'demo', display_name: 'Demo Mekaniker', role: 'mechanic', active: true, created_at: iso(t) },
+  ];
+  const models = SEED_MODELS.map((m) => ({ code: m.code, name: m.name, manufacturer: m.manufacturer, manual_url: '', notes: '', created_at: iso(t) }));
+  const tasks = SERVICE_TEMPLATES.flatMap((tpl) => tpl.tasks.map((x) => ({
+    id: uid(), model_code: tpl.model, task: x.task, kind: x.kind, every_days: x.days, every_months: x.months,
+    every_hours: x.hours, manual: x.manual || '', page: x.page ?? null, verified: false, archived_at: null, created_at: iso(t),
+  })));
+  const templates = DEFAULT_TEMPLATES.map((d) => ({ id: uid(), kind: d.kind, name: d.name, items: [...d.items], created_by: users[0].id, created_at: iso(t), archived_at: null }));
+  const mk = (model, seq, name, serial, extra = {}) => ({
+    id: uid(), workshop_id: W, model_code: model, seq, number: `${model}-${seq}`, name, serial, order_number: '', notes: '', accessories: [],
+    assigned_to: null, archived_at: null, created_at: iso(t), ...extra,
+  });
+  const machines = [
+    mk('IC325', 1, 'Demo-pump A', 'DEMO-0001', { accessories: ['Datalogger DPV-H'] }),
+    mk('IC325', 2, 'Demo-pump B', 'DEMO-0002'),
+    mk('IC310', 1, 'Demo-pump C', 'DEMO-0003', { notes: 'Demodata - ersätt med riktiga maskiner.' }),
+    mk('IC650-710', 1, 'Demo-pump D', 'DEMO-0004'),
+  ];
+  const ev = (m, kind, fromD, toD, title) => ({ id: uid(), machine_id: m.id, kind, title, note: '', starts_at: iso(t + fromD * day), ends_at: iso(t + toD * day), all_day: false, created_by: users[1].id, created_at: iso(t), cancelled_at: null });
+  const events = [ev(machines[0], 'rental', -3, 6.5, 'Hyra'), ev(machines[1], 'service', -1, 2, 'Service'), ev(machines[2], 'reserved', 10, 14, 'Bokad')];
+  const products = [
+    ['714.842', 'Kolvtätning 80 mm', 'Piston seal 80 mm'], ['714.900', 'O-ring 50x3', 'O-ring 50x3'], ['221.100', 'Hydraulolja HLP 46 (20 l)', 'Hydraulic oil HLP 46'],
+    ['221.250', 'Oljefilterpatron', 'Oil filter cartridge'], ['330.015', 'Fettpatron 400 g', 'Grease cartridge 400 g'], ['330.020', 'Luftfilterpatron', 'Air filter cartridge'],
+    ['415.007', 'Ventilkula 38 mm', 'Valve ball 38 mm'], ['415.010', 'Ventilsäte', 'Valve seat'],
+  ].map(([p, sv, en]) => ({ id: uid(), manufacturer: 'DEMO', part_number: p, btk: '', name_sv: sv, name_en: en, alt_numbers: '', comments: 'Demodata', link: '', archived_at: null }));
+  return {
+    v: 1, users, workshops: [{ id: W, name: 'Verkstad 1', created_at: iso(t), archived_at: null }], models, machines, events, tasks, records: [], templates,
+    inspections: [], items: [], products, audit: [], attempts: [], subs: [],
+    settings: { contact_name: 'Demokontakt', contact_phone: '070-000 00 00', contact_email: 'kontakt@example.com', allowed_countries: ['SE', 'NO'], sms_gateways: [] },
+  };
+}
+
+let db;
+const load = () => {
+  try { const raw = localStorage.getItem(KEY); if (raw) { const d = JSON.parse(raw); if (d && d.v === 1) return d; } } catch { /* corrupt or blocked: start fresh */ }
+  return seed();
+};
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { /* storage full or blocked: keep working in memory */ } };
+
+let me = null;
+const listeners = new Set();
+const emit = () => listeners.forEach((f) => f(me));
+
+async function audit(action, entity, entityId, details = {}) {
+  const prev = db.audit.length ? db.audit[db.audit.length - 1] : null;
+  const id = (prev ? prev.id : 0) + 1;
+  const ts = new Date().toISOString().replace('Z', '000Z');
+  const canon = [String(id), ts, me?.id || '', me?.email || 'system', action, entity, entityId || '', JSON.stringify(details)].join('\n');
+  const prev_hash = prev ? prev.hash : GENESIS;
+  db.audit.push({ id, ts, actor: me?.id || null, actor_email: me?.email || 'system', action, entity, entity_id: entityId || null, details, prev_hash, canon, hash: await nextLink(prev_hash, canon) });
+  save();
+}
+
+const needStaff = () => { if (!me || !me.active || !['mechanic', 'admin'].includes(me.role)) throw new ApiError('forbidden', 'Du har inte behörighet till det här.'); };
+const needAdmin = () => { if (!me || !me.active || me.role !== 'admin') throw new ApiError('forbidden', 'Det här kräver administratörsrättigheter.'); };
+const pub = (u) => (u ? { id: u.id, email: u.email, display_name: u.display_name, role: u.role, active: u.active } : null);
+const eventsOf = (machineId) => db.events.filter((e) => e.machine_id === machineId && !e.cancelled_at);
+function avail(machineId) {
+  return toApiShape(availability(eventsOf(machineId), new Date()));
+}
+const contact = () => ({ name: db.settings.contact_name, phone: db.settings.contact_phone, email: db.settings.contact_email });
+
+export function createLocalApi() {
+  db = load();
+  // restore a remembered session
+  try {
+    const id = localStorage.getItem(SESSION_KEY) || sessionStorage.getItem(SESSION_KEY);
+    me = pub(db.users.find((u) => u.id === id && u.active)) || null;
+  } catch { me = null; }
+
+  const api = {
+    mode: 'local',
+    label: 'Demoläge: data sparas bara i den här webbläsaren och är inte säker.',
+
+    auth: {
+      async init() { return me; },
+      user: () => me,
+      onChange(cb) { listeners.add(cb); return () => listeners.delete(cb); },
+      async status(email) {
+        const key = 'e:' + String(email || '').trim().toLowerCase();
+        const d = decide(db.attempts.filter((a) => a.key === key).map((a) => ({ at: a.at, ok: a.ok })));
+        return { needsSlider: d.needsSlider, locked: d.locked, retryAfterSec: Math.ceil(d.retryAfterMs / 1000), challenge: d.needsSlider ? uid() : null };
+      },
+      async login({ email, password, remember, trace }) {
+        const key = 'e:' + String(email || '').trim().toLowerCase();
+        const d = decide(db.attempts.filter((a) => a.key === key).map((a) => ({ at: a.at, ok: a.ok })));
+        if (d.locked) throw new ApiError('locked', 'För många försök. Vänta en stund och försök igen.', { retryAfterSec: Math.ceil(d.retryAfterMs / 1000) });
+        if (d.needsSlider && !looksHuman(trace).ok) throw new ApiError('slider', 'Dra reglaget för att visa att du är människa.', { challenge: uid() });
+        await sleep(d.delayMs);
+        const u = db.users.find((x) => x.email.toLowerCase() === String(email || '').trim().toLowerCase());
+        if (!u || u.password !== password) {
+          db.attempts.push({ key, ok: false, at: Date.now() }); save();
+          me = null; await audit('login.failed', 'login', null, { fails: d.fails + 1 });
+          const next = decide(db.attempts.filter((a) => a.key === key).map((a) => ({ at: a.at, ok: a.ok })));
+          throw new ApiError('invalid', 'Fel e-post eller lösenord.', { needsSlider: next.needsSlider, challenge: next.needsSlider ? uid() : null });
+        }
+        if (!u.active) throw new ApiError('inactive', 'Kontot är inaktiverat. Kontakta en administratör.');
+        db.attempts.push({ key, ok: true, at: Date.now() }); save();
+        me = pub(u);
+        try { localStorage.removeItem(SESSION_KEY); sessionStorage.removeItem(SESSION_KEY); (remember ? localStorage : sessionStorage).setItem(SESSION_KEY, u.id); } catch { /* not remembered */ }
+        await audit('login.ok', 'login', u.id, {});
+        emit();
+        return me;
+      },
+      async logout() { me = null; try { localStorage.removeItem(SESSION_KEY); sessionStorage.removeItem(SESSION_KEY); } catch { /* nothing to clear */ } emit(); },
+      async reset() { return true; },                                   // demo mode sends no mail
+      async setPassword(pw) { needStaff(); const u = db.users.find((x) => x.id === me.id); if (String(pw).length < 8) throw new ApiError('invalid', 'Minst 8 tecken.'); u.password = pw; save(); },
+    },
+
+    async checkCountry() { return { allowed: true, country: 'SE' }; },
+
+    public: {
+      async machine(number) {
+        const n = cleanText(number, { max: 40 }).toUpperCase();
+        const m = db.machines.find((x) => x.number === n && !x.archived_at);
+        if (!m) return null;
+        const mo = db.models.find((x) => x.code === m.model_code);
+        return { number: m.number, name: m.name, model: mo ? mo.name : m.model_code, manufacturer: mo ? mo.manufacturer : '', manual_url: mo ? mo.manual_url || null : null,
+          accessories: m.accessories, availability: avail(m.id), contact: contact() };
+      },
+      async fleet() {
+        return db.machines.filter((m) => !m.archived_at).sort((a, b) => a.model_code.localeCompare(b.model_code) || a.seq - b.seq)
+          .map((m) => ({ number: m.number, name: m.name, model: m.model_code, availability: avail(m.id) }));
+      },
+      async contact() { return contact(); },
+    },
+
+    machines: {
+      async list({ includeArchived = false } = {}) {
+        needStaff();
+        return db.machines.filter((m) => includeArchived || !m.archived_at).map((m) => ({ ...clone(m), availability: avail(m.id), model_name: (db.models.find((x) => x.code === m.model_code) || {}).name || m.model_code,
+          workshop_name: (db.workshops.find((w) => w.id === m.workshop_id) || {}).name || '' }));
+      },
+      async get(number) {
+        needStaff();
+        const m = db.machines.find((x) => x.number === String(number).toUpperCase());
+        if (!m) return null;
+        const mo = db.models.find((x) => x.code === m.model_code);
+        return { ...clone(m), model: mo ? clone(mo) : null, availability: avail(m.id), workshop_name: (db.workshops.find((w) => w.id === m.workshop_id) || {}).name || '',
+          assigned_name: (db.users.find((u) => u.id === m.assigned_to) || {}).display_name || '' };
+      },
+      async create(p) {
+        needAdmin();
+        const model = normalizeModelCode(p.model_code);
+        if (!isValidModelCode(model) || !db.models.find((m) => m.code === model)) throw new ApiError('invalid', 'Välj en giltig modell.');
+        const number = p.number ? String(p.number).toUpperCase() : nextMachineNumber(model, db.machines.map((m) => m.number));
+        const parsed = parseMachineNumber(number);
+        if (!parsed || parsed.model !== model) throw new ApiError('invalid', 'Ogiltigt maskinnummer.');
+        if (db.machines.some((m) => m.number === number)) throw new ApiError('conflict', 'Det numret finns redan.');
+        const m = { id: uid(), workshop_id: p.workshop_id || db.workshops[0].id, model_code: model, seq: parsed.seq, number, name: cleanText(p.name, { max: 80 }), serial: cleanText(p.serial, { max: 80 }),
+          order_number: cleanText(p.order_number, { max: 80 }), notes: cleanText(p.notes, { max: 4000, multiline: true }), accessories: (p.accessories || []).map((a) => cleanText(a, { max: 60 })).filter(Boolean).slice(0, 20),
+          assigned_to: null, archived_at: null, created_at: new Date().toISOString() };
+        db.machines.push(m); await audit('insert', 'machines', m.id, { new: m }); return clone(m);
+      },
+      async update(id, patch) {
+        needStaff();
+        const m = db.machines.find((x) => x.id === id); if (!m) throw new ApiError('notfound', 'Maskinen finns inte.');
+        const allowed = { name: 80, serial: 80, order_number: 80, notes: 4000 };
+        const changes = {};
+        for (const [k, max] of Object.entries(allowed)) if (k in patch) { const v = cleanText(patch[k], { max, multiline: k === 'notes' }); if (v !== m[k]) { changes[k] = { from: m[k], to: v }; m[k] = v; } }
+        if ('accessories' in patch) { m.accessories = patch.accessories.map((a) => cleanText(a, { max: 60 })).filter(Boolean).slice(0, 20); changes.accessories = { to: m.accessories }; }
+        if ('assigned_to' in patch) { m.assigned_to = patch.assigned_to || null; changes.assigned_to = { to: m.assigned_to }; }
+        if (Object.keys(changes).length) await audit('update', 'machines', id, { changes });
+        save();
+      },
+      async archive(id, on = true) {
+        needAdmin();
+        const m = db.machines.find((x) => x.id === id); if (!m) return;
+        m.archived_at = on ? (m.archived_at || new Date().toISOString()) : null;
+        await audit('update', 'machines', id, { changes: { archived_at: { to: m.archived_at } } });
+      },
+    },
+
+    models: {
+      async list() { needStaff(); return clone(db.models); },
+      async save(p) {
+        needAdmin();
+        const code = normalizeModelCode(p.code);
+        if (!isValidModelCode(code)) throw new ApiError('invalid', 'Ogiltig modellkod.');
+        const url = p.manual_url ? String(p.manual_url).trim() : '';
+        if (url && !/^https?:\/\//i.test(url)) throw new ApiError('invalid', 'Manuallänken måste börja med http:// eller https://');
+        let m = db.models.find((x) => x.code === code);
+        const row = { code, name: cleanText(p.name, { max: 80 }) || code, manufacturer: cleanText(p.manufacturer, { max: 80 }), manual_url: url, notes: cleanText(p.notes, { max: 2000, multiline: true }) };
+        if (m) Object.assign(m, row); else { m = { ...row, created_at: new Date().toISOString() }; db.models.push(m); }
+        await audit(m ? 'update' : 'insert', 'machine_models', code, { new: row });
+      },
+    },
+
+    workshops: {
+      async list() { needStaff(); return clone(db.workshops.filter((w) => !w.archived_at)); },
+      async save(p) { needAdmin(); const name = cleanText(p.name, { max: 80 }); if (!name) throw new ApiError('invalid', 'Ange ett namn.'); const w = { id: uid(), name, created_at: new Date().toISOString(), archived_at: null }; db.workshops.push(w); await audit('insert', 'workshops', w.id, { new: w }); },
+    },
+
+    events: {
+      async list({ from, to } = {}) {
+        needStaff();
+        const f = from ? new Date(from).getTime() : -Infinity; const t = to ? new Date(to).getTime() : Infinity;
+        return db.events.filter((e) => new Date(e.starts_at).getTime() < t && new Date(e.ends_at).getTime() > f)
+          .map((e) => ({ ...clone(e), machine_number: (db.machines.find((m) => m.id === e.machine_id) || {}).number || '?' }));
+      },
+      async create(p) {
+        needStaff();
+        if (!db.machines.some((m) => m.id === p.machine_id)) throw new ApiError('notfound', 'Välj en maskin.');
+        if (!['rental', 'service', 'reserved'].includes(p.kind)) throw new ApiError('invalid', 'Välj typ.');
+        if (!(new Date(p.ends_at) > new Date(p.starts_at))) throw new ApiError('invalid', 'Slutet måste vara efter starten.');
+        const e = { id: uid(), machine_id: p.machine_id, kind: p.kind, title: cleanText(p.title, { max: 120 }), note: cleanText(p.note, { max: 2000, multiline: true }), starts_at: p.starts_at, ends_at: p.ends_at, all_day: !!p.all_day, created_by: me.id, created_at: new Date().toISOString(), cancelled_at: null };
+        db.events.push(e); await audit('insert', 'calendar_events', e.id, { new: e }); return clone(e);
+      },
+      async update(id, p) {
+        needStaff();
+        const e = db.events.find((x) => x.id === id); if (!e) throw new ApiError('notfound', 'Händelsen finns inte.');
+        const changes = {};
+        for (const k of ['kind', 'title', 'note', 'starts_at', 'ends_at', 'all_day']) if (k in p && p[k] !== e[k]) { changes[k] = { from: e[k], to: p[k] }; e[k] = k === 'title' ? cleanText(p[k], { max: 120 }) : k === 'note' ? cleanText(p[k], { max: 2000, multiline: true }) : p[k]; }
+        if (!(new Date(e.ends_at) > new Date(e.starts_at))) throw new ApiError('invalid', 'Slutet måste vara efter starten.');
+        if (Object.keys(changes).length) await audit('update', 'calendar_events', id, { changes });
+        save();
+      },
+      async cancel(id) { needStaff(); const e = db.events.find((x) => x.id === id); if (!e) return; e.cancelled_at = new Date().toISOString(); await audit('update', 'calendar_events', id, { changes: { cancelled_at: { to: e.cancelled_at } } }); },
+    },
+
+    service: {
+      async tasks(modelCode) { needStaff(); return clone(db.tasks.filter((t) => t.model_code === modelCode && !t.archived_at)); },
+      async records(machineId) {
+        needStaff();
+        return clone(db.records.filter((r) => r.machine_id === machineId).sort((a, b) => new Date(b.done_at) - new Date(a.done_at)))
+          .map((r) => ({ ...r, done_by_name: (db.users.find((u) => u.id === r.done_by) || {}).display_name || '' }));
+      },
+      async addRecord(p) {
+        needStaff();
+        const task = cleanText(p.task, { max: 400 }); if (!task) throw new ApiError('invalid', 'Beskriv vad som gjordes.');
+        const r = { id: uid(), machine_id: p.machine_id, task_id: p.task_id || null, task, done_at: p.done_at || new Date().toISOString(), done_by: me.id, operating_hours: p.operating_hours ?? null, note: cleanText(p.note, { max: 2000, multiline: true }), corrects_id: null, created_at: new Date().toISOString() };
+        db.records.push(r); await audit('insert', 'service_records', r.id, { new: r }); return clone(r);
+      },
+      async verify(id, on = true) { needStaff(); const t = db.tasks.find((x) => x.id === id); if (t) { t.verified = !!on; await audit('update', 'service_tasks', id, { changes: { verified: { to: !!on } } }); } },
+    },
+
+    inspections: {
+      async templates() { needStaff(); return clone(db.templates.filter((t) => !t.archived_at)); },
+      async saveTemplate(p) {
+        needStaff();
+        const items = (p.items || []).map((i) => cleanText(i, { max: 200 })).filter(Boolean).slice(0, 60);
+        const name = cleanText(p.name, { max: 80 });
+        if (!name || !items.length) throw new ApiError('invalid', 'Ange namn och minst en punkt.');
+        if (p.id) {
+          const t = db.templates.find((x) => x.id === p.id); if (!t) throw new ApiError('notfound', 'Mallen finns inte.');
+          if (isLocked(t.created_at)) throw new ApiError('locked_edit', 'Mallen är låst: den kunde bara ändras under 24 timmar efter att den skapades.');
+          Object.assign(t, { name, items, kind: p.kind || t.kind }); await audit('update', 'inspection_templates', t.id, { changes: { name: { to: name }, items: { to: items } } }); return clone(t);
+        }
+        const t = { id: uid(), kind: p.kind || 'other', name, items, created_by: me.id, created_at: new Date().toISOString(), archived_at: null };
+        db.templates.push(t); await audit('insert', 'inspection_templates', t.id, { new: t }); return clone(t);
+      },
+      async list(machineId) { needStaff(); return clone(db.inspections.filter((i) => i.machine_id === machineId).sort((a, b) => new Date(b.created_at) - new Date(a.created_at))); },
+      async get(id) {
+        needStaff();
+        const i = db.inspections.find((x) => x.id === id); if (!i) return null;
+        return { ...clone(i), items: clone(db.items.filter((x) => x.inspection_id === id).sort((a, b) => a.position - b.position)) };
+      },
+      async start(machineId, templateId) {
+        needStaff();
+        const t = db.templates.find((x) => x.id === templateId && !x.archived_at); if (!t) throw new ApiError('notfound', 'Mallen finns inte.');
+        const i = { id: uid(), machine_id: machineId, template_id: t.id, kind: t.kind, name: t.name, status: 'open', started_by: me.id, notes: '', created_at: new Date().toISOString(), completed_at: null };
+        db.inspections.push(i);
+        t.items.forEach((label, position) => db.items.push({ id: uid(), inspection_id: i.id, position, label, done: false, note: '', done_by: null, done_at: null }));
+        await audit('insert', 'inspections', i.id, { new: i }); return i.id;
+      },
+      async setItem(id, patch) {
+        needStaff();
+        const it = db.items.find((x) => x.id === id); if (!it) throw new ApiError('notfound', 'Punkten finns inte.');
+        const insp = db.inspections.find((x) => x.id === it.inspection_id);
+        if (isLocked(insp.created_at)) throw new ApiError('locked_edit', 'Besiktningen är låst: den kunde bara ändras under 24 timmar efter att den startades.');
+        if ('done' in patch) { it.done = !!patch.done; it.done_by = it.done ? me.id : null; it.done_at = it.done ? new Date().toISOString() : null; }
+        if ('note' in patch) it.note = cleanText(patch.note, { max: 1000, multiline: true });
+        await audit('update', 'inspection_items', id, { changes: { done: { to: it.done }, note: { to: it.note } } });
+      },
+      async complete(id) {
+        needStaff();
+        const i = db.inspections.find((x) => x.id === id); if (!i) return;
+        if (isLocked(i.created_at)) throw new ApiError('locked_edit', 'Besiktningen är låst.');
+        i.status = 'done'; i.completed_at = new Date().toISOString(); await audit('update', 'inspections', id, { changes: { status: { to: 'done' } } });
+      },
+    },
+
+    products: {
+      async search(q) {
+        needStaff();
+        const r = searchProducts(db.products.filter((p) => !p.archived_at), q);
+        return { exact: r.exact, similar: r.similar, didYouMean: r.didYouMean };
+      },
+      async count() { needStaff(); return db.products.length; },
+      async import(rows) {
+        needAdmin();
+        let inserted = 0, updated = 0, skipped = 0;
+        for (const r of rows) {
+          const part = cleanText(r.part_number, { max: 60 }); const mf = cleanText(r.manufacturer, { max: 80 });
+          if (!part) { skipped++; continue; }
+          const row = { manufacturer: mf, part_number: part, btk: cleanText(r.btk, { max: 40 }), name_sv: cleanText(r.name_sv, { max: 300 }), name_en: cleanText(r.name_en, { max: 300 }),
+            alt_numbers: cleanText(r.alt_numbers, { max: 300 }), comments: cleanText(r.comments, { max: 1000 }), link: /^https?:\/\//i.test(r.link || '') ? String(r.link).slice(0, 2000) : '', archived_at: null };
+          const ex = db.products.find((p) => p.manufacturer === mf && p.part_number === part);
+          if (ex) { Object.assign(ex, row); updated++; } else { db.products.push({ id: uid(), ...row }); inserted++; }
+        }
+        await audit('import', 'products', null, { inserted, updated, skipped });
+        return { inserted, updated, skipped };
+      },
+    },
+
+    audit: {
+      async list(limit = 500) { needAdmin(); return clone(db.audit.slice(-limit).reverse()); },
+      async verify() { needAdmin(); const r = await verifyChain(db.audit); return { ok: r.ok, checked: r.checked, broken_at: r.brokenAt, reason: r.reason, head: r.head }; },
+      async head() { const h = db.audit[db.audit.length - 1]; return h ? { id: h.id, hash: h.hash, at: h.ts } : { id: 0, hash: GENESIS, at: null }; },
+      async clientEvent(action, details) { needStaff(); await audit('client.' + action, 'client', null, details || {}); },
+    },
+
+    users: {
+      async list() { needAdmin(); return db.users.map(pub); },
+      async invite({ email, display_name, role }) {
+        needAdmin();
+        const e = String(email || '').trim().toLowerCase();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw new ApiError('invalid', 'Ogiltig e-postadress.');
+        if (db.users.some((u) => u.email.toLowerCase() === e)) throw new ApiError('conflict', 'Användaren finns redan.');
+        const u = { id: uid(), email: e, password: 'demo', display_name: cleanText(display_name, { max: 60 }), role: ['pending', 'mechanic', 'admin'].includes(role) ? role : 'mechanic', active: true, created_at: new Date().toISOString() };
+        db.users.push(u); await audit('insert', 'profiles', u.id, { new: pub(u) }); return pub(u);
+      },
+      async setRole(id, role, active = true) {
+        needAdmin();
+        const u = db.users.find((x) => x.id === id); if (!u) throw new ApiError('notfound', 'Användaren finns inte.');
+        if (id === me.id) throw new ApiError('forbidden', 'Du kan inte ändra din egen roll (be en annan administratör).');
+        if (u.role === 'admin' && u.active && (role !== 'admin' || !active) && db.users.filter((x) => x.role === 'admin' && x.active).length <= 1) throw new ApiError('forbidden', 'Den sista administratören kan inte tas bort.');
+        u.role = role; u.active = !!active; await audit('update', 'profiles', id, { changes: { role: { to: role }, active: { to: !!active } } });
+      },
+      async reset(id) { needAdmin(); await audit('client.admin.password_reset', 'client', null, { user: id }); return true; },
+    },
+
+    settings: {
+      async get() { needAdmin(); return clone(db.settings); },
+      async save(patch) {
+        needAdmin();
+        for (const k of ['contact_name', 'contact_phone', 'contact_email']) if (k in patch) db.settings[k] = cleanText(patch[k], { max: 120 });
+        if ('allowed_countries' in patch) db.settings.allowed_countries = String(patch.allowed_countries).split(/[\s,;]+/).map((c) => c.toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c));
+        if ('sms_gateways' in patch) db.settings.sms_gateways = String(patch.sms_gateways).split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 10);
+        await audit('update', 'settings', null, { changes: Object.fromEntries(Object.keys(patch).map((k) => [k, { to: db.settings[k] }])) });
+      },
+    },
+
+    mail: {
+      async subscribe(email) { if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || ''))) throw new ApiError('invalid', 'Ogiltig e-postadress.'); return true; },
+      async broadcast() { needStaff(); throw new ApiError('unknown', 'Mejl skickas inte i demoläge.'); },
+      async sms() { needStaff(); throw new ApiError('unknown', 'SMS skickas inte i demoläge.'); },
+    },
+
+    /** Demo only: wipes this browser's demo data and starts over. */
+    async resetDemo() { db = seed(); save(); me = null; try { localStorage.removeItem(SESSION_KEY); sessionStorage.removeItem(SESSION_KEY); } catch { /* ignore */ } emit(); },
+  };
+  return api;
+}

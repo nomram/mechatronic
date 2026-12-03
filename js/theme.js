@@ -1,0 +1,32 @@
+// Light / dark theme. Default: follow the system. The choice ('system' | 'light' | 'dark') is remembered in this browser.
+const KEY = 'mp_theme';
+
+export function getTheme() {
+  try { const v = localStorage.getItem(KEY); return v === 'light' || v === 'dark' ? v : 'system'; } catch { return 'system'; }
+}
+
+export function applyTheme(mode = getTheme()) {
+  const root = document.documentElement;
+  if (mode === 'light' || mode === 'dark') root.setAttribute('data-theme', mode); else root.removeAttribute('data-theme');
+  const dark = mode === 'dark' || (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', dark ? '#202124' : '#ffffff');
+}
+
+export function setTheme(mode) {
+  try { if (mode === 'system') localStorage.removeItem(KEY); else localStorage.setItem(KEY, mode); } catch { /* private mode: the choice just isn't remembered */ }
+  applyTheme(mode);
+}
+
+/** system -> light -> dark -> system */
+export function cycleTheme() {
+  const next = { system: 'light', light: 'dark', dark: 'system' }[getTheme()];
+  setTheme(next);
+  return next;
+}
+
+export function watchSystemTheme() {
+  const mq = window.matchMedia('(prefers-color-scheme: dark)');
+  const on = () => { if (getTheme() === 'system') applyTheme('system'); };
+  if (mq.addEventListener) mq.addEventListener('change', on);
+}

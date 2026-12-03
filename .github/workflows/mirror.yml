@@ -1,0 +1,59 @@
+name: mirror
+
+# Nightly copy of the database to a SECOND provider (Nhost or any Postgres), with tamper detection:
+#  * every anchored hash (anchors/*.json) must still match the database,
+#  * the mirror's newest audit row must still exist unchanged in the source, and the chain must extend it correctly,
+# otherwise nothing is copied and an issue is opened (the mirror keeps the last good copy). Secrets (Settings > Secrets > Actions):
+#   SOURCE_DATABASE_URL  Supabase *pooler* connection string for the read-only role mirror_reader (supabase/mirror_reader.sql)
+#   TARGET_DATABASE_URL  the second provider's Postgres connection string
+# Note: free Nhost projects may pause when idle too - the mirror run itself is activity, and this job runs every night.
+
+on:
+  schedule:
+    - cron: '41 2 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Mirror
+        id: mirror
+        env:
+          SOURCE_DATABASE_URL: ${{ secrets.SOURCE_DATABASE_URL }}
+          TARGET_DATABASE_URL: ${{ secrets.TARGET_DATABASE_URL }}
+        run: |
+          set +e
+          node scripts/mirror.mjs; rc=$?
+          if [ "$rc" = 3 ]; then echo "state=tamper" >> "$GITHUB_OUTPUT"; elif [ "$rc" != 0 ]; then echo "state=error" >> "$GITHUB_OUTPUT"; fi
+          exit $rc
+
+      - name: Open or update an issue when it fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          STATE: ${{ steps.mirror.outputs.state }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Backup mirror is failing"
+          if [ "${STATE:-}" = tamper ]; then title="TAMPERING DETECTED in the audit log"; what="The mirror job found that the audit log no longer matches an anchored hash or the copy in the mirror. Treat the primary database as compromised: do NOT overwrite the mirror, and restore from it. See README > Incident."
+          else what="The mirror job failed (connection, credentials or schema). The last good copy is untouched. Open the run for details."; fi
+          body="$what"$'\n\n'"Run: $RUN_URL"
+          n=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
+          if [ -n "$n" ]; then gh issue comment "$n" --body "$body"; else gh issue create --title "$title" --body "$body" --label "" 2>/dev/null || gh issue create --title "$title" --body "$body"; fi

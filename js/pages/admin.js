@@ -1,0 +1,137 @@
+// Admin: people and roles, machine models, workshops, settings, and mail to subscribers. Everything here is enforced by
+// the database / Edge Functions too - an admin screen shown to a non-admin would still get "forbidden" from the server.
+import { html, delegate, $, formField } from '../util.js';
+import { icon, openDialog, confirmDialog, toast } from '../ui.js';
+import { fmtDate } from '../util.js';
+
+const TABS = [['', 'Användare'], ['modeller', 'Modeller'], ['verkstader', 'Verkstäder'], ['installningar', 'Inställningar'], ['utskick', 'Utskick']];
+const ROLE = { pending: 'Väntar', mechanic: 'Mekaniker', admin: 'Administratör' };
+
+export async function render(ctx) {
+  const tab = ctx.parts[1] || '';
+  const view = { '': usersTab, modeller: modelsTab, verkstader: workshopsTab, installningar: settingsTab, utskick: mailTab }[tab] || usersTab;
+  const inner = await view(ctx);
+  return {
+    title: 'Admin',
+    html: html`<div class="stack"><h1>Admin</h1>
+      <nav class="tabs">${TABS.map(([k, l]) => html`<a href="#/admin${k ? '/' + k : ''}" aria-current="${tab === k ? 'page' : 'false'}">${l}</a>`)}</nav>${inner.html}</div>`,
+    mount: inner.mount,
+  };
+}
+
+async function usersTab(ctx) {
+  const { api } = ctx;
+  const users = await api.users.list();
+  return {
+    html: html`<div class="stack">
+      <div class="row"><div class="grow muted">Roller: <b>Mekaniker</b> ser och arbetar med hela maskinparken, <b>Administratör</b> kan dessutom hantera maskiner, användare och inställningar och läsa granskningsloggen. Ingen kan ändra granskningsloggen.</div>
+        <button class="btn primary" data-act="invite">${icon('add', 18)} Bjud in</button></div>
+      <div class="card scroll-x"><table class="t"><thead><tr><th>Namn</th><th>E-post</th><th>Roll</th><th>Status</th><th></th></tr></thead><tbody>
+        ${users.map((u) => html`<tr><td>${u.display_name || '-'}${u.id === ctx.user.id ? html` <span class="badge">du</span>` : ''}</td><td>${u.email}</td>
+          <td><select data-act-change="role" data-id="${u.id}" ${u.id === ctx.user.id ? 'disabled' : ''}>${Object.entries(ROLE).map(([k, l]) => html`<option value="${k}" ${u.role === k ? 'selected' : ''}>${l}</option>`)}</select></td>
+          <td>${u.active ? html`<span class="badge ok">Aktiv</span>` : html`<span class="badge danger">Inaktiv</span>`}</td>
+          <td style="text-align:right;white-space:nowrap"><button class="btn text" data-act="reset" data-id="${u.id}">Skicka lösenordslänk</button>
+            ${u.id !== ctx.user.id ? html`<button class="btn text" data-act="toggle" data-id="${u.id}" data-active="${u.active}">${u.active ? 'Inaktivera' : 'Aktivera'}</button>` : ''}</td></tr>`)}
+      </tbody></table></div></div>`,
+    mount(root) {
+      const act = async (fn, okMsg) => { try { await fn(); if (okMsg) toast(okMsg); ctx.refresh(); } catch (e) { toast(e.message, { error: true }); ctx.refresh(); } };
+      root.addEventListener('change', (e) => { const el = e.target.closest('[data-act-change="role"]'); if (!el) return; const u = users.find((x) => x.id === el.dataset.id); act(() => api.users.setRole(el.dataset.id, el.value, u.active), 'Rollen är ändrad'); });
+      delegate(root, {
+        invite: async () => {
+          await openDialog({
+            body: html`<h2>Bjud in användare</h2><p class="muted">Personen får ett mejl med en länk för att välja sitt eget lösenord.</p>
+              <form class="stack" style="gap:14px"><label class="field"><span>E-post</span><input type="email" name="email" required autofocus></label>
+                <label class="field"><span>Namn</span><input type="text" name="display_name" maxlength="60"></label>
+                <label class="field"><span>Roll</span><select name="role"><option value="mechanic">Mekaniker</option><option value="admin">Administratör</option></select></label>
+                <div class="actions"><button type="button" class="btn text" data-act="close">Avbryt</button><button class="btn primary" type="submit">Skicka inbjudan</button></div></form>`,
+            onSubmit: async (form, c) => { await api.users.invite(formField(form)); toast('Inbjudan skickad'); c.close(); ctx.refresh(); },
+          });
+        },
+        reset: (el) => act(() => api.users.reset(el.dataset.id), 'Länk för nytt lösenord skickad'),
+        toggle: async (el) => {
+          const u = users.find((x) => x.id === el.dataset.id);
+          if (u.active && !(await confirmDialog({ title: `Inaktivera ${u.email}?`, text: 'Personen kan inte längre logga in. Inget raderas.', ok: 'Inaktivera', danger: true }))) return;
+          act(() => api.users.setRole(u.id, u.role, !u.active), u.active ? 'Inaktiverad' : 'Aktiverad');
+        },
+      });
+    },
+  };
+}
+
+async function modelsTab(ctx) {
+  const { api } = ctx;
+  const models = await api.models.list();
+  const dlg = async (m) => {
+    await openDialog({
+      body: html`<h2>${m ? m.code : 'Ny modell'}</h2>
+        <form class="stack" style="gap:14px"><label class="field"><span>Modellkod (t.ex. IC325 - används i maskinnumret)</span><input type="text" name="code" maxlength="30" value="${m ? m.code : ''}" ${m ? 'readonly' : ''} required autofocus></label>
+          <label class="field"><span>Namn</span><input type="text" name="name" maxlength="80" value="${m ? m.name : ''}"></label>
+          <label class="field"><span>Tillverkare</span><input type="text" name="manufacturer" maxlength="80" value="${m ? m.manufacturer : ''}"></label>
+          <label class="field"><span>Länk till manual (https://...)</span><input type="url" name="manual_url" maxlength="2000" value="${m ? m.manual_url || '' : ''}"></label>
+          <div class="actions"><button type="button" class="btn text" data-act="close">Avbryt</button><button class="btn primary" type="submit">Spara</button></div></form>`,
+      onSubmit: async (form, c) => { await api.models.save(formField(form)); toast('Sparat'); c.close(); ctx.refresh(); },
+    });
+  };
+  return {
+    html: html`<div class="stack"><div class="row"><div class="grow muted">Modellkoden ingår i maskinnumret (IC325-1, IC325-2 ...). Manuallänken visas för kunder på QR-sidan.</div><button class="btn primary" data-act="add">${icon('add', 18)} Ny modell</button></div>
+      <div class="card"><div class="list">${models.map((m) => html`<div><div class="grow"><b>${m.code}</b> ${m.name !== m.code ? m.name : ''}<div class="muted">${m.manufacturer || '-'} ${m.manual_url ? '· manual' : ''}</div></div><button class="btn" data-act="edit" data-c="${m.code}">Ändra</button></div>`)}</div></div></div>`,
+    mount(root) { delegate(root, { add: () => dlg(null), edit: (el) => dlg(models.find((x) => x.code === el.dataset.c)) }); },
+  };
+}
+
+async function workshopsTab(ctx) {
+  const { api } = ctx;
+  const ws = await api.workshops.list();
+  return {
+    html: html`<div class="stack"><div class="row"><div class="grow muted">Maskinerna hör till en mekanisk verkstad.</div><button class="btn primary" data-act="add">${icon('add', 18)} Ny verkstad</button></div>
+      <div class="card"><div class="list">${ws.map((w) => html`<div><div class="grow"><b>${w.name}</b><div class="muted">Skapad ${fmtDate(w.created_at)}</div></div></div>`)}</div></div></div>`,
+    mount(root) {
+      delegate(root, { add: async () => {
+        await openDialog({
+          body: html`<h2>Ny verkstad</h2><form class="stack" style="gap:14px"><label class="field"><span>Namn</span><input type="text" name="name" maxlength="80" required autofocus></label>
+            <div class="actions"><button type="button" class="btn text" data-act="close">Avbryt</button><button class="btn primary" type="submit">Skapa</button></div></form>`,
+          onSubmit: async (form, c) => { await api.workshops.save(formField(form)); toast('Verkstad skapad'); c.close(); ctx.refresh(); },
+        });
+      } });
+    },
+  };
+}
+
+async function settingsTab(ctx) {
+  const { api } = ctx;
+  const s = await api.settings.get();
+  return {
+    html: html`<form id="sf" class="stack card" style="gap:16px;max-width:640px">
+      <h2>Kontakt på QR-sidan</h2><p class="muted">Det här ser kunderna när de skannar en kod. Uppgifterna sparas i databasen, inte i koden.</p>
+      <label class="field"><span>Namn</span><input type="text" name="contact_name" maxlength="120" value="${s.contact_name || ''}"></label>
+      <div class="row wrap"><label class="field grow"><span>Telefon (även för SMS)</span><input type="tel" name="contact_phone" maxlength="40" value="${s.contact_phone || ''}"></label>
+        <label class="field grow"><span>E-post</span><input type="email" name="contact_email" maxlength="254" value="${s.contact_email || ''}"></label></div>
+      <h2>Tillåtna länder</h2><p class="muted">Inloggning, lösenordsåterställning och utskick är bara tillåtna från dessa länder (landskoder med komma). Tomt = inga begränsningar. Standard: SE, NO.</p>
+      <label class="field"><span>Landskoder</span><input type="text" name="allowed_countries" value="${(s.allowed_countries || []).join(', ')}" maxlength="80"></label>
+      <h2>SMS via e-post (valfritt)</h2><p class="muted">Vissa operatörer levererar e-post till <i>nummer@deras-gateway</i> som SMS. Det beror på mottagarens operatör och fungerar inte alltid - testa först. En mall per rad, t.ex. <code>{national}@gateway.exempel.se</code> (platshållare: {national}, {e164}, {msisdn}).</p>
+      <label class="field"><span>Mallar</span><textarea name="sms_gateways" rows="3" maxlength="600">${(s.sms_gateways || []).join('\n')}</textarea></label>
+      <div class="row"><button class="btn primary" type="submit">Spara</button></div></form>`,
+    mount(root) {
+      $('#sf', root).addEventListener('submit', async (e) => { e.preventDefault(); try { await api.settings.save(formField(e.target)); toast('Inställningarna är sparade'); } catch (err) { toast(err.message, { error: true }); } });
+    },
+  };
+}
+
+async function mailTab(ctx) {
+  const { api } = ctx;
+  return {
+    html: html`<form id="mf" class="stack card" style="gap:16px;max-width:640px"><h2>Meddela prenumeranter</h2>
+      <p class="muted">Skickar ett mejl till alla som har bekräftat sin prenumeration (max 200 per utskick). Varje mejl har en länk för att avsluta. Avsändaren är det Gmail-konto som är inställt för tjänsten.</p>
+      <label class="field"><span>Ämne</span><input type="text" name="subject" maxlength="150" required></label>
+      <label class="field"><span>Meddelande</span><textarea name="text" rows="7" maxlength="5000" required></textarea></label>
+      <div class="row"><button class="btn primary" type="submit">Skicka</button></div></form>`,
+    mount(root) {
+      $('#mf', root).addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const v = formField(e.target);
+        if (!(await confirmDialog({ title: 'Skicka utskicket?', text: 'Mejlet skickas till alla bekräftade prenumeranter och kan inte tas tillbaka.', ok: 'Skicka' }))) return;
+        try { const r = await api.mail.broadcast(v.subject, v.text); toast(`Skickat till ${r.sent} mottagare`); e.target.reset(); } catch (err) { toast(err.message, { error: true }); }
+      });
+    },
+  };
+}

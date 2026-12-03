@@ -1,0 +1,53 @@
+// What a customer (and a mechanic) needs to know about a machine's availability, derived from its calendar events.
+// Pure: takes a list of events and "now", returns a small summary. The database computes the same thing for the
+// public page (public_machine() in schema.sql); this module is for the logged-in views and for tests of the rule.
+//
+// Event kinds: 'rental' (rented out), 'service' (being serviced / inspected), 'reserved' (booked ahead).
+// A machine is "busy" while any rental or service event covers "now"; the busy period runs to the END of the LATEST
+// event that is chained to it (events that start before the previous one ends), so back-to-back bookings read as one
+// period. daysRemaining counts whole days up to that end, rounding up, so "1 dag kvar" lasts until the minute it is free.
+
+const DAY = 86400000;
+
+const ts = (v) => (v instanceof Date ? v.getTime() : new Date(v).getTime());
+
+/**
+ * @param {{kind:string, starts_at:string|Date, ends_at:string|Date}[]} events
+ * @param {Date} [now]
+ * @returns {{state:'ledig'|'uthyrd'|'service', until:Date|null, daysRemaining:number|null, nextStart:Date|null, nextKind:string|null}}
+ */
+export function availability(events = [], now = new Date()) {
+  const t = now.getTime();
+  const blocking = events
+    .filter((e) => (e.kind === 'rental' || e.kind === 'service') && Number.isFinite(ts(e.starts_at)) && Number.isFinite(ts(e.ends_at)) && ts(e.ends_at) > ts(e.starts_at))
+    .map((e) => ({ kind: e.kind, s: ts(e.starts_at), e: ts(e.ends_at) }))
+    .sort((a, b) => a.s - b.s);
+
+  const current = blocking.find((b) => b.s <= t && b.e > t);
+  const upcoming = blocking.find((b) => b.s > t);
+  const base = {
+    nextStart: upcoming ? new Date(upcoming.s) : null,
+    nextKind: upcoming ? upcoming.kind : null,
+  };
+  if (!current) return { state: 'ledig', until: null, daysRemaining: null, ...base };
+
+  // follow a chain of overlapping / touching events so the end shown is when the machine is really free
+  let end = current.e;
+  for (const b of blocking) if (b.s <= end && b.e > end) end = b.e;
+  // the state label comes from the event that covers now (service wins if both cover it: it is the stricter fact)
+  const covering = blocking.filter((b) => b.s <= t && b.e > t);
+  const state = covering.some((b) => b.kind === 'service') ? 'service' : 'uthyrd';
+  return { state, until: new Date(end), daysRemaining: Math.max(1, Math.ceil((end - t) / DAY)), ...base };
+}
+
+export function daysRemainingLabel(n) {
+  if (n === null || n === undefined) return '';
+  return n === 1 ? '1 dag kvar' : `${n} dagar kvar`;
+}
+
+export const STATE_LABEL = { ledig: 'Ledig', uthyrd: 'Uthyrd', service: 'På service' };
+
+/** The same summary in the shape the database and the API use (snake_case, ISO strings). */
+export function toApiShape(a) {
+  return { state: a.state, until: a.until ? a.until.toISOString() : null, days_remaining: a.daysRemaining, next_start: a.nextStart ? a.nextStart.toISOString() : null, next_kind: a.nextKind };
+}

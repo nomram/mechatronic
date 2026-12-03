@@ -1,0 +1,201 @@
+// Boot, shell (top bar, navigation) and hash router. Pages are loaded on demand and each exports
+//   render(ctx) -> html`` | { html, mount(root) }      (async allowed)
+// ctx = { api, user, parts (route segments), query, go(hash), refresh(), toast }.
+import { html, raw, asHtml, delegate, esc, $ } from './util.js';
+import { icon, toast, openDialog } from './ui.js';
+import { applyTheme, watchSystemTheme, cycleTheme, getTheme } from './theme.js';
+import * as logger from './logger.js';
+import { createApi } from './api/index.js';
+import { config } from './config.js';
+
+logger.installConsoleCapture();
+applyTheme();
+watchSystemTheme();
+
+const api = createApi();
+window.__mp = { api };          // handy in the browser console while developing; carries no secrets
+const app = document.getElementById('app');
+
+// route name -> page module (a fixed table: a URL can never choose which file gets imported)
+const PAGE_FILE = { maskiner: 'dashboard', kalender: 'calendar', katalog: 'catalog', skanna: 'scan', loggar: 'logs', admin: 'admin' };
+const STAFF_ROUTES = new Set(Object.keys(PAGE_FILE));
+let user = null;
+let navToken = 0;
+
+export const go = (hash) => { if (location.hash === hash) refresh(); else location.hash = hash; };
+export const refresh = () => route();
+
+function parseHash() {
+  const h = location.hash.replace(/^#\/?/, '');
+  const [path, qs = ''] = h.split('?');
+  return { parts: path.split('/').filter(Boolean).map((s) => { try { return decodeURIComponent(s); } catch { return s; } }), query: Object.fromEntries(new URLSearchParams(qs)) };
+}
+
+const isStaff = () => !!user && user.active && ['mechanic', 'admin'].includes(user.role);
+const isAdmin = () => !!user && user.active && user.role === 'admin';
+
+// ---------------------------------------------------------------------------------------------------------------------
+async function route() {
+  const token = ++navToken;
+  // a dialog never outlives the page it was opened from
+  document.querySelectorAll('dialog').forEach((d) => { try { d.close(); } catch { /* already closed */ } d.remove(); });
+  const { parts, query } = parseHash();
+  const first = parts[0] || '';
+  const ctx = { api, user, parts, query, go, refresh, toast, isStaff: isStaff(), isAdmin: isAdmin(), config };
+
+  let page; let shell = 'staff';
+  try {
+    if (first === 'login') { page = await import('./pages/login.js'); shell = 'bare'; }
+    else if (first === 'm' && parts[1]) {
+      if (isStaff()) page = await import('./pages/machine.js'); else { page = await import('./pages/public.js'); ctx.view = 'machine'; shell = 'public'; }
+    } else if (first === '' && !isStaff()) { page = await import('./pages/public.js'); ctx.view = 'landing'; shell = 'public'; }
+    else if (first === '' && isStaff()) { page = await import('./pages/dashboard.js'); }
+    else if (first === 'flotta') { page = await import('./pages/public.js'); ctx.view = 'fleet'; shell = 'public'; }
+    else if (first === 'msg') { page = await import('./pages/public.js'); ctx.view = 'msg'; shell = 'public'; }
+    else if (STAFF_ROUTES.has(first)) {
+      if (!isStaff()) { sessionStorage.setItem('mp_return', location.hash); return go('#/login'); }
+      if (first === 'admin' && !isAdmin()) { toast('Det här kräver administratörsrättigheter.', { error: true }); return go('#/'); }
+      page = await import(`./pages/${PAGE_FILE[first]}.js`);
+    } else { page = await import('./pages/public.js'); ctx.view = 'notfound'; shell = 'public'; }
+  } catch (e) {
+    logger.error('Sidan kunde inte laddas:', e);
+    app.innerHTML = '<div class="main"><div class="empty">Sidan kunde inte laddas. Ladda om och försök igen.</div></div>';
+    return;
+  }
+
+  let out;
+  try { out = await page.render(ctx); } catch (e) {
+    logger.error('Fel när sidan skulle visas:', e);
+    out = html`<div class="empty">${e && e.code === 'forbidden' ? 'Du har inte behörighet till den här sidan.' : 'Något gick fel när sidan skulle visas.'}</div>`;
+  }
+  if (token !== navToken) return;           // a newer navigation started while this one was loading
+
+  const body = out && out.html !== undefined ? out.html : out;
+  if (shell === 'bare') app.innerHTML = asHtml(body);
+  else app.innerHTML = shellHtml(shell, asHtml(body), first);
+  const root = shell === 'bare' ? app : $('#page', app);
+  if (shell !== 'bare') wireShell();
+  if (out && typeof out.mount === 'function') { try { out.mount(root, ctx); } catch (e) { logger.error('Fel i sidans funktioner:', e); } }
+  window.scrollTo({ top: 0 });
+  document.title = (out && out.title ? out.title + ' · ' : '') + config.appName;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+const NAV = [
+  ['', 'Maskiner', 'machine', (f) => f === '' || f === 'maskiner' || f === 'm'],
+  ['#/kalender', 'Kalender', 'calendar', (f) => f === 'kalender'],
+  ['#/katalog', 'Katalog', 'box', (f) => f === 'katalog'],
+  ['#/skanna', 'Skanna', 'camera', (f) => f === 'skanna'],
+  ['#/loggar', 'Loggar', 'log', (f) => f === 'loggar'],
+];
+
+function demoBanner() {
+  return api.mode === 'local'
+    ? html`<div class="banner" style="margin:12px 16px 0">${api.label} <button class="btn text" style="height:28px;padding:0 8px" data-act="reset-demo">Återställ demodata</button></div>` : '';
+}
+
+function topbar() {
+  return html`<header class="topbar">
+    <a class="brand" href="#/"><span class="logo">M</span><span class="name">${config.appName}</span></a>
+    ${isStaff() ? html`<div class="search"><span class="ico">${icon('search')}</span>
+      <input id="gsearch" type="search" placeholder="Sök maskin eller artikel" autocomplete="off" aria-label="Sök"><div id="gsuggest" class="suggest hidden"></div></div>` : html`<div class="grow"></div>`}
+    <button class="icon-btn" data-act="theme" title="Tema (system / ljust / mörkt)" aria-label="Byt tema">${icon('theme')}</button>
+    ${user ? html`<button class="icon-btn" data-act="usermenu" aria-label="Konto" title="${user.display_name || user.email}">${icon('user')}</button>`
+      : html`<a class="btn" href="#/login">Logga in</a>`}
+  </header>`;
+}
+
+function shellHtml(shell, body, first) {
+  if (shell === 'public') {
+    return `${asHtml(topbar())}${asHtml(demoBanner())}<main class="public-main" id="page">${body}</main>`;
+  }
+  const items = NAV.map(([href, label, ic, on]) => html`<a href="${href || '#/'}" aria-current="${on(first) ? 'page' : 'false'}">${icon(ic)}<span>${label}</span></a>`);
+  const adminLink = isAdmin() ? html`<div class="sep"></div><a href="#/admin" aria-current="${first === 'admin' ? 'page' : 'false'}">${icon('people')}<span>Admin</span></a>` : '';
+  return `${asHtml(topbar())}<div class="layout"><nav class="nav" aria-label="Huvudmeny">${asHtml(items)}${asHtml(adminLink)}</nav><main class="main" id="page-wrap">${asHtml(demoBanner())}<div id="page">${body}</div></main></div>`;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+async function showLog() {
+  const render = () => `<div class="console" id="logbox" tabindex="0">${logger.getLines().map((l) => `<div class="l-${esc(l.level)}">${esc(l.t.toISOString().slice(11, 23))} ${esc(l.level.toUpperCase().padEnd(5))} ${esc(l.msg)}</div>`).join('') || '<span class="muted">Tomt</span>'}</div>`;
+  await openDialog({
+    wide: true,
+    body: html`<div class="row"><h2 class="grow">Loggkonsol</h2><button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div>
+      <p class="muted">Allt som händer i appen i den här fliken. Inget lösenord eller token loggas.</p>
+      ${raw(render())}
+      <div class="actions"><button class="btn text" data-act="clear">Rensa</button><button class="btn primary" data-act="copy">${icon('copy', 18)} Kopiera alla</button></div>`,
+    on: {
+      copy: async () => { const ok = await logger.copyAll(); toast(ok ? `Kopierade ${logger.getLines().length} rader` : 'Kunde inte kopiera. Markera texten och kopiera manuellt.', { error: !ok }); try { if (ok && isStaff()) await api.audit.clientEvent('log.copied', { lines: logger.getLines().length }); } catch { /* the log is a convenience */ } },
+      clear: () => { logger.clearLog(); const b = document.getElementById('logbox'); if (b) b.innerHTML = '<span class="muted">Tomt</span>'; },
+    },
+    onOpen: (dlg) => { const b = dlg.querySelector('#logbox'); if (b) b.scrollTop = b.scrollHeight; },
+  });
+}
+
+async function showUserMenu() {
+  const mode = { system: 'Systemets tema', light: 'Ljust', dark: 'Mörkt' }[getTheme()];
+  await openDialog({
+    body: html`<div class="row"><div class="grow"><h2>${user.display_name || user.email}</h2><div class="muted">${user.email} · ${user.role === 'admin' ? 'Administratör' : user.role === 'mechanic' ? 'Mekaniker' : 'Väntar på godkännande'}</div></div>
+      <button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div>
+      <div class="stack" style="gap:8px">
+        <button class="btn block" data-act="theme2">${icon('theme', 18)} Tema: ${mode}</button>
+        <button class="btn block" data-act="log">${icon('log', 18)} Loggkonsol</button>
+        <button class="btn block danger" data-act="logout">${icon('logout', 18)} Logga ut</button>
+      </div>`,
+    on: {
+      theme2: (el) => { cycleTheme(); el.innerHTML = asHtml(html`${icon('theme', 18)} Tema: ${{ system: 'Systemets tema', light: 'Ljust', dark: 'Mörkt' }[getTheme()]}`); },
+      log: (el, e, c) => { c.close(); showLog(); },
+      logout: async (el, e, c) => { c.close(); await api.auth.logout(); user = null; toast('Utloggad'); go('#/'); },
+    },
+  });
+}
+
+let globalsWired = false;
+function wireGlobals() {
+  if (globalsWired) return;
+  globalsWired = true;
+  delegate(app, {
+    theme: () => { const m = cycleTheme(); toast(`Tema: ${{ system: 'systemets', light: 'ljust', dark: 'mörkt' }[m]}`, { ms: 1400 }); },
+    usermenu: () => showUserMenu(),
+    'reset-demo': async () => { await api.resetDemo(); toast('Demodata återställd'); user = null; go('#/'); },
+  });
+  document.addEventListener('click', (e) => { if (!e.target.closest('.search')) { const b = document.getElementById('gsuggest'); if (b) b.classList.add('hidden'); } });
+}
+
+function wireShell() {
+  wireGlobals();
+  const input = document.getElementById('gsearch');
+  const box = document.getElementById('gsuggest');
+  if (!input || !box) return;
+  let machines = null;
+  const close = () => box.classList.add('hidden');
+  input.addEventListener('input', async () => {
+    const q = input.value.trim();
+    if (!q) return close();
+    if (!machines) { try { machines = await api.machines.list(); } catch { machines = []; } }
+    const ql = q.toLowerCase();
+    const hits = machines.filter((m) => `${m.number} ${m.name} ${m.serial} ${m.order_number}`.toLowerCase().includes(ql)).slice(0, 6);
+    box.innerHTML = asHtml(html`${hits.map((m) => html`<a href="#/m/${encodeURIComponent(m.number)}" data-close>${icon('machine', 20)}<span><b>${m.number}</b> <span class="muted">${m.name}</span></span></a>`)}
+      <a href="#/katalog?q=${encodeURIComponent(q)}" data-close>${icon('search', 20)}<span>Sök artikel: <b>${q}</b></span></a>`);
+    box.classList.remove('hidden');
+  });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && input.value.trim()) { close(); go(`#/katalog?q=${encodeURIComponent(input.value.trim())}`); } if (e.key === 'Escape') close(); });
+  box.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) { close(); input.value = ''; } });
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+async function boot() {
+  logger.info(`Startar (${api.mode === 'local' ? 'demoläge' : 'Supabase'})`);
+  try { user = await api.auth.init(); } catch (e) { logger.error('Kunde inte läsa inloggningen:', e); user = null; }
+  api.auth.onChange((u) => { user = u; });
+  const geo = await api.checkCountry();
+  if (!geo.allowed) {
+    app.innerHTML = '<div class="landing"><div class="box"><h1 style="font-size:28px">Ej tillgänglig</h1><p class="muted">Tjänsten är inte tillgänglig från den här platsen.</p></div></div>';
+    logger.warn('Land inte tillåtet:', geo.country);
+    return;
+  }
+  window.addEventListener('hashchange', route);
+  document.addEventListener('keydown', (e) => { if (e.ctrlKey && e.altKey && e.key.toLowerCase() === 'l') showLog(); });
+  await route();
+}
+window.__mp.showLog = showLog;
+boot();

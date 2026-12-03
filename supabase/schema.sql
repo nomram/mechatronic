@@ -1,0 +1,779 @@
+-- MASKINPARK - database schema (Supabase / Postgres). One file, idempotent: safe to re-run.
+-- Run it in the Supabase SQL Editor of the NEW project (never against another app's database).
+-- After it: supabase/seed.sql (models, service tasks, inspection templates), then `select bootstrap_first_admin('you@example.com');`
+-- once you have created your own user. Verify with supabase/schema_audit.sql.
+--
+-- WHO CAN DO WHAT
+--   anon (not logged in)  : only the public_* functions below - the QR page. Never a table, never a repair history.
+--   pending               : a profile with no rights (a new account until an admin assigns a role).
+--   mechanic              : reads everything, writes service records, inspections, calendar, notes; cannot add/archive machines,
+--                           change roles, import products, or read the audit log.
+--   admin                 : everything a mechanic can + machines, models, products, users/roles, settings, reads the audit log.
+--                           NOBODY can edit or delete an audit_log row - not even an admin.
+--
+-- NOTHING IS EVER DELETED: machines, products, events and templates are archived/cancelled (archived_at / cancelled_at);
+-- service records and the audit log are insert-only (enforced by triggers AND by having no UPDATE/DELETE grant).
+
+create schema if not exists extensions;
+create extension if not exists pgcrypto with schema extensions;
+create extension if not exists pg_trgm with schema extensions;
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- roles and helpers (NULL-proof: no profile -> false, never NULL)
+-- ---------------------------------------------------------------------------------------------------------------------
+do $$ begin
+  if not exists (select 1 from pg_type where typname = 'app_role') then
+    create type public.app_role as enum ('pending', 'mechanic', 'admin');
+  end if;
+end $$;
+
+create table if not exists public.workshops (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (char_length(name) between 1 and 80),
+  created_at timestamptz not null default now(),
+  archived_at timestamptz
+);
+
+create table if not exists public.profiles (
+  id uuid primary key references auth.users (id) on delete cascade,
+  email text not null check (char_length(email) <= 254),
+  display_name text not null default '' check (char_length(display_name) <= 60),
+  role public.app_role not null default 'pending',
+  workshop_id uuid references public.workshops (id),
+  active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+create or replace function public.is_staff() returns boolean
+language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce((select p.active and p.role in ('mechanic', 'admin') from public.profiles p where p.id = auth.uid()), false)
+$$;
+
+create or replace function public.is_admin() returns boolean
+language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce((select p.active and p.role = 'admin' from public.profiles p where p.id = auth.uid()), false)
+$$;
+
+-- a new auth user gets a powerless profile; an admin assigns the role afterwards
+create or replace function public.handle_new_user() returns trigger
+language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  insert into public.profiles (id, email, display_name, role)
+  values (new.id, left(coalesce(new.email, ''), 254), left(coalesce(new.raw_user_meta_data ->> 'display_name', ''), 60), 'pending')
+  on conflict (id) do nothing;
+  return new;
+end $$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created after insert on auth.users for each row execute function public.handle_new_user();
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- the tamper-evident log: append-only, hash-chained
+-- ---------------------------------------------------------------------------------------------------------------------
+-- hash = sha256( prev_hash || E'\n' || canon ); canon is the exact text hashed (stored next to it), so any verifier -
+-- in SQL (verify_audit_chain), in the browser (modules/hash-chain.js) or in the mirror job - can recompute it.
+-- ids are assigned in the trigger (head id + 1, under a lock) so the sequence has NO gaps: a missing id means a missing row.
+create table if not exists public.audit_log (
+  id bigint primary key,
+  ts timestamptz not null,
+  actor uuid,
+  actor_email text,
+  action text not null check (char_length(action) <= 60),
+  entity text not null check (char_length(entity) <= 40),
+  entity_id text,
+  details jsonb not null default '{}'::jsonb,
+  prev_hash text not null,
+  canon text not null,
+  hash text not null
+);
+
+create or replace function public.audit_chain_insert() returns trigger
+language plpgsql security definer set search_path = public, extensions, pg_temp as $$
+declare head record;
+begin
+  perform pg_advisory_xact_lock(7241001);
+  select a.id, a.hash into head from public.audit_log a order by a.id desc limit 1;
+  new.id := coalesce(head.id, 0) + 1;
+  new.prev_hash := coalesce(head.hash, repeat('0', 64));
+  new.ts := clock_timestamp();
+  new.canon := concat_ws(E'\n',
+    new.id::text,
+    to_char(new.ts at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+    coalesce(new.actor::text, ''),
+    coalesce(new.actor_email, ''),
+    new.action, new.entity, coalesce(new.entity_id, ''),
+    new.details::text);
+  new.hash := encode(extensions.digest(new.prev_hash || E'\n' || new.canon, 'sha256'), 'hex');
+  return new;
+end $$;
+
+create or replace function public.audit_block_change() returns trigger
+language plpgsql set search_path = public, pg_temp as $$
+begin
+  raise exception 'audit_log is append-only: % is not allowed', tg_op using errcode = '42501';
+end $$;
+
+drop trigger if exists audit_chain_insert_trg on public.audit_log;
+create trigger audit_chain_insert_trg before insert on public.audit_log for each row execute function public.audit_chain_insert();
+drop trigger if exists audit_block_update_trg on public.audit_log;
+create trigger audit_block_update_trg before update or delete on public.audit_log for each row execute function public.audit_block_change();
+drop trigger if exists audit_block_truncate_trg on public.audit_log;
+create trigger audit_block_truncate_trg before truncate on public.audit_log for each statement execute function public.audit_block_change();
+
+-- the ONE way to add to the log (internal; the triggers and RPCs below call it)
+create or replace function public.audit_append(p_action text, p_entity text, p_entity_id text, p_details jsonb)
+returns void language plpgsql security definer set search_path = public, extensions, pg_temp as $$
+declare who uuid := auth.uid(); mail text;
+begin
+  if who is not null then select email into mail from public.profiles where id = who; end if;
+  insert into public.audit_log (actor, actor_email, action, entity, entity_id, details, prev_hash, canon, hash, ts, id)
+  values (who, coalesce(mail, case when who is null then 'system' else '' end), left(p_action, 60), left(p_entity, 40),
+          left(p_entity_id, 120), coalesce(p_details, '{}'::jsonb), '', '', '', now(), 0);
+end $$;
+revoke all on function public.audit_append(text, text, text, jsonb) from public, anon, authenticated;
+
+-- row-change trigger: records what changed (only the changed columns for an update)
+create or replace function public.audit_row() returns trigger
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare d jsonb; rid text;
+begin
+  rid := coalesce(to_jsonb(coalesce(new, old)) ->> 'id', to_jsonb(coalesce(new, old)) ->> 'key', to_jsonb(coalesce(new, old)) ->> 'code');
+  if tg_op = 'INSERT' then
+    d := jsonb_build_object('new', to_jsonb(new));
+  elsif tg_op = 'UPDATE' then
+    select coalesce(jsonb_object_agg(n.key, jsonb_build_object('from', to_jsonb(old) -> n.key, 'to', n.value)), '{}'::jsonb)
+      into d from jsonb_each(to_jsonb(new)) n where to_jsonb(old) -> n.key is distinct from n.value;
+    if d = '{}'::jsonb then return new; end if;           -- nothing changed, nothing to log
+    d := jsonb_build_object('changes', d);
+  else
+    d := jsonb_build_object('old', to_jsonb(old));
+  end if;
+  perform public.audit_append(lower(tg_op), tg_table_name, rid, d);
+  return coalesce(new, old);
+end $$;
+
+create or replace function public.verify_audit_chain()
+returns table (ok boolean, checked bigint, broken_at bigint)
+language plpgsql stable security definer set search_path = public, extensions, pg_temp as $$
+declare r record; prev text := repeat('0', 64); n bigint := 0; expect_id bigint := 1;
+begin
+  if not public.is_admin() then raise exception 'admin only' using errcode = '42501'; end if;
+  for r in select * from public.audit_log order by id loop
+    if r.id <> expect_id or r.prev_hash <> prev
+       or r.hash <> encode(extensions.digest(r.prev_hash || E'\n' || r.canon, 'sha256'), 'hex') then
+      return query select false, n, r.id; return;
+    end if;
+    prev := r.hash; n := n + 1; expect_id := expect_id + 1;
+  end loop;
+  return query select true, n, null::bigint;
+end $$;
+
+-- the newest link: harmless to publish (a hash and a number) and exactly what the daily anchoring job stamps
+create or replace function public.audit_head() returns jsonb
+language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce((select jsonb_build_object('id', a.id, 'hash', a.hash, 'at', a.ts) from public.audit_log a order by a.id desc limit 1),
+                  jsonb_build_object('id', 0, 'hash', repeat('0', 64), 'at', null))
+$$;
+
+-- a staff member's own client-side event (copied the log, exported, ...) - fixed prefix, no free-form action names
+create or replace function public.log_client_event(p_action text, p_details jsonb default '{}'::jsonb)
+returns void language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  if not public.is_staff() then raise exception 'not allowed' using errcode = '42501'; end if;
+  if p_action is null or p_action !~ '^[a-z][a-z_.]{0,39}$' then raise exception 'bad action'; end if;
+  if pg_column_size(coalesce(p_details, '{}'::jsonb)) > 4000 then raise exception 'details too large'; end if;
+  perform public.audit_append('client.' || p_action, 'client', null, p_details);
+end $$;
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- machines
+-- ---------------------------------------------------------------------------------------------------------------------
+create table if not exists public.machine_models (
+  code text primary key check (code ~ '^[A-Z0-9][A-Z0-9._-]{0,29}$'),
+  name text not null check (char_length(name) between 1 and 80),
+  manufacturer text not null default '' check (char_length(manufacturer) <= 80),
+  manual_url text check (manual_url is null or (char_length(manual_url) <= 2000 and manual_url ~* '^https?://')),
+  notes text not null default '' check (char_length(notes) <= 2000),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.machines (
+  id uuid primary key default gen_random_uuid(),
+  workshop_id uuid not null references public.workshops (id),
+  model_code text not null references public.machine_models (code),
+  seq int not null check (seq between 1 and 9999),
+  number text not null unique check (number ~ '^[A-Z0-9][A-Z0-9._-]{0,29}-[0-9]{1,4}$'),
+  name text not null default '' check (char_length(name) <= 80),
+  serial text not null default '' check (char_length(serial) <= 80),
+  order_number text not null default '' check (char_length(order_number) <= 80),
+  notes text not null default '' check (char_length(notes) <= 4000),
+  accessories text[] not null default '{}' check (cardinality(accessories) <= 20),
+  assigned_to uuid references public.profiles (id),         -- null = every mechanic is responsible
+  archived_at timestamptz,
+  created_at timestamptz not null default now(),
+  unique (model_code, seq),
+  check (number = model_code || '-' || seq::text)
+);
+create index if not exists machines_workshop_idx on public.machines (workshop_id);
+
+-- creating a machine: admin only; the number is model code + (highest number EVER issued for the model) + 1, so a retired
+-- machine's number is never reused and an old QR label can never point at a different machine
+create or replace function public.create_machine(
+  p_workshop uuid, p_model text, p_serial text default '', p_name text default '', p_order text default '',
+  p_notes text default '', p_accessories text[] default '{}', p_seq int default null)
+returns public.machines language plpgsql security definer set search_path = public, pg_temp as $$
+declare n int; m public.machines;
+begin
+  if not public.is_admin() then raise exception 'admin only' using errcode = '42501'; end if;
+  perform pg_advisory_xact_lock(7241002);
+  if p_seq is null then
+    select coalesce(max(seq), 0) + 1 into n from public.machines where model_code = p_model;
+  else
+    n := p_seq;
+  end if;
+  insert into public.machines (workshop_id, model_code, seq, number, name, serial, order_number, notes, accessories)
+  values (p_workshop, p_model, n, p_model || '-' || n::text, left(coalesce(p_name, ''), 80), left(coalesce(p_serial, ''), 80),
+          left(coalesce(p_order, ''), 80), left(coalesce(p_notes, ''), 4000), coalesce(p_accessories, '{}'))
+  returning * into m;
+  return m;
+end $$;
+
+create or replace function public.archive_machine(p_id uuid, p_archive boolean default true)
+returns void language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  if not public.is_admin() then raise exception 'admin only' using errcode = '42501'; end if;
+  update public.machines set archived_at = case when p_archive then coalesce(archived_at, now()) else null end where id = p_id;
+end $$;
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- calendar: rentals, services, reservations
+-- ---------------------------------------------------------------------------------------------------------------------
+create table if not exists public.calendar_events (
+  id uuid primary key default gen_random_uuid(),
+  machine_id uuid not null references public.machines (id),
+  kind text not null check (kind in ('rental', 'service', 'reserved')),
+  title text not null default '' check (char_length(title) <= 120),
+  note text not null default '' check (char_length(note) <= 2000),
+  starts_at timestamptz not null,
+  ends_at timestamptz not null,
+  all_day boolean not null default false,
+  created_by uuid not null default auth.uid() references public.profiles (id),
+  created_at timestamptz not null default now(),
+  cancelled_at timestamptz,
+  check (ends_at > starts_at),
+  check (ends_at - starts_at <= interval '800 days')
+);
+create index if not exists calendar_events_machine_idx on public.calendar_events (machine_id, starts_at);
+create index if not exists calendar_events_time_idx on public.calendar_events (starts_at, ends_at);
+
+-- when is a machine free? Follows chained bookings (one starts before the previous ends) to the real end.
+create or replace function public.machine_availability(p_machine uuid)
+returns jsonb language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare t timestamptz := now(); e timestamptz; e2 timestamptz; st text; nxt record;
+begin
+  select max(ends_at) into e from public.calendar_events
+   where machine_id = p_machine and cancelled_at is null and kind in ('rental', 'service') and starts_at <= t and ends_at > t;
+  select starts_at, kind into nxt from public.calendar_events
+   where machine_id = p_machine and cancelled_at is null and kind in ('rental', 'service') and starts_at > t order by starts_at limit 1;
+  if e is null then
+    return jsonb_build_object('state', 'ledig', 'until', null, 'days_remaining', null, 'next_start', nxt.starts_at, 'next_kind', nxt.kind);
+  end if;
+  loop
+    select max(ends_at) into e2 from public.calendar_events
+     where machine_id = p_machine and cancelled_at is null and kind in ('rental', 'service') and starts_at <= e and ends_at > e;
+    exit when e2 is null;
+    e := e2;
+  end loop;
+  select case when bool_or(kind = 'service') then 'service' else 'uthyrd' end into st from public.calendar_events
+   where machine_id = p_machine and cancelled_at is null and kind in ('rental', 'service') and starts_at <= t and ends_at > t;
+  return jsonb_build_object('state', st, 'until', e, 'days_remaining', greatest(1, ceil(extract(epoch from (e - t)) / 86400)::int),
+                            'next_start', nxt.starts_at, 'next_kind', nxt.kind);
+end $$;
+revoke all on function public.machine_availability(uuid) from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- service tasks (templates per model) and the append-only record of what was done
+-- ---------------------------------------------------------------------------------------------------------------------
+create table if not exists public.service_tasks (
+  id uuid primary key default gen_random_uuid(),
+  model_code text not null references public.machine_models (code),
+  task text not null check (char_length(task) between 1 and 400),
+  kind text not null default 'recurring' check (kind in ('recurring', 'first', 'asneeded')),
+  every_days int check (every_days is null or every_days between 1 and 3650),
+  every_months int check (every_months is null or every_months between 1 and 120),
+  every_hours int check (every_hours is null or every_hours between 1 and 100000),
+  manual text not null default '' check (char_length(manual) <= 200),
+  page int check (page is null or page between 1 and 5000),
+  verified boolean not null default false,          -- the first batch is an AI extract of the manuals: a person must check it
+  archived_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists service_tasks_model_idx on public.service_tasks (model_code);
+
+create table if not exists public.service_records (
+  id uuid primary key default gen_random_uuid(),
+  machine_id uuid not null references public.machines (id),
+  task_id uuid references public.service_tasks (id),
+  task text not null check (char_length(task) between 1 and 400),
+  done_at timestamptz not null default now(),
+  done_by uuid not null default auth.uid() references public.profiles (id),
+  operating_hours int check (operating_hours is null or operating_hours between 0 and 1000000),
+  note text not null default '' check (char_length(note) <= 2000),
+  corrects_id uuid references public.service_records (id),   -- a mistake is corrected by a NEW record pointing at the old one
+  created_at timestamptz not null default now()
+);
+create index if not exists service_records_machine_idx on public.service_records (machine_id, done_at desc);
+
+create or replace function public.block_row_change() returns trigger
+language plpgsql set search_path = public, pg_temp as $$
+begin
+  raise exception '% on % is not allowed: rows here are insert-only (add a correcting record instead)', tg_op, tg_table_name using errcode = '42501';
+end $$;
+drop trigger if exists service_records_immutable on public.service_records;
+create trigger service_records_immutable before update or delete on public.service_records for each row execute function public.block_row_change();
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- inspections and their templates - editable for 24 hours, then "set like concrete" (enforced here, not only in the UI)
+-- ---------------------------------------------------------------------------------------------------------------------
+create table if not exists public.inspection_templates (
+  id uuid primary key default gen_random_uuid(),
+  kind text not null check (kind in ('incoming', 'predelivery', 'other')),
+  name text not null check (char_length(name) between 1 and 80),
+  items jsonb not null check (jsonb_typeof(items) = 'array' and jsonb_array_length(items) between 1 and 60),
+  created_by uuid default auth.uid() references public.profiles (id),
+  created_at timestamptz not null default now(),
+  archived_at timestamptz
+);
+
+create table if not exists public.inspections (
+  id uuid primary key default gen_random_uuid(),
+  machine_id uuid not null references public.machines (id),
+  template_id uuid references public.inspection_templates (id),
+  kind text not null check (kind in ('incoming', 'predelivery', 'other')),
+  name text not null check (char_length(name) between 1 and 80),
+  status text not null default 'open' check (status in ('open', 'done')),
+  started_by uuid not null default auth.uid() references public.profiles (id),
+  notes text not null default '' check (char_length(notes) <= 4000),
+  created_at timestamptz not null default now(),
+  completed_at timestamptz
+);
+create index if not exists inspections_machine_idx on public.inspections (machine_id, created_at desc);
+
+create table if not exists public.inspection_items (
+  id uuid primary key default gen_random_uuid(),
+  inspection_id uuid not null references public.inspections (id),
+  position int not null check (position between 0 and 200),
+  label text not null check (char_length(label) between 1 and 200),
+  done boolean not null default false,
+  note text not null default '' check (char_length(note) <= 1000),
+  done_by uuid references public.profiles (id),
+  done_at timestamptz,
+  unique (inspection_id, position)
+);
+
+create or replace function public.lock_templates() returns trigger
+language plpgsql set search_path = public, pg_temp as $$
+begin
+  if tg_op = 'DELETE' then raise exception 'templates are never deleted (archive instead)' using errcode = '42501'; end if;
+  if now() >= old.created_at + interval '24 hours'
+     and (new.items is distinct from old.items or new.name is distinct from old.name or new.kind is distinct from old.kind) then
+    raise exception 'this template is locked: it could only be edited for 24 hours after it was created' using errcode = '42501';
+  end if;
+  return new;
+end $$;
+drop trigger if exists inspection_templates_lock on public.inspection_templates;
+create trigger inspection_templates_lock before update or delete on public.inspection_templates for each row execute function public.lock_templates();
+
+create or replace function public.lock_inspections() returns trigger
+language plpgsql set search_path = public, pg_temp as $$
+begin
+  if tg_op = 'DELETE' then raise exception 'inspections are never deleted' using errcode = '42501'; end if;
+  if now() >= old.created_at + interval '24 hours' then
+    raise exception 'this inspection is locked: it could only be edited for 24 hours after it was started' using errcode = '42501';
+  end if;
+  if new.status = 'done' and old.status <> 'done' then new.completed_at := now(); end if;
+  return new;
+end $$;
+drop trigger if exists inspections_lock on public.inspections;
+create trigger inspections_lock before update or delete on public.inspections for each row execute function public.lock_inspections();
+
+create or replace function public.lock_inspection_items() returns trigger
+language plpgsql set search_path = public, pg_temp as $$
+declare started timestamptz;
+begin
+  if tg_op = 'DELETE' then raise exception 'inspection items are never deleted' using errcode = '42501'; end if;
+  select created_at into started from public.inspections where id = coalesce(new.inspection_id, old.inspection_id);
+  if started is null or now() >= started + interval '24 hours' then
+    raise exception 'this inspection is locked' using errcode = '42501';
+  end if;
+  if tg_op = 'UPDATE' then
+    if new.inspection_id <> old.inspection_id or new.position <> old.position or new.label <> old.label then
+      raise exception 'only done / note may change on an inspection item' using errcode = '42501';
+    end if;
+    if new.done and not old.done then new.done_by := auth.uid(); new.done_at := now();
+    elsif not new.done then new.done_by := null; new.done_at := null; end if;
+  end if;
+  return new;
+end $$;
+drop trigger if exists inspection_items_lock on public.inspection_items;
+create trigger inspection_items_lock before insert or update or delete on public.inspection_items for each row execute function public.lock_inspection_items();
+
+-- starts an inspection from a template: copies the checklist, so later template edits never change a running inspection
+create or replace function public.start_inspection(p_machine uuid, p_template uuid)
+returns uuid language plpgsql security definer set search_path = public, pg_temp as $$
+declare t public.inspection_templates; i uuid; x jsonb; n int := 0;
+begin
+  if not public.is_staff() then raise exception 'not allowed' using errcode = '42501'; end if;
+  select * into t from public.inspection_templates where id = p_template and archived_at is null;
+  if not found then raise exception 'unknown template'; end if;
+  insert into public.inspections (machine_id, template_id, kind, name, started_by) values (p_machine, t.id, t.kind, t.name, auth.uid()) returning id into i;
+  for x in select * from jsonb_array_elements(t.items) loop
+    insert into public.inspection_items (inspection_id, position, label) values (i, n, left(x #>> '{}', 200));
+    n := n + 1;
+  end loop;
+  return i;
+end $$;
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- product catalogue (imported from the stock app) with fuzzy search
+-- ---------------------------------------------------------------------------------------------------------------------
+create table if not exists public.products (
+  id uuid primary key default gen_random_uuid(),
+  manufacturer text not null default '' check (char_length(manufacturer) <= 80),
+  part_number text not null check (char_length(part_number) between 1 and 60),
+  btk text not null default '' check (char_length(btk) <= 40),
+  name_sv text not null default '' check (char_length(name_sv) <= 300),
+  name_en text not null default '' check (char_length(name_en) <= 300),
+  alt_numbers text not null default '' check (char_length(alt_numbers) <= 300),
+  comments text not null default '' check (char_length(comments) <= 1000),
+  link text not null default '' check (char_length(link) <= 2000 and (link = '' or link ~* '^https?://')),
+  archived_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (manufacturer, part_number)
+);
+create index if not exists products_search_idx on public.products using gin
+  ((lower(part_number || ' ' || name_sv || ' ' || name_en || ' ' || alt_numbers)) extensions.gin_trgm_ops);
+create index if not exists products_part_idx on public.products (regexp_replace(lower(part_number), '[^a-z0-9]', '', 'g'));
+
+create table if not exists public.product_words (word text primary key check (char_length(word) between 3 and 40));
+
+-- exact first (part number however it is typed, or every word of the name), then similar, with a score
+create or replace function public.search_products(q text, lim int default 40)
+returns table (id uuid, manufacturer text, part_number text, name_sv text, name_en text, alt_numbers text, link text, score real, exact boolean)
+language sql stable security invoker set search_path = public, extensions, pg_temp as $$
+  with s as (select lower(trim(q)) as q, regexp_replace(lower(trim(q)), '[^a-z0-9åäö]', '', 'g') as c),
+  hits as (
+    select p.*,
+      (length(s.c) >= 3 and (regexp_replace(lower(p.part_number), '[^a-z0-9]', '', 'g') = s.c
+         or regexp_replace(lower(p.part_number || p.alt_numbers), '[^a-z0-9]', '', 'g') like '%' || s.c || '%')) as part_hit,
+      (s.q <> '' and not exists (select 1 from regexp_split_to_table(s.q, '[^a-z0-9åäö]+') w
+           where w <> '' and lower(p.part_number || ' ' || p.name_sv || ' ' || p.name_en || ' ' || p.alt_numbers || ' ' || p.manufacturer) not like '%' || w || '%')) as word_hit,
+      greatest(similarity(lower(p.part_number), s.q), similarity(lower(p.name_sv), s.q), similarity(lower(p.name_en), s.q)) as sim
+    from public.products p, s where p.archived_at is null and s.q <> ''
+  )
+  select h.id, h.manufacturer, h.part_number, h.name_sv, h.name_en, h.alt_numbers, h.link,
+         case when h.part_hit then 2 else h.sim + case when h.word_hit then 1 else 0 end end::real as score,
+         (h.part_hit or h.word_hit) as exact
+  from hits h
+  where h.part_hit or h.word_hit or h.sim >= 0.25
+  order by (h.part_hit or h.word_hit) desc, 8 desc
+  limit least(greatest(lim, 1), 200)
+$$;
+
+-- "Menade du ...?": replace each word that is not in the catalogue's vocabulary by the closest word that is
+create or replace function public.suggest_query(q text)
+returns text language plpgsql stable security invoker set search_path = public, extensions, pg_temp as $$
+declare w text; best text; out text[] := '{}'; changed boolean := false;
+begin
+  for w in select x from regexp_split_to_table(lower(trim(q)), '[^a-z0-9åäö]+') x where x <> '' loop
+    if length(w) < 3 or exists (select 1 from public.product_words where word = w) then out := out || w;
+    else
+      select pw.word into best from public.product_words pw where similarity(pw.word, w) >= 0.3 order by similarity(pw.word, w) desc, pw.word limit 1;
+      if best is not null and best <> w then out := out || best; changed := true; else out := out || w; end if;
+    end if;
+  end loop;
+  return case when changed then array_to_string(out, ' ') else '' end;
+end $$;
+
+-- bulk import (from the stock app's CSV, parsed in the browser): admin only, ONE audit entry for the whole batch
+create or replace function public.import_products(p_rows jsonb)
+returns jsonb language plpgsql security definer set search_path = public, extensions, pg_temp as $$
+declare r jsonb; ins int := 0; upd int := 0; skipped int := 0; pn text; mf text; was boolean; w text;
+begin
+  if not public.is_admin() then raise exception 'admin only' using errcode = '42501'; end if;
+  if jsonb_typeof(p_rows) <> 'array' or jsonb_array_length(p_rows) > 20000 then raise exception 'send an array of at most 20000 rows'; end if;
+  for r in select * from jsonb_array_elements(p_rows) loop
+    pn := left(trim(coalesce(r ->> 'part_number', '')), 60);
+    mf := left(trim(coalesce(r ->> 'manufacturer', '')), 80);
+    if pn = '' then skipped := skipped + 1; continue; end if;
+    insert into public.products as p (manufacturer, part_number, btk, name_sv, name_en, alt_numbers, comments, link)
+    values (mf, pn, left(coalesce(r ->> 'btk', ''), 40), left(coalesce(r ->> 'name_sv', ''), 300), left(coalesce(r ->> 'name_en', ''), 300),
+            left(coalesce(r ->> 'alt_numbers', ''), 300), left(coalesce(r ->> 'comments', ''), 1000),
+            case when coalesce(r ->> 'link', '') ~* '^https?://' then left(r ->> 'link', 2000) else '' end)
+    on conflict (manufacturer, part_number) do update set
+      btk = excluded.btk, name_sv = excluded.name_sv, name_en = excluded.name_en, alt_numbers = excluded.alt_numbers,
+      comments = excluded.comments, link = excluded.link, archived_at = null, updated_at = now()
+    returning (xmax = 0) into was;
+    if was then ins := ins + 1; else upd := upd + 1; end if;
+    for w in select x from regexp_split_to_table(lower(coalesce(r ->> 'name_sv', '') || ' ' || coalesce(r ->> 'name_en', '')), '[^a-z0-9åäö]+') x
+             where length(x) between 3 and 40 loop
+      insert into public.product_words (word) values (w) on conflict do nothing;
+    end loop;
+  end loop;
+  perform public.audit_append('import', 'products', null, jsonb_build_object('inserted', ins, 'updated', upd, 'skipped', skipped,
+          'payload_sha256', encode(extensions.digest(p_rows::text, 'sha256'), 'hex')));
+  return jsonb_build_object('inserted', ins, 'updated', upd, 'skipped', skipped);
+end $$;
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- settings, subscriptions, login throttling
+-- ---------------------------------------------------------------------------------------------------------------------
+create table if not exists public.settings (
+  key text primary key check (key ~ '^[a-z][a-z0-9_]{0,39}$'),
+  value jsonb not null,
+  updated_at timestamptz not null default now()
+);
+insert into public.settings (key, value) values
+  ('contact_name', '""'), ('contact_phone', '""'), ('contact_email', '""'),
+  ('allowed_countries', '["SE","NO"]'), ('sms_gateways', '[]')
+on conflict (key) do nothing;
+
+create table if not exists public.subscriptions (
+  id uuid primary key default gen_random_uuid(),
+  email text not null unique check (email ~ '^[A-Za-z0-9._+''-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$' and char_length(email) <= 254),
+  topics text[] not null default '{fleet,calendar}',
+  token_hash text not null,                      -- sha256 of the confirm/unsubscribe token; the token itself only ever goes by mail
+  confirmed_at timestamptz,
+  unsubscribed_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+-- written and read ONLY by the Edge Functions (service role): RLS on, no policy, no grant
+create table if not exists public.login_attempts (
+  id bigint generated always as identity primary key,
+  key_hash text not null,
+  ok boolean not null,
+  at timestamptz not null default now()
+);
+create index if not exists login_attempts_key_idx on public.login_attempts (key_hash, at desc);
+create table if not exists public.used_nonces (nonce text primary key, at timestamptz not null default now());
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- admin operations (roles can only be changed here - never by a direct UPDATE)
+-- ---------------------------------------------------------------------------------------------------------------------
+create or replace function public.admin_set_role(p_user uuid, p_role public.app_role, p_active boolean default true, p_workshop uuid default null)
+returns void language plpgsql security definer set search_path = public, pg_temp as $$
+declare cur public.profiles;
+begin
+  if not public.is_admin() then raise exception 'admin only' using errcode = '42501'; end if;
+  select * into cur from public.profiles where id = p_user for update;
+  if not found then raise exception 'unknown user'; end if;
+  if p_user = auth.uid() then raise exception 'you cannot change your own role (ask another admin)' using errcode = '42501'; end if;
+  if cur.role = 'admin' and cur.active and (p_role <> 'admin' or not p_active)
+     and (select count(*) from public.profiles where role = 'admin' and active) <= 1 then
+    raise exception 'the last active admin cannot be demoted or disabled';
+  end if;
+  update public.profiles set role = p_role, active = p_active, workshop_id = coalesce(p_workshop, workshop_id) where id = p_user;
+end $$;
+
+-- the very first admin: works exactly once - only while NO admin exists
+create or replace function public.bootstrap_first_admin(p_email text)
+returns void language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  if exists (select 1 from public.profiles where role = 'admin') then raise exception 'an admin already exists'; end if;
+  update public.profiles set role = 'admin', active = true where lower(email) = lower(p_email);
+  if not found then raise exception 'no such user - create the user first (Authentication > Users)'; end if;
+  perform public.audit_append('bootstrap_admin', 'profiles', null, jsonb_build_object('email', p_email));
+end $$;
+revoke execute on function public.bootstrap_first_admin(text) from public, anon, authenticated;   -- run from the SQL editor only
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- the PUBLIC surface (the QR page). Small, fixed shapes: no repair history, no notes, no serial/order numbers.
+-- ---------------------------------------------------------------------------------------------------------------------
+create or replace function public.public_contact() returns jsonb
+language sql stable security definer set search_path = public, pg_temp as $$
+  select jsonb_build_object(
+    'name', coalesce((select value #>> '{}' from public.settings where key = 'contact_name'), ''),
+    'phone', coalesce((select value #>> '{}' from public.settings where key = 'contact_phone'), ''),
+    'email', coalesce((select value #>> '{}' from public.settings where key = 'contact_email'), ''))
+$$;
+
+create or replace function public.public_machine(p_number text) returns jsonb
+language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare m record;
+begin
+  if p_number is null or char_length(p_number) > 40 then return null; end if;
+  select ma.id, ma.number, ma.name, ma.model_code, mo.name as model_name, mo.manufacturer, mo.manual_url, ma.accessories
+    into m from public.machines ma join public.machine_models mo on mo.code = ma.model_code
+   where ma.number = upper(trim(p_number)) and ma.archived_at is null;
+  if not found then return null; end if;
+  return jsonb_build_object('number', m.number, 'name', m.name, 'model', m.model_name, 'manufacturer', m.manufacturer,
+                            'manual_url', m.manual_url, 'accessories', to_jsonb(m.accessories),
+                            'availability', public.machine_availability(m.id), 'contact', public.public_contact());
+end $$;
+
+create or replace function public.public_fleet() returns jsonb
+language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce(jsonb_agg(jsonb_build_object('number', ma.number, 'name', ma.name, 'model', ma.model_code,
+                                               'availability', public.machine_availability(ma.id)) order by ma.model_code, ma.seq), '[]'::jsonb)
+  from public.machines ma where ma.archived_at is null
+$$;
+
+-- keep-alive for the free plan (real reads + one real write, at most once a minute)
+create table if not exists public.keepalive_heartbeat (
+  id int primary key default 1 check (id = 1), pinged_at timestamptz not null default now(), pings bigint not null default 0);
+create or replace function public.keepalive_ping() returns jsonb
+language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  perform 1 from public.machines limit 1;
+  perform 1 from public.products limit 1;
+  insert into public.keepalive_heartbeat as h (id, pinged_at, pings) values (1, now(), 1)
+  on conflict (id) do update set pinged_at = now(), pings = h.pings + 1 where h.pinged_at < now() - interval '1 minute';
+  return jsonb_build_object('ok', true, 'at', now());
+end $$;
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- audit triggers on the tables that matter
+-- ---------------------------------------------------------------------------------------------------------------------
+do $$
+declare t text;
+begin
+  foreach t in array array['workshops', 'machine_models', 'machines', 'calendar_events', 'service_tasks', 'service_records',
+                           'inspection_templates', 'inspections', 'inspection_items', 'profiles', 'settings', 'subscriptions'] loop
+    execute format('drop trigger if exists audit_row_trg on public.%I', t);
+    execute format('create trigger audit_row_trg after insert or update on public.%I for each row execute function public.audit_row()', t);
+  end loop;
+end $$;
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- row level security + grants (default deny: every table is locked, then opened one verb at a time)
+-- ---------------------------------------------------------------------------------------------------------------------
+do $$
+declare t text;
+begin
+  foreach t in array array['workshops', 'profiles', 'audit_log', 'machine_models', 'machines', 'calendar_events', 'service_tasks', 'service_records',
+                           'inspection_templates', 'inspections', 'inspection_items', 'products', 'product_words', 'settings', 'subscriptions',
+                           'login_attempts', 'used_nonces', 'keepalive_heartbeat'] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('revoke all on public.%I from public, anon, authenticated', t);
+  end loop;
+end $$;
+
+-- policies are dropped and recreated so this file can be re-run
+do $$
+declare r record;
+begin
+  for r in select schemaname, tablename, policyname from pg_policies where schemaname = 'public' loop
+    execute format('drop policy %I on %I.%I', r.policyname, r.schemaname, r.tablename);
+  end loop;
+end $$;
+
+-- reads (staff see the whole fleet; admins also see users and the log)
+grant select on public.workshops, public.machine_models, public.machines, public.calendar_events, public.service_tasks, public.service_records,
+  public.inspection_templates, public.inspections, public.inspection_items, public.products, public.product_words to authenticated;
+create policy staff_read on public.workshops for select to authenticated using (public.is_staff());
+create policy staff_read on public.machine_models for select to authenticated using (public.is_staff());
+create policy staff_read on public.machines for select to authenticated using (public.is_staff());
+create policy staff_read on public.calendar_events for select to authenticated using (public.is_staff());
+create policy staff_read on public.service_tasks for select to authenticated using (public.is_staff());
+create policy staff_read on public.service_records for select to authenticated using (public.is_staff());
+create policy staff_read on public.inspection_templates for select to authenticated using (public.is_staff());
+create policy staff_read on public.inspections for select to authenticated using (public.is_staff());
+create policy staff_read on public.inspection_items for select to authenticated using (public.is_staff());
+create policy staff_read on public.products for select to authenticated using (public.is_staff());
+create policy staff_read on public.product_words for select to authenticated using (public.is_staff());
+
+grant select on public.profiles to authenticated;
+create policy self_or_admin_read on public.profiles for select to authenticated using (id = auth.uid() or public.is_admin());
+-- a user may rename THEMSELVES and nothing else (role / active / workshop only through admin_set_role)
+grant update (display_name) on public.profiles to authenticated;
+create policy self_rename on public.profiles for update to authenticated using (id = auth.uid()) with check (id = auth.uid());
+
+grant select on public.audit_log to authenticated;
+create policy admin_read on public.audit_log for select to authenticated using (public.is_admin());
+
+grant select, update on public.settings to authenticated;
+create policy admin_read on public.settings for select to authenticated using (public.is_admin());
+create policy admin_write on public.settings for update to authenticated using (public.is_admin()) with check (public.is_admin());
+
+grant select on public.subscriptions to authenticated;
+create policy admin_read on public.subscriptions for select to authenticated using (public.is_admin());
+
+-- machines: staff may change the everyday fields; structure (model, number, workshop, archiving) only through the admin functions
+grant update (name, serial, order_number, notes, accessories, assigned_to) on public.machines to authenticated;
+create policy staff_update on public.machines for update to authenticated using (public.is_staff()) with check (public.is_staff());
+
+-- machine models, service tasks, products, workshops: admin writes
+grant insert, update on public.machine_models, public.workshops, public.service_tasks to authenticated;
+create policy admin_insert on public.machine_models for insert to authenticated with check (public.is_admin());
+create policy admin_update on public.machine_models for update to authenticated using (public.is_admin()) with check (public.is_admin());
+create policy admin_insert on public.workshops for insert to authenticated with check (public.is_admin());
+create policy admin_update on public.workshops for update to authenticated using (public.is_admin()) with check (public.is_admin());
+create policy admin_insert on public.service_tasks for insert to authenticated with check (public.is_admin());
+create policy admin_update on public.service_tasks for update to authenticated using (public.is_admin()) with check (public.is_admin());
+-- anyone on staff may tick a task "verified against the manual" - and only that - through this function
+create or replace function public.verify_service_task(p_id uuid, p_verified boolean default true)
+returns void language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  if not public.is_staff() then raise exception 'not allowed' using errcode = '42501'; end if;
+  update public.service_tasks set verified = coalesce(p_verified, true) where id = p_id;
+end $$;
+
+-- calendar: mechanics and admins both book; nothing is deleted, an event is cancelled
+grant insert, update (kind, title, note, starts_at, ends_at, all_day, cancelled_at) on public.calendar_events to authenticated;
+create policy staff_insert on public.calendar_events for insert to authenticated with check (public.is_staff() and created_by = auth.uid());
+create policy staff_update on public.calendar_events for update to authenticated using (public.is_staff()) with check (public.is_staff());
+
+-- service records: insert-only
+grant insert on public.service_records to authenticated;
+create policy staff_insert on public.service_records for insert to authenticated with check (public.is_staff() and done_by = auth.uid());
+
+-- inspections (24 h lock enforced by triggers above)
+grant insert, update on public.inspection_templates to authenticated;
+create policy staff_insert on public.inspection_templates for insert to authenticated with check (public.is_staff() and created_by = auth.uid());
+create policy staff_update on public.inspection_templates for update to authenticated using (public.is_staff()) with check (public.is_staff());
+grant update (status, notes, completed_at) on public.inspections to authenticated;
+create policy staff_update on public.inspections for update to authenticated using (public.is_staff()) with check (public.is_staff());
+grant update (done, note) on public.inspection_items to authenticated;
+create policy staff_update on public.inspection_items for update to authenticated using (public.is_staff()) with check (public.is_staff());
+-- (inspections and their items are created through start_inspection())
+
+-- functions: nothing is callable by default, then exactly what each audience needs
+revoke execute on all functions in schema public from public, anon, authenticated;
+grant execute on function public.is_staff(), public.is_admin() to authenticated;
+grant execute on function public.search_products(text, int), public.suggest_query(text), public.log_client_event(text, jsonb),
+  public.verify_audit_chain(), public.create_machine(uuid, text, text, text, text, text, text[], int), public.archive_machine(uuid, boolean),
+  public.start_inspection(uuid, uuid), public.verify_service_task(uuid, boolean), public.import_products(jsonb), public.admin_set_role(uuid, public.app_role, boolean, uuid) to authenticated;
+grant execute on function public.public_machine(text), public.public_fleet(), public.public_contact(), public.audit_head(),
+  public.keepalive_ping() to anon, authenticated;
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- the Edge Functions' own role (service_role): only what they need - nothing else is granted to it either
+-- ---------------------------------------------------------------------------------------------------------------------
+grant usage on schema public to service_role;
+grant select, insert, update on public.login_attempts, public.used_nonces, public.subscriptions to service_role;
+grant delete on public.login_attempts, public.used_nonces to service_role;          -- housekeeping of throttle rows only
+grant select on public.settings, public.profiles to service_role;
+grant execute on function public.audit_append(text, text, text, jsonb) to service_role;
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- the read-only role for the nightly backup mirror (scripts/mirror.mjs). The ROLE is created by supabase/mirror_reader.sql (it
+-- needs a password you choose); this function gives it SELECT on the tables worth mirroring - and nothing else. Re-running
+-- schema.sql re-applies it, because the policy clean-up above would otherwise remove its read policies.
+-- ---------------------------------------------------------------------------------------------------------------------
+create or replace function public.apply_mirror_grants() returns void
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare t text;
+begin
+  if not exists (select 1 from pg_roles where rolname = 'mirror_reader') then return; end if;
+  execute 'grant usage on schema public to mirror_reader';
+  foreach t in array array['audit_log', 'workshops', 'profiles', 'machine_models', 'machines', 'calendar_events', 'service_tasks', 'service_records',
+                           'inspection_templates', 'inspections', 'inspection_items', 'products', 'settings', 'subscriptions'] loop
+    execute format('grant select on public.%I to mirror_reader', t);
+    execute format('drop policy if exists mirror_read on public.%I', t);
+    execute format('create policy mirror_read on public.%I for select to mirror_reader using (true)', t);
+  end loop;
+end $$;
+revoke execute on function public.apply_mirror_grants() from public, anon, authenticated;
+select public.apply_mirror_grants();

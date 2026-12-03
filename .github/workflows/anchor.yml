@@ -1,0 +1,49 @@
+name: anchor
+
+# Once a day: take the audit log's newest hash (public, harmless), timestamp it on the BITCOIN chain with OpenTimestamps (free,
+# no coins, no wallet, no mining), and commit the proof to anchors/. Anyone can later prove that the log looked like this on that
+# day: even a perfectly consistent rewrite of the database AND its mirror cannot back-date history.
+# Needs the repository variables SUPABASE_URL and SUPABASE_ANON_KEY (public values). The proof becomes complete about a day
+# after stamping (Bitcoin confirmation), which the next run upgrades.
+
+on:
+  schedule:
+    - cron: '53 3 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: anchor
+  cancel-in-progress: false
+
+jobs:
+  anchor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install opentimestamps-client==0.7.2
+      - name: Anchor today's head
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+        run: |
+          node scripts/anchor.mjs
+          day=$(date -u +%F)
+          if [ -f "anchors/$day.txt" ] && [ ! -f "anchors/$day.txt.ots" ]; then ots stamp "anchors/$day.txt"; fi
+          # complete the older proofs whose Bitcoin block has since been mined (a failure to upgrade one is not an error: try again tomorrow)
+          for f in anchors/*.ots; do [ -e "$f" ] && ots upgrade "$f" || true; done
+      - name: Commit the proofs
+        run: |
+          git config user.name "anchor-bot"
+          git config user.email "anchor-bot@users.noreply.github.com"
+          git add anchors
+          if git diff --cached --quiet; then echo "nothing new"; else git commit -m "Anchor audit log head ($(date -u +%F))" && git push; fi

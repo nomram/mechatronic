@@ -1,0 +1,272 @@
+// SUPABASE backend: the same interface as local.js, talking to the real project. Selected when js/config.js has a URL
+// and anon key. Everything that needs a decision (who may do what) is decided by the DATABASE (row level security,
+// functions in supabase/schema.sql) - this file only asks. Hiding a button in the UI is courtesy, never protection.
+//
+// Login goes through the login-gate Edge Function (throttle, slider, country check), then the returned session is
+// handed to supabase-js. "Remember me" picks where that session lives: localStorage (kept) or sessionStorage (until
+// the tab closes). The password itself is never stored by the app.
+
+import { ApiError, fromSupabase } from './errors.js';
+import { cleanText } from '../../modules/sanitize.js';
+import { verifyChain } from '../../modules/hash-chain.js';
+import { availability, toApiShape } from '../../modules/availability.js';
+
+const REMEMBER_KEY = 'mp_remember';
+
+export function createSupabaseApi(cfg) {
+  const remember = () => { try { return localStorage.getItem(REMEMBER_KEY) === '1'; } catch { return false; } };
+  const store = {
+    getItem: (k) => { try { return localStorage.getItem(k) ?? sessionStorage.getItem(k); } catch { return null; } },
+    setItem: (k, v) => { try { (remember() ? localStorage : sessionStorage).setItem(k, v); } catch { /* not persisted */ } },
+    removeItem: (k) => { try { localStorage.removeItem(k); sessionStorage.removeItem(k); } catch { /* nothing */ } },
+  };
+  const sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, {
+    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storage: store, storageKey: 'mp_auth' },
+  });
+  const fnUrl = (name) => `${cfg.supabaseUrl.replace(/\/$/, '')}/functions/v1/${name}`;
+  const unwrap = ({ data, error }) => { if (error) throw fromSupabase(error); return data; };
+
+  let me = null;
+  const listeners = new Set();
+  const emit = () => listeners.forEach((f) => f(me));
+
+  async function loadProfile() {
+    const { data: s } = await sb.auth.getSession();
+    if (!s?.session) { me = null; return null; }
+    const { data, error } = await sb.from('profiles').select('id, email, display_name, role, active').eq('id', s.session.user.id).maybeSingle();
+    me = error || !data ? null : data;
+    return me;
+  }
+
+  // Edge Function with the caller's login (for admin-users / fleet-mail staff actions)
+  async function invoke(name, body) {
+    const { data, error } = await sb.functions.invoke(name, { body });
+    if (error) {
+      let msg = ''; let code = 'unknown';
+      try { const j = await error.context.json(); msg = j.error || ''; } catch { /* no body */ }
+      if (/Failed to fetch/i.test(String(error.message))) code = 'network';
+      throw new ApiError(code, msg || 'Något gick fel. Försök igen.');
+    }
+    return data;
+  }
+
+  // Edge Function without a login (the gate itself), with the public anon key
+  async function gate(body) {
+    let res;
+    try {
+      res = await fetch(fnUrl('login-gate'), { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: cfg.supabaseAnonKey, Authorization: `Bearer ${cfg.supabaseAnonKey}` }, body: JSON.stringify(body) });
+    } catch { throw new ApiError('network', 'Det går inte att nå servern just nu.'); }
+    const data = await res.json().catch(() => ({}));
+    return { status: res.status, data };
+  }
+
+  const api = {
+    mode: 'supabase',
+    label: '',
+
+    auth: {
+      async init() { return loadProfile(); },
+      user: () => me,
+      onChange(cb) { listeners.add(cb); return () => listeners.delete(cb); },
+      async status(email) {
+        const { status, data } = await gate({ action: 'status', email });
+        if (status !== 200) return { needsSlider: false, locked: false, retryAfterSec: 0, challenge: null };
+        return data;
+      },
+      async login({ email, password, remember: keep, challenge, trace }) {
+        try { localStorage.setItem(REMEMBER_KEY, keep ? '1' : '0'); } catch { /* ignore */ }
+        const { status, data } = await gate({ action: 'login', email, password, challenge, trace });
+        if (status === 429) throw new ApiError('locked', data.error, { retryAfterSec: data.retryAfterSec });
+        if (status === 428) throw new ApiError('slider', data.error, { challenge: data.challenge });
+        if (status === 403) throw new ApiError(/inaktiverat/i.test(data.error || '') ? 'inactive' : 'blocked', data.error);
+        if (status !== 200 || !data.session) throw new ApiError('invalid', data.error || 'Fel e-post eller lösenord.', { needsSlider: !!data.needsSlider, challenge: data.challenge });
+        const { error } = await sb.auth.setSession({ access_token: data.session.access_token, refresh_token: data.session.refresh_token });
+        if (error) throw new ApiError('unknown', 'Inloggningen kunde inte slutföras.');
+        await loadProfile(); emit();
+        return me;
+      },
+      async logout() { await sb.auth.signOut(); me = null; emit(); },
+      async reset(email) { await gate({ action: 'reset', email }); return true; },
+      async setPassword(pw) { unwrap(await sb.auth.updateUser({ password: pw })); },
+    },
+
+    async checkCountry() {
+      try { const { status, data } = await gate({ action: 'check' }); return status === 200 ? data : { allowed: true, country: '' }; } catch { return { allowed: true, country: '' }; }
+    },
+
+    public: {
+      async machine(number) { return unwrap(await sb.rpc('public_machine', { p_number: cleanText(number, { max: 40 }) })); },
+      async fleet() { return unwrap(await sb.rpc('public_fleet')) || []; },
+      async contact() { return unwrap(await sb.rpc('public_contact')); },
+    },
+
+    machines: {
+      async list({ includeArchived = false } = {}) {
+        let q = sb.from('machines').select('*, machine_models(name, manufacturer), workshops(name)').order('model_code').order('seq');
+        if (!includeArchived) q = q.is('archived_at', null);
+        const rows = unwrap(await q);
+        // current and future bookings in ONE query, then the same availability rule as everywhere else
+        const evs = unwrap(await sb.from('calendar_events').select('machine_id, kind, starts_at, ends_at').is('cancelled_at', null).gt('ends_at', new Date().toISOString()));
+        const by = new Map();
+        for (const e of evs) { if (!by.has(e.machine_id)) by.set(e.machine_id, []); by.get(e.machine_id).push(e); }
+        return rows.map((m) => ({ ...m, availability: toApiShape(availability(by.get(m.id) || [])), model_name: m.machine_models?.name || m.model_code, workshop_name: m.workshops?.name || '' }));
+      },
+      async get(number) {
+        const m = unwrap(await sb.from('machines').select('*, machine_models(*), workshops(name), profiles!machines_assigned_to_fkey(display_name)').eq('number', String(number).toUpperCase()).maybeSingle());
+        if (!m) return null;
+        const pubm = unwrap(await sb.rpc('public_machine', { p_number: m.number }));
+        return { ...m, model: m.machine_models, availability: pubm?.availability || null, workshop_name: m.workshops?.name || '', assigned_name: m.profiles?.display_name || '' };
+      },
+      async create(p) {
+        const r = unwrap(await sb.rpc('create_machine', { p_workshop: p.workshop_id, p_model: p.model_code, p_serial: p.serial || '', p_name: p.name || '', p_order: p.order_number || '', p_notes: p.notes || '', p_accessories: p.accessories || [], p_seq: p.seq ?? null }));
+        return r;
+      },
+      async update(id, patch) {
+        const row = {};
+        for (const [k, max] of Object.entries({ name: 80, serial: 80, order_number: 80, notes: 4000 })) if (k in patch) row[k] = cleanText(patch[k], { max, multiline: k === 'notes' });
+        if ('accessories' in patch) row.accessories = patch.accessories.map((a) => cleanText(a, { max: 60 })).filter(Boolean).slice(0, 20);
+        if ('assigned_to' in patch) row.assigned_to = patch.assigned_to || null;
+        unwrap(await sb.from('machines').update(row).eq('id', id));
+      },
+      async archive(id, on = true) { unwrap(await sb.rpc('archive_machine', { p_id: id, p_archive: on })); },
+    },
+
+    models: {
+      async list() { return unwrap(await sb.from('machine_models').select('*').order('code')); },
+      async save(p) {
+        const row = { code: p.code, name: cleanText(p.name, { max: 80 }) || p.code, manufacturer: cleanText(p.manufacturer, { max: 80 }), manual_url: p.manual_url ? String(p.manual_url).trim() : null, notes: cleanText(p.notes, { max: 2000, multiline: true }) };
+        unwrap(await sb.from('machine_models').upsert(row, { onConflict: 'code' }));
+      },
+    },
+
+    workshops: {
+      async list() { return unwrap(await sb.from('workshops').select('*').is('archived_at', null).order('name')); },
+      async save(p) { unwrap(await sb.from('workshops').insert({ name: cleanText(p.name, { max: 80 }) })); },
+    },
+
+    events: {
+      async list({ from, to } = {}) {
+        let q = sb.from('calendar_events').select('*, machines(number)');
+        if (to) q = q.lt('starts_at', to);
+        if (from) q = q.gt('ends_at', from);
+        return unwrap(await q).map((e) => ({ ...e, machine_number: e.machines?.number || '?' }));
+      },
+      async create(p) {
+        const { data: s } = await sb.auth.getSession();
+        return unwrap(await sb.from('calendar_events').insert({ machine_id: p.machine_id, kind: p.kind, title: cleanText(p.title, { max: 120 }), note: cleanText(p.note, { max: 2000, multiline: true }), starts_at: p.starts_at, ends_at: p.ends_at, all_day: !!p.all_day, created_by: s.session.user.id }).select().single());
+      },
+      async update(id, p) {
+        const row = {};
+        for (const k of ['kind', 'starts_at', 'ends_at', 'all_day']) if (k in p) row[k] = p[k];
+        if ('title' in p) row.title = cleanText(p.title, { max: 120 });
+        if ('note' in p) row.note = cleanText(p.note, { max: 2000, multiline: true });
+        unwrap(await sb.from('calendar_events').update(row).eq('id', id));
+      },
+      async cancel(id) { unwrap(await sb.from('calendar_events').update({ cancelled_at: new Date().toISOString() }).eq('id', id)); },
+    },
+
+    service: {
+      async tasks(modelCode) { return unwrap(await sb.from('service_tasks').select('*').eq('model_code', modelCode).is('archived_at', null).order('created_at')); },
+      async records(machineId) {
+        return unwrap(await sb.from('service_records').select('*, profiles(display_name, email)').eq('machine_id', machineId).order('done_at', { ascending: false }))
+          .map((r) => ({ ...r, done_by_name: r.profiles?.display_name || r.profiles?.email || '' }));
+      },
+      async addRecord(p) {
+        const { data: s } = await sb.auth.getSession();
+        return unwrap(await sb.from('service_records').insert({ machine_id: p.machine_id, task_id: p.task_id || null, task: cleanText(p.task, { max: 400 }), done_at: p.done_at || new Date().toISOString(), done_by: s.session.user.id, operating_hours: p.operating_hours ?? null, note: cleanText(p.note, { max: 2000, multiline: true }) }).select().single());
+      },
+      async verify(id, on = true) { unwrap(await sb.rpc('verify_service_task', { p_id: id, p_verified: on })); },
+    },
+
+    inspections: {
+      async templates() { return unwrap(await sb.from('inspection_templates').select('*').is('archived_at', null).order('created_at')); },
+      async saveTemplate(p) {
+        const items = (p.items || []).map((i) => cleanText(i, { max: 200 })).filter(Boolean).slice(0, 60);
+        const name = cleanText(p.name, { max: 80 });
+        if (!name || !items.length) throw new ApiError('invalid', 'Ange namn och minst en punkt.');
+        if (p.id) { unwrap(await sb.from('inspection_templates').update({ name, items, kind: p.kind }).eq('id', p.id)); return { id: p.id }; }
+        const { data: s } = await sb.auth.getSession();
+        return unwrap(await sb.from('inspection_templates').insert({ name, items, kind: p.kind || 'other', created_by: s.session.user.id }).select().single());
+      },
+      async list(machineId) { return unwrap(await sb.from('inspections').select('*').eq('machine_id', machineId).order('created_at', { ascending: false })); },
+      async get(id) {
+        const i = unwrap(await sb.from('inspections').select('*').eq('id', id).maybeSingle());
+        if (!i) return null;
+        const items = unwrap(await sb.from('inspection_items').select('*').eq('inspection_id', id).order('position'));
+        return { ...i, items };
+      },
+      async start(machineId, templateId) { return unwrap(await sb.rpc('start_inspection', { p_machine: machineId, p_template: templateId })); },
+      async setItem(id, patch) {
+        const row = {};
+        if ('done' in patch) row.done = !!patch.done;
+        if ('note' in patch) row.note = cleanText(patch.note, { max: 1000, multiline: true });
+        unwrap(await sb.from('inspection_items').update(row).eq('id', id));
+      },
+      async complete(id) { unwrap(await sb.from('inspections').update({ status: 'done' }).eq('id', id)); },
+    },
+
+    products: {
+      async search(q) {
+        const rows = unwrap(await sb.rpc('search_products', { q, lim: 60 })) || [];
+        const exact = rows.filter((r) => r.exact);
+        const similar = rows.filter((r) => !r.exact);
+        const didYouMean = exact.length ? '' : (unwrap(await sb.rpc('suggest_query', { q })) || '');
+        return { exact, similar, didYouMean };
+      },
+      async count() { const { count, error } = await sb.from('products').select('id', { count: 'exact', head: true }); if (error) throw fromSupabase(error); return count || 0; },
+      async import(rows) {
+        const total = { inserted: 0, updated: 0, skipped: 0 };
+        for (let i = 0; i < rows.length; i += 2000) {              // chunks keep each request small; each chunk is one audit entry
+          const r = unwrap(await sb.rpc('import_products', { p_rows: rows.slice(i, i + 2000) }));
+          total.inserted += r.inserted; total.updated += r.updated; total.skipped += r.skipped;
+        }
+        return total;
+      },
+    },
+
+    audit: {
+      async list(limit = 500) { return unwrap(await sb.from('audit_log').select('*').order('id', { ascending: false }).limit(limit)); },
+      async verify() {
+        // two independent checks: the database's own, and a recomputation here in the browser from the stored text
+        const server = unwrap(await sb.rpc('verify_audit_chain'))?.[0];
+        const rows = unwrap(await sb.from('audit_log').select('id, prev_hash, canon, hash').order('id').limit(20000));
+        const local = await verifyChain(rows);
+        return { ok: !!server?.ok && local.ok, checked: Number(server?.checked ?? local.checked), broken_at: server?.broken_at ?? local.brokenAt, reason: local.reason, head: local.head };
+      },
+      async head() { return unwrap(await sb.rpc('audit_head')); },
+      async clientEvent(action, details) { await sb.rpc('log_client_event', { p_action: action, p_details: details || {} }); },
+    },
+
+    users: {
+      async list() { return (await invoke('admin-users', { action: 'list' })).users; },
+      async invite(p) { return invoke('admin-users', { action: 'invite', ...p }); },
+      async setRole(id, role, active = true) { await invoke('admin-users', { action: 'set_role', user_id: id, role, active }); },
+      async reset(id) { await invoke('admin-users', { action: 'reset', user_id: id }); return true; },
+    },
+
+    settings: {
+      async get() { const rows = unwrap(await sb.from('settings').select('key, value')); return Object.fromEntries(rows.map((r) => [r.key, r.value])); },
+      async save(patch) {
+        const map = { contact_name: (v) => cleanText(v, { max: 120 }), contact_phone: (v) => cleanText(v, { max: 40 }), contact_email: (v) => cleanText(v, { max: 254 }),
+          allowed_countries: (v) => String(v).split(/[\s,;]+/).map((c) => c.toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c)),
+          sms_gateways: (v) => String(v).split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 10) };
+        for (const [k, v] of Object.entries(patch)) if (map[k]) unwrap(await sb.from('settings').update({ value: map[k](v), updated_at: new Date().toISOString() }).eq('key', k));
+      },
+    },
+
+    mail: {
+      async subscribe(email) {
+        const res = await fetch(fnUrl('fleet-mail'), { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: cfg.supabaseAnonKey, Authorization: `Bearer ${cfg.supabaseAnonKey}` }, body: JSON.stringify({ action: 'subscribe', email }) }).catch(() => null);
+        if (!res) throw new ApiError('network', 'Det går inte att nå servern just nu.');
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new ApiError(res.status === 429 ? 'locked' : 'invalid', data.error || 'Det gick inte.');
+        return true;
+      },
+      async broadcast(subject, text) { return invoke('fleet-mail', { action: 'broadcast', subject, text }); },
+      async sms(phone, text) { return invoke('fleet-mail', { action: 'sms', phone, text }); },
+    },
+  };
+
+  sb.auth.onAuthStateChange((event) => { if (event === 'SIGNED_OUT') { me = null; emit(); } });
+  return api;
+}
