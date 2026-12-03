@@ -11,6 +11,10 @@ const safe = (fn, fallback = '') => { try { return fn(); } catch { return fallba
 export const getPersonalKey = () => safe(() => localStorage.getItem(KEY) || '');
 export const setPersonalKey = (k) => safe(() => { const v = String(k || '').trim(); if (!looksLikeGroqKey(v)) throw new Error('bad'); localStorage.setItem(KEY, v); });
 export const clearPersonalKey = () => safe(() => localStorage.removeItem(KEY));
+const BACKEND_KEY = 'mp_ai_backend';
+/** 'auto' (offline model first, Groq as backup) | 'local' | 'groq' */
+export const getBackendPref = () => { const v = safe(() => localStorage.getItem(BACKEND_KEY) || ''); return v === 'local' || v === 'groq' ? v : 'auto'; };
+export const setBackendPref = (v) => safe(() => localStorage.setItem(BACKEND_KEY, v === 'local' || v === 'groq' ? v : 'auto'));
 export const getModel = () => { const m = safe(() => localStorage.getItem(MODEL_KEY) || ''); return MODELS.includes(m) ? m : DEFAULT_MODEL; };
 export const setModel = (m) => safe(() => localStorage.setItem(MODEL_KEY, MODELS.includes(m) ? m : DEFAULT_MODEL));
 export { MODELS, DEFAULT_MODEL, looksLikeGroqKey };

@@ -12,7 +12,9 @@
 import { html, raw, delegate, $, fitHeight, uid } from '../util.js';
 import { icon, openDialog, toast, confirmDialog } from '../ui.js';
 import { createRagStore } from '../rag-store.js';
-import { askDirect, getPersonalKey, setPersonalKey, clearPersonalKey, getModel, setModel, MODELS, looksLikeGroqKey } from '../assistant-client.js';
+import { askDirect, getPersonalKey, setPersonalKey, clearPersonalKey, getModel, setModel, getBackendPref, setBackendPref, MODELS, looksLikeGroqKey } from '../assistant-client.js';
+import * as LLM from '../local-llm.js';
+import { LOCAL_LIMITS } from '../../modules/llm-tools.js';
 import { buildContext, mentionedMachines, mentionedModels, citationsIn, renderChat, listItems, wantsMessage, wantsChecklist, QUICK_PROMPTS } from '../../modules/assistant.js';
 import { buildPassages, snippet } from '../../modules/rag.js';
 import { dueTasks } from '../../modules/service-due.js';
@@ -23,7 +25,7 @@ import * as logger from '../logger.js';
 const STORE = 'mp_chat_v1';
 const MODEL_LABEL = { 'llama-3.3-70b-versatile': 'Stor (bäst svar)', 'openai/gpt-oss-120b': 'Stor 2', 'llama-3.1-8b-instant': 'Snabb (sparar gratiskvot)' };
 let rag = null;                                // survives re-renders: the manuals stay loaded while you move around
-let snap = { at: 0, text: '', machines: [] };
+let snap = { at: 0, text: '', short: '', machines: [], lines: new Map() };
 
 const loadChat = () => { try { return JSON.parse(sessionStorage.getItem(STORE) || '[]').slice(-40); } catch { return []; } };
 const saveChat = (m) => { try { sessionStorage.setItem(STORE, JSON.stringify(m.slice(-40))); } catch { /* not remembered */ } };
@@ -31,14 +33,14 @@ const saveChat = (m) => { try { sessionStorage.setItem(STORE, JSON.stringify(m.s
 export async function render(ctx) {
   const { api } = ctx;
   if (!rag) rag = createRagStore(api);
-  const [status, models] = await Promise.all([api.assistant.status(), api.models.list().catch(() => [])]);
+  const [status, models, localStatus] = await Promise.all([api.assistant.status(), api.models.list().catch(() => []), LLM.status().catch(() => ({ configured: false, webgpu: false, downloaded: false, ready: false }))]);
   const manualCodes = models.filter((m) => m.manual_path).map((m) => m.code);
   const messages = loadChat();
 
   return {
     title: 'Assistent',
     html: html`<div class="chat-shell" id="shell">
-      <div class="pdf-bar"><div class="grow"><h1 style="font-size:20px">Assistent</h1><div class="muted" id="mode"></div></div>
+      <div class="pdf-bar"><div class="grow"><h1 style="font-size:20px">Assistent</h1><div class="muted" id="mode"></div><button class="btn text hidden" id="dl" data-act="dl" style="padding:0;height:auto;min-height:0">Ladda ner offline-assistenten</button></div>
         <button class="icon-btn" data-act="clear" aria-label="Rensa samtalet" title="Rensa samtalet">${icon('close')}</button>
         <button class="icon-btn" data-act="settings" aria-label="Inställningar" title="Inställningar">${icon('machine')}</button></div>
       <div class="chat-scroll" id="chat" aria-live="polite"></div>
@@ -53,8 +55,19 @@ export async function render(ctx) {
       const chat = $('#chat', root); const q = $('#q', root); const send = $('#send', root);
       let history = messages; let busy = false; let alive = true; let recog = null;
       const known = () => ({ machines: snap.machines, manuals: manualCodes });
-      const modeText = () => (getPersonalKey() ? 'Egen Groq-nyckel' : status.shared ? 'Delad Groq-nyckel' : 'Endast sökning (ingen AI-nyckel)') + (manualCodes.length ? ` · ${manualCodes.length} manual${manualCodes.length === 1 ? '' : 'er'}` : ' · inga manualer inlagda');
-      const setMode = () => { $('#mode', root).textContent = modeText(); };
+      const local = { ...localStatus };                            // { configured, webgpu, downloaded, ready, sizeGB, device, reason }
+      const groqOk = () => !!(getPersonalKey() || status.shared);
+      const localOk = () => local.configured && local.webgpu && local.downloaded;
+      // the order of preference: the on-device model (when set up AND downloaded), then Groq, then plain manual search
+      const pickBackend = () => {
+        const pref = getBackendPref();
+        if (pref === 'groq') return groqOk() ? 'groq' : localOk() ? 'local' : 'search';
+        if (pref === 'local') return localOk() ? 'local' : groqOk() ? 'groq' : 'search';
+        return localOk() ? 'local' : groqOk() ? 'groq' : 'search';
+      };
+      const modeText = () => ({ local: 'Offline-modell på din enhet', groq: getPersonalKey() ? 'Groq (egen nyckel)' : 'Groq (delad nyckel)', search: 'Endast sökning (ingen AI)' }[pickBackend()])
+        + (manualCodes.length ? ` · ${manualCodes.length} manual${manualCodes.length === 1 ? '' : 'er'}` : ' · inga manualer inlagda');
+      const setMode = () => { $('#mode', root).textContent = modeText(); $('#dl', root).classList.toggle('hidden', !(local.configured && local.webgpu && !local.downloaded)); };
       setMode();
 
       // ---- drawing --------------------------------------------------------------------------------------------------------------
@@ -67,7 +80,7 @@ export async function render(ctx) {
           m.items && m.items.length >= 3 ? `<button class="btn text" data-act="tpl" data-i="${i}">Spara som besiktningsmall</button>` : '',
           m.draft ? `<a class="btn text" href="mailto:?subject=${encodeURIComponent('Maskinpark')}&body=${encodeURIComponent(m.content.slice(0, 1500))}">E-post</a><a class="btn text" href="sms:?&body=${encodeURIComponent(m.content.slice(0, 600))}">SMS</a>` : '',
         ].join('');
-        return `<div class="msg"><div class="bub ai">${m.text ? raw(renderChat(m.content, known())).__raw : esc(m.content)}${m.note ? `<div class="muted" style="margin-top:6px">${esc(m.note)}</div>` : ''}
+        return `<div class="msg"><div class="bub ai">${m.text ? raw(renderChat(m.content, known())).__raw : esc(m.content)}${m.note || m.via ? `<div class="muted" style="margin-top:6px">${m.via === 'local' ? 'Offline-modell · ' : m.via === 'groq' ? 'Groq · ' : ''}${esc(m.note || '')}</div>` : ''}
           ${passages ? `<div class="pcards">${passages}</div>` : ''}${cites.length ? `<div class="row wrap" style="margin-top:8px">${cites.map((c) => `<a class="chip on" href="#/manual/${encodeURIComponent(c.model)}?p=${c.page}">${esc(c.model)} s.${c.page}</a>`).join('')}</div>` : ''}
           <div class="row wrap" style="margin-top:4px">${actions}</div></div></div>`;
       };
@@ -96,7 +109,10 @@ export async function render(ctx) {
         const insp = [];
         for (const i of openInsp.slice(0, 8)) { try { const g = await api.inspections.get(i.id); const mm = machines.find((x) => x.id === i.machine_id); if (g && mm) insp.push({ machine_number: mm.number, name: g.name, done: g.items.filter((x) => x.done).length, total: g.items.length }); } catch { /* skip */ } }
         const evs = events.filter((e) => !e.cancelled_at).sort((a, b) => new Date(a.starts_at) - new Date(b.starts_at));
-        snap = { at: Date.now(), machines: machines.map((m) => m.number), text: buildContext({ today: todayStockholm(), machines, due, events: evs, inspections: insp }) };
+        const data = { today: todayStockholm(), machines, due, events: evs, inspections: insp };
+        // one short line per machine for the on-device model's lookup tool
+        const lines = new Map(machines.map((m) => [m.number, buildContext({ today: data.today, machines: [m], due, events: evs.filter((e) => e.machine_number === m.number), inspections: insp.filter((i) => i.machine_number === m.number) }, { maxChars: 700 })]));
+        snap = { at: Date.now(), machines: machines.map((m) => m.number), text: buildContext(data), short: buildContext(data, { maxChars: LOCAL_LIMITS.fleetChars }), lines };
         return snap;
       }
 
@@ -122,32 +138,60 @@ export async function render(ctx) {
           for (const code of [...mentionedMachines(text, fleet.machines), ...asked]) sq = sq.replace(new RegExp(code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig'), ' ');
           sq = sq.replace(/\s+/g, ' ').trim() || text;
           const hits = rag.search(sq, { model: focus && rag.has(focus) ? focus : null, k: 10 });
-          const passages = buildPassages(hits, { budget: 4800, perPage: 1 });
-          let catalog = '';
-          try { const r = await api.products.search(text); catalog = r.exact.slice(0, 4).map((p) => `${p.part_number} | ${p.name_sv || p.name_en} | ${p.manufacturer || ''}`).join('\n'); } catch { /* the catalogue is optional */ }
-          const context = [
-            passages.length ? 'MANUALUTDRAG (citera som [MODELL s.N]; finns svaret inte här, säg det):\n' + passages.map((p) => `${p.label} ${p.text}`).join('\n---\n') : 'MANUALUTDRAG: inga träffar i de inlästa manualerna.',
-            catalog ? 'ARTIKELKATALOG (träffar):\n' + catalog : '',
-            fleet.text,
-          ].filter(Boolean).join('\n\n');
           const convo = history.slice(-8).map((m) => ({ role: m.role, content: m.content }));
+          const catalogOf = async (q2) => { try { const r = await api.products.search(q2); return r.exact.slice(0, 4).map((p) => `${p.part_number} | ${p.name_sv || p.name_en} | ${p.manufacturer || ''}`).join('\n'); } catch { return ''; } };
+          const catalog = await catalogOf(text);                       // the catalogue is optional: an error just means no matches
 
-          let out = null; let note = '';
-          const personal = getPersonalKey();
-          if (personal || status.shared) {
+          // Groq: the whole context in one request (also the backup when the offline model cannot run)
+          const runGroq = async () => {
+            const gp = buildPassages(hits, { budget: 4800, perPage: 1 });
+            const context = [
+              gp.length ? 'MANUALUTDRAG (citera som [MODELL s.N]; finns svaret inte här, säg det):\n' + gp.map((p) => `${p.label} ${p.text}`).join('\n---\n') : 'MANUALUTDRAG: inga träffar i de inlästa manualerna.',
+              catalog ? 'ARTIKELKATALOG (träffar):\n' + catalog : '',
+              fleet.text,
+            ].filter(Boolean).join('\n\n');
             typing('Skriver svar…');
+            const personal = getPersonalKey();
             const call = (model) => (personal ? askDirect({ key: personal, messages: convo, context, model }) : api.assistant.chat({ messages: convo, context, model }));
-            try { out = await call(getModel()); }
+            try { return { out: await call(getModel()), note: '' }; }
             catch (e) {
-              if (e.code === 'ratelimit' && getModel() !== 'llama-3.1-8b-instant') { typing('Gratiskvoten är full - försöker med den snabba modellen…'); try { out = await call('llama-3.1-8b-instant'); note = 'Svarade med den snabba modellen eftersom gratiskvoten för den stora var full.'; } catch (e2) { note = e2.message; } }
-              else note = e.message || 'Assistenten kunde inte nås.';
+              if (e.code === 'ratelimit' && getModel() !== 'llama-3.1-8b-instant') {
+                typing('Gratiskvoten är full - försöker med den snabba modellen…');
+                try { return { out: await call('llama-3.1-8b-instant'), note: 'Svarade med den snabba modellen eftersom gratiskvoten för den stora var full.' }; } catch (e2) { return { out: null, note: e2.message }; }
+              }
+              return { out: null, note: e.message || 'Assistenten kunde inte nås.' };
             }
-          } else note = 'Ingen AI-nyckel är inställd - här är de bästa träffarna i manualerna.';
+          };
+
+          // the on-device model: a small window, so fewer passages; it may ask for read-only lookups (tools)
+          const runLocal = async () => {
+            typing('Startar offline-modellen…');
+            await LLM.loadModel({ onProgress: (p) => typing(`Startar offline-modellen… ${Math.round((p.progress || 0) * 100)} %`) });
+            typing('Skriver svar…');
+            const lp = buildPassages(hits, { budget: LOCAL_LIMITS.passageChars, perPage: 1 });
+            const tools = {
+              sok_manual: ({ fraga, modell }) => { const m = modell && rag.has(String(modell).toUpperCase()) ? String(modell).toUpperCase() : null; return buildPassages(rag.search(fraga, { model: m, k: 4 }), { budget: 1600, perPage: 1 }).map((p) => `${p.label} ${p.text}`).join('\n---\n') || 'Inga träffar.'; },
+              sok_artikel: async ({ fraga }) => (await catalogOf(fraga)) || 'Inga träffar.',
+              maskinstatus: ({ nummer }) => fleet.lines.get(String(nummer).toUpperCase()) || 'Okänt maskinnummer.',
+              visa_sida: ({ modell, sida }) => (manualCodes.includes(String(modell).toUpperCase()) ? `Länk till sidan: [${String(modell).toUpperCase()} s.${sida}]` : 'Okänd manual.'),
+            };
+            const r = await LLM.askAssistant(text, lp, tools, { history: convo, catalog, fleet: fleet.short, onToken: (t) => typing(t) });
+            return { out: r.text ? { reply: r.text, model: 'offline' } : null, note: r.text ? (r.trimmed ? 'Svaret bygger på en förkortad bakgrund: den lokala modellen har ett litet fönster.' : '') : 'Offline-modellen gav inget svar.' };
+          };
+
+          let out = null; let note = ''; let via = pickBackend();
+          if (via === 'local') {
+            try { ({ out, note } = await runLocal()); }
+            catch (e) { logger.error('Offline-modellen:', e); note = `Offline-modellen kunde inte köras (${e && e.message ? e.message : 'okänt fel'}).`; }
+            if (!out && groqOk()) { const g = await runGroq(); out = g.out; note = `${note} Använde Groq i stället.${g.note ? ' ' + g.note : ''}`.trim(); via = 'groq'; }
+          } else if (via === 'groq') { ({ out, note } = await runGroq()); }
+          else note = 'Ingen AI är inställd - här är de bästa träffarna i manualerna.';
           typing(null);
+          const passages = buildPassages(hits, { budget: 4800, perPage: 1 });
 
           const used = passages.slice(0, 5).map((p) => ({ model: p.model, page: p.page, snippet: snippet(p.text, text, 220) }));
-          if (out && out.reply) history.push({ role: 'assistant', content: out.reply, text: true, cites: citationsIn(out.reply), items: wantsChecklist(text) ? listItems(out.reply) : [], draft: wantsMessage(text), note });
-          else history.push({ role: 'assistant', content: used.length ? 'Det här hittade jag i manualerna:' : 'Jag hittade inget om det i de inlästa manualerna.', passages: used, note });
+          if (out && out.reply) history.push({ role: 'assistant', content: out.reply, text: true, via, cites: citationsIn(out.reply), items: wantsChecklist(text) ? listItems(out.reply) : [], draft: wantsMessage(text), note });
+          else history.push({ role: 'assistant', via, content: used.length ? 'Det här hittade jag i manualerna:' : 'Jag hittade inget om det i de inlästa manualerna.', passages: used, note });
         } catch (e) {
           typing(null); logger.error('Assistenten:', e);
           history.push({ role: 'assistant', content: 'Något gick fel när jag skulle svara.', note: e && e.message ? e.message : '' });
@@ -158,6 +202,58 @@ export async function render(ctx) {
       $('#f', root).addEventListener('submit', (e) => { e.preventDefault(); ask(q.value); });
       q.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); ask(q.value); } });
       q.addEventListener('input', () => { q.style.height = 'auto'; q.style.height = Math.min(140, q.scrollHeight) + 'px'; });
+
+      async function openSettings() {
+        const fmt = (n) => (n ? `${n} GB` : 'okänd storlek');
+        const llmBox = (dlg) => {
+          const box = dlg.querySelector('#llmbox'); if (!box) return;
+          let h;
+          if (!local.configured) h = '<p class="muted">Ingen offline-modell är inställd. En utvecklare lägger in den (se ml/README.md); tills dess används Groq.</p>';
+          else if (!local.webgpu) h = `<p class="muted">${esc(local.reason || 'Den här enheten stöder inte WebGPU.')} Assistenten använder Groq i stället.</p>`;
+          else if (local.downloaded) h = `<p><b>Offline-modellen finns på den här enheten</b> och används först. Frågor lämnar inte enheten.</p><div class="row wrap"><button class="btn danger" data-act="llm-del">Ta bort från enheten</button></div>`;
+          else h = `<p class="muted">Kör assistenten helt på din enhet - gratis och utan att frågor skickas någonstans. Hämtas en gång (cirka ${esc(fmt(local.sizeGB))}); använd Wi-Fi.${local.device && local.device.weak ? ' <b>Den här enheten verkar ha lite minne - modellen kan bli seg eller krascha. Groq fungerar som reserv.</b>' : ''}</p><div class="row wrap"><button class="btn primary" data-act="llm-dl">Ladda ner offline-modellen</button></div><div class="progress hidden" id="llmbar" style="margin-top:8px"><i style="width:0%"></i></div><div class="muted" id="llmtxt"></div>`;
+          box.innerHTML = h;
+        };
+        await openDialog({
+          body: html`<div class="row"><h2 class="grow">Assistentens inställningar</h2><button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div>
+            <p class="muted">Sökningen i manualerna fungerar alltid och kostar ingenting. Svaren skrivs först av offline-modellen (om den är nedladdad), annars av Groq.</p>
+            <div class="card flat"><h3>Offline-modell (på din enhet)</h3><div id="llmbox" style="margin-top:6px"></div></div>
+            <label class="field"><span>Vilken motor ska användas?</span><select id="bk"><option value="auto" ${getBackendPref() === 'auto' ? 'selected' : ''}>Automatiskt: offline först, Groq som reserv</option><option value="local" ${getBackendPref() === 'local' ? 'selected' : ''}>Helst offline</option><option value="groq" ${getBackendPref() === 'groq' ? 'selected' : ''}>Helst Groq</option></select></label>
+            <div class="card flat"><h3>Min egen Groq-nyckel (reserv)</h3>
+              <p class="muted" style="margin:4px 0 8px">Sparas bara i den här webbläsaren och skickas bara till Groq. Skaffa en gratis på console.groq.com. ${getPersonalKey() ? html`<b>En nyckel är sparad.</b>` : ''}</p>
+              <form id="kf" class="row wrap"><label class="field grow" style="min-width:200px"><span class="sr">Groq-nyckel</span><input type="password" name="k" placeholder="gsk_…" autocomplete="off" maxlength="200"></label>
+                <button class="btn primary" type="submit">Spara</button>${getPersonalKey() ? html`<button type="button" class="btn danger" data-act="rmkey">Ta bort</button>` : ''}</form></div>
+            <label class="field"><span>Groq-modell</span><select id="mdl">${MODELS.map((m) => html`<option value="${m}" ${m === getModel() ? 'selected' : ''}>${MODEL_LABEL[m] || m}</option>`)}</select></label>
+            <p class="muted">${status.shared ? 'En delad Groq-nyckel är inställd av en administratör - du behöver ingen egen.' : 'Ingen delad Groq-nyckel är inställd. En administratör kan lägga in en under Admin > AI.'}</p>
+            <p class="muted">Integritet: med Groq skickas din fråga, utdrag ur manualerna och maskindata (nummer, status, anteckningar) till Groq. Med offline-modellen skickas inget. Skriv inga personuppgifter.</p>
+            <div class="actions"><button class="btn primary" data-act="close">Klar</button></div>`,
+          on: {
+            rmkey: (el, e, c) => { clearPersonalKey(); toast('Nyckeln är borttagen'); c.close(); },
+            'llm-dl': async (el, e, c) => {
+              const bar = c.dlg.querySelector('#llmbar'); const txt = c.dlg.querySelector('#llmtxt'); el.disabled = true; bar.classList.remove('hidden');
+              try {
+                await LLM.loadModel({ onProgress: (p) => { bar.firstElementChild.style.width = `${Math.round((p.progress || 0) * 100)}%`; txt.textContent = `${Math.round((p.progress || 0) * 100)} % - ${p.text || ''}`.slice(0, 160); } });
+                local.downloaded = true; local.ready = true; toast('Offline-modellen är klar'); llmBox(c.dlg); setMode();
+              } catch (err) { el.disabled = false; txt.textContent = `Det gick inte: ${err && err.message ? err.message : 'okänt fel'}`.slice(0, 200); logger.error('Nedladdning av modellen:', err); }
+            },
+            'llm-del': async (el, e, c) => {
+              if (!(await confirmDialog({ title: 'Ta bort offline-modellen från den här enheten?', text: 'Du kan ladda ner den igen senare.', ok: 'Ta bort', danger: true }))) return;
+              try { await LLM.deleteModel(); local.downloaded = false; local.ready = false; toast('Modellen är borttagen'); llmBox(c.dlg); setMode(); } catch (err) { toast(err.message || 'Det gick inte', { error: true }); }
+            },
+          },
+          onOpen: (dlg) => {
+            llmBox(dlg);
+            dlg.querySelector('#bk').addEventListener('change', (e) => { setBackendPref(e.target.value); setMode(); });
+            dlg.querySelector('#mdl').addEventListener('change', (e) => setModel(e.target.value));
+            dlg.querySelector('#kf').addEventListener('submit', (e) => {
+              e.preventDefault(); const v = e.target.elements.k.value.trim();
+              if (!looksLikeGroqKey(v)) return toast('Det där ser inte ut som en Groq-nyckel (börjar med gsk_).', { error: true });
+              setPersonalKey(v); e.target.elements.k.value = ''; toast('Nyckeln är sparad i den här webbläsaren'); setMode();
+            });
+          },
+        });
+        setMode();
+      }
 
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (SR) $('#mic', root).classList.remove('hidden');
@@ -179,30 +275,8 @@ export async function render(ctx) {
           recog.onend = () => { btn.classList.remove('on'); recog = null; if (alive && q.value.trim().length > 2) q.focus(); };
           try { recog.start(); } catch { recog = null; btn.classList.remove('on'); }
         },
-        settings: async () => {
-          await openDialog({
-            body: html`<div class="row"><h2 class="grow">Assistentens inställningar</h2><button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div>
-              <p class="muted">Sökningen i manualerna fungerar alltid och kostar ingenting. För skrivna svar används Groqs gratisnivå.</p>
-              <div class="card flat"><h3>Min egen Groq-nyckel</h3>
-                <p class="muted" style="margin:4px 0 8px">Sparas bara i den här webbläsaren och skickas bara till Groq. Skaffa en gratis på console.groq.com. ${getPersonalKey() ? html`<b>En nyckel är sparad.</b>` : ''}</p>
-                <form id="kf" class="row wrap"><label class="field grow" style="min-width:200px"><span class="sr">Groq-nyckel</span><input type="password" name="k" placeholder="gsk_…" autocomplete="off" maxlength="200"></label>
-                  <button class="btn primary" type="submit">Spara</button>${getPersonalKey() ? html`<button type="button" class="btn danger" data-act="rmkey">Ta bort</button>` : ''}</form></div>
-              <label class="field"><span>Modell</span><select id="mdl">${MODELS.map((m) => html`<option value="${m}" ${m === getModel() ? 'selected' : ''}>${MODEL_LABEL[m] || m}</option>`)}</select></label>
-              <p class="muted">${status.shared ? 'En delad nyckel är inställd av en administratör - du behöver ingen egen.' : 'Ingen delad nyckel är inställd. En administratör kan lägga in en under Admin > AI.'}</p>
-              <p class="muted">Integritet: din fråga, utdrag ur manualerna och maskindata (nummer, status, anteckningar) skickas till Groq för att skriva svaret. Skriv inga personuppgifter.</p>
-              <div class="actions"><button class="btn primary" data-act="close">Klar</button></div>`,
-            on: { rmkey: (el, e, c) => { clearPersonalKey(); toast('Nyckeln är borttagen'); c.close(); setMode(); } },
-            onOpen: (dlg) => {
-              dlg.querySelector('#mdl').addEventListener('change', (e) => setModel(e.target.value));
-              dlg.querySelector('#kf').addEventListener('submit', (e) => {
-                e.preventDefault(); const v = e.target.elements.k.value.trim();
-                if (!looksLikeGroqKey(v)) return toast('Det där ser inte ut som en Groq-nyckel (börjar med gsk_).', { error: true });
-                setPersonalKey(v); e.target.elements.k.value = ''; toast('Nyckeln är sparad i den här webbläsaren'); setMode();
-              });
-            },
-          });
-          setMode();
-        },
+        settings: () => openSettings(),
+        dl: () => openSettings(),
       });
       return () => { alive = false; stopFit(); if (recog) { try { recog.abort(); } catch { /* done */ } } };
     },

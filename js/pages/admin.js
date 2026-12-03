@@ -3,6 +3,7 @@
 import { html, delegate, $, formField } from '../util.js';
 import { icon, openDialog, confirmDialog, toast } from '../ui.js';
 import { fmtDate } from '../util.js';
+import { openManualUpload } from '../manual-upload.js';
 
 const TABS = [['', 'Användare'], ['modeller', 'Modeller'], ['verkstader', 'Verkstäder'], ['installningar', 'Inställningar'], ['ai', 'AI'], ['utskick', 'Utskick']];
 const ROLE = { pending: 'Väntar', mechanic: 'Mekaniker', admin: 'Administratör' };
@@ -68,11 +69,13 @@ async function modelsTab(ctx) {
           <label class="field"><span>Namn</span><input type="text" name="name" maxlength="80" value="${m ? m.name : ''}"></label>
           <label class="field"><span>Tillverkare</span><input type="text" name="manufacturer" maxlength="80" value="${m ? m.manufacturer : ''}"></label>
           <label class="field"><span>Extern länk till manual (https://..., valfritt)</span><input type="url" name="manual_url" maxlength="2000" value="${m ? m.manual_url || '' : ''}"></label>
-          ${m ? html`<h3 style="margin-top:8px">Krypterad manual i appen</h3><p class="muted" style="margin:0">Kör <code>node scripts/encrypt-manual.mjs fil.pdf ${m.code}</code>, checka in mappen <code>manuals/${m.code}</code> och klistra in nyckeln här. Nyckeln sparas i databasen och kan aldrig läsas ut igen.</p>
+          ${m ? html`<h3 style="margin-top:8px">Manual i appen</h3><p class="muted" style="margin:0">Ladda upp PDF-filen här: den läses, skannade sidor OCR-läses, allt krypteras och publiceras till GitHub (eller sparas som utkast/ZIP). Nyckeln registreras automatiskt. Fälten nedan är för manuell hantering (<code>node scripts/encrypt-manual.mjs</code>).</p>
+          <div><button type="button" class="btn" data-act="upload">${icon('add', 18)} Ladda upp manual (PDF)…</button></div>
           <label class="field"><span>Mapp</span><input type="text" name="manual_path" maxlength="60" value="${m.manual_path || 'manuals/' + m.code}"></label>
           <label class="field"><span>Nyckel (lämna tom för att behålla)</span><input type="password" name="manual_key" maxlength="60" autocomplete="off" placeholder="${m.manual_path ? '•••• sparad' : ''}"></label>
-          <label class="check"><input type="checkbox" name="manual_public" ${m.manual_public ? 'checked' : ''}> Offentlig: kunder som skannar QR-koden får öppna manualen</label>` : ''}
+          <label class="check"><input type="checkbox" name="manual_public" ${m.manual_public ? 'checked' : ''}> Offentlig: kunder som skannar QR-koden får öppna manualen</label>` : html`<p class="muted" style="margin:0">Spara modellen först - öppna den sedan för att ladda upp en manual.</p>`}
           <div class="actions"><button type="button" class="btn text" data-act="close">Avbryt</button><button class="btn primary" type="submit">Spara</button></div></form>`,
+      on: { upload: async (el, e, c) => { const r = await openManualUpload(ctx, m); if (r && r.published) { c.close(); ctx.refresh(); } } },
       onSubmit: async (form, c) => {
         const f = formField(form);
         await api.models.save(f);

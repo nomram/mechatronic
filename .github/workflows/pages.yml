@@ -37,6 +37,8 @@ jobs:
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+          LLM_CONFIG: ${{ vars.LLM_CONFIG }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: node scripts/build-site.mjs _site
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
