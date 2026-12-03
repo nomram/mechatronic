@@ -9,7 +9,7 @@ const SHELL = [
   'js/main.js', 'js/config.js', 'js/util.js', 'js/ui.js', 'js/theme.js', 'js/logger.js', 'js/slider.js', 'js/reset.js', 'js/frame-guard.js',
   'js/api/index.js', 'js/api/errors.js', 'js/api/local.js', 'js/api/supabase.js',
   'js/pages/login.js', 'js/pages/public.js', 'js/pages/dashboard.js', 'js/pages/machine.js', 'js/pages/calendar.js', 'js/pages/event-dialog.js',
-  'js/pages/catalog.js', 'js/pages/admin.js', 'js/pages/logs.js', 'js/pages/scan.js', 'js/pages/assistant.js', 'js/pages/manual.js', 'js/pdfview.js',
+  'js/pages/catalog.js', 'js/pages/admin.js', 'js/pages/logs.js', 'js/pages/scan.js', 'js/pages/assistant.js', 'js/pages/manual.js', 'js/pdfview.js', 'js/pages/notes.js', 'js/annotate.js', 'js/annot-store.js', 'modules/annotations.js',
   'modules/sanitize.js', 'modules/holidays-se.js', 'modules/machine-number.js', 'modules/contact-links.js', 'modules/availability.js',
   'modules/checklist.js', 'modules/hash-chain.js', 'modules/calendar-range.js', 'modules/search.js', 'modules/seed-service.js',
   'modules/service-due.js', 'modules/product-import.js', 'modules/csv.js', 'modules/assistant.js', 'modules/manual-crypto.js', 'modules/demo-manual.js', 'modules/rag.js',

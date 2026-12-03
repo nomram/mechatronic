@@ -18,5 +18,8 @@ for (const [from, to] of files) {
   fs.copyFileSync(path.join(src, from), path.join(dst, to));
   console.log(`vendor/pdfjs/${to}  ${(fs.statSync(path.join(dst, to)).size / 1024).toFixed(0)} KB`);
 }
+// the 14 standard PDF fonts (Helvetica, Times, ...): PDFs that use them without embedding them need these files to render correctly
+fs.cpSync(path.join(src, 'standard_fonts'), path.join(dst, 'standard_fonts'), { recursive: true });
+console.log('vendor/pdfjs/standard_fonts/');
 fs.writeFileSync(path.join(dst, 'VERSION'), `pdfjs-dist ${pkg.version} (legacy build)\n`);
 console.log('PDF.js', pkg.version);

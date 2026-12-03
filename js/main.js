@@ -17,7 +17,7 @@ window.__mp = { api };          // handy in the browser console while developing
 const app = document.getElementById('app');
 
 // route name -> page module (a fixed table: a URL can never choose which file gets imported)
-const PAGE_FILE = { maskiner: 'dashboard', kalender: 'calendar', katalog: 'catalog', skanna: 'scan', loggar: 'logs', assistent: 'assistant', admin: 'admin' };
+const PAGE_FILE = { maskiner: 'dashboard', kalender: 'calendar', katalog: 'catalog', skanna: 'scan', loggar: 'logs', assistent: 'assistant', anteckningar: 'notes', admin: 'admin' };
 const STAFF_ROUTES = new Set(Object.keys(PAGE_FILE));
 let user = null;
 let navToken = 0;
@@ -142,6 +142,7 @@ async function showUserMenu() {
       <button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div>
       <div class="stack" style="gap:8px">
         <button class="btn block" data-act="theme2">${icon('theme', 18)} Tema: ${mode}</button>
+        <a class="btn block" href="#/anteckningar" data-act="notes">${icon('note', 18)} Mina anteckningar</a>
         <button class="btn block" data-act="logpage">${icon('log', 18)} Loggar och granskning</button>
         <button class="btn block" data-act="log">${icon('log', 18)} Loggkonsol</button>
         <button class="btn block danger" data-act="logout">${icon('logout', 18)} Logga ut</button>
@@ -150,6 +151,7 @@ async function showUserMenu() {
       theme2: (el) => { cycleTheme(); el.innerHTML = asHtml(html`${icon('theme', 18)} Tema: ${{ system: 'Systemets tema', light: 'Ljust', dark: 'Mörkt' }[getTheme()]}`); },
       log: (el, e, c) => { c.close(); showLog(); },
       logpage: (el, e, c) => { c.close(); go('#/loggar'); },
+      notes: (el, e, c) => { c.close(); go('#/anteckningar'); },
       logout: async (el, e, c) => { c.close(); await api.auth.logout(); user = null; toast('Utloggad'); go('#/'); },
     },
   });

@@ -66,7 +66,8 @@ export function checkClosure(out, files) {
     }
     for (const m of src.matchAll(/new URL\(\s*['"](\.\.?\/[^'"]+)['"]\s*,\s*import\.meta\.url/g)) {
       const target = path.posix.normalize(path.posix.join(path.posix.dirname(rel), m[1]));
-      if (!set.has(target)) problems.push(`${rel} loads ${m[1]} -> ${target} (not shipped)`);
+      const isDir = m[1].endsWith('/');                                              // a folder URL (e.g. the PDF fonts): something inside it must be shipped
+      if (isDir ? !files.some((f) => f.startsWith(target.endsWith('/') ? target : target + '/')) : !set.has(target)) problems.push(`${rel} loads ${m[1]} -> ${target} (not shipped)`);
     }
   }
   const sw = fs.readFileSync(path.join(out, 'sw.js'), 'utf8');
