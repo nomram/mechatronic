@@ -1,0 +1,17 @@
+{
+ "v": 1,
+ "name": "text",
+ "bytes": 19448,
+ "blockSize": 4096,
+ "blocks": 5,
+ "fileId": "cafebabe",
+ "sha256": "22f7b8d3a36ba002ad6dca4edb4c6fad80e966f0e4573a42007f3236881fd0ab",
+ "created": "2026-12-03T21:23:12.914Z",
+ "volumes": [
+  {
+   "file": "txt-001.bin",
+   "blocks": 5,
+   "bytes": 19528
+  }
+ ]
+}

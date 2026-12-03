@@ -4,12 +4,12 @@ import { html, delegate, $, formField } from '../util.js';
 import { icon, openDialog, confirmDialog, toast } from '../ui.js';
 import { fmtDate } from '../util.js';
 
-const TABS = [['', 'Användare'], ['modeller', 'Modeller'], ['verkstader', 'Verkstäder'], ['installningar', 'Inställningar'], ['utskick', 'Utskick']];
+const TABS = [['', 'Användare'], ['modeller', 'Modeller'], ['verkstader', 'Verkstäder'], ['installningar', 'Inställningar'], ['ai', 'AI'], ['utskick', 'Utskick']];
 const ROLE = { pending: 'Väntar', mechanic: 'Mekaniker', admin: 'Administratör' };
 
 export async function render(ctx) {
   const tab = ctx.parts[1] || '';
-  const view = { '': usersTab, modeller: modelsTab, verkstader: workshopsTab, installningar: settingsTab, utskick: mailTab }[tab] || usersTab;
+  const view = { '': usersTab, modeller: modelsTab, verkstader: workshopsTab, installningar: settingsTab, ai: aiTab, utskick: mailTab }[tab] || usersTab;
   const inner = await view(ctx);
   return {
     title: 'Admin',
@@ -67,9 +67,20 @@ async function modelsTab(ctx) {
         <form class="stack" style="gap:14px"><label class="field"><span>Modellkod (t.ex. IC325 - används i maskinnumret)</span><input type="text" name="code" maxlength="30" value="${m ? m.code : ''}" ${m ? 'readonly' : ''} required autofocus></label>
           <label class="field"><span>Namn</span><input type="text" name="name" maxlength="80" value="${m ? m.name : ''}"></label>
           <label class="field"><span>Tillverkare</span><input type="text" name="manufacturer" maxlength="80" value="${m ? m.manufacturer : ''}"></label>
-          <label class="field"><span>Länk till manual (https://...)</span><input type="url" name="manual_url" maxlength="2000" value="${m ? m.manual_url || '' : ''}"></label>
+          <label class="field"><span>Extern länk till manual (https://..., valfritt)</span><input type="url" name="manual_url" maxlength="2000" value="${m ? m.manual_url || '' : ''}"></label>
+          ${m ? html`<h3 style="margin-top:8px">Krypterad manual i appen</h3><p class="muted" style="margin:0">Kör <code>node scripts/encrypt-manual.mjs fil.pdf ${m.code}</code>, checka in mappen <code>manuals/${m.code}</code> och klistra in nyckeln här. Nyckeln sparas i databasen och kan aldrig läsas ut igen.</p>
+          <label class="field"><span>Mapp</span><input type="text" name="manual_path" maxlength="60" value="${m.manual_path || 'manuals/' + m.code}"></label>
+          <label class="field"><span>Nyckel (lämna tom för att behålla)</span><input type="password" name="manual_key" maxlength="60" autocomplete="off" placeholder="${m.manual_path ? '•••• sparad' : ''}"></label>
+          <label class="check"><input type="checkbox" name="manual_public" ${m.manual_public ? 'checked' : ''}> Offentlig: kunder som skannar QR-koden får öppna manualen</label>` : ''}
           <div class="actions"><button type="button" class="btn text" data-act="close">Avbryt</button><button class="btn primary" type="submit">Spara</button></div></form>`,
-      onSubmit: async (form, c) => { await api.models.save(formField(form)); toast('Sparat'); c.close(); ctx.refresh(); },
+      onSubmit: async (form, c) => {
+        const f = formField(form);
+        await api.models.save(f);
+        if (m && (f.manual_key || f.manual_path !== (m.manual_path || '') || !!f.manual_public !== !!m.manual_public) && f.manual_path) {
+          await api.manuals.set({ model: m.code, key: f.manual_key, path: f.manual_path, isPublic: !!f.manual_public });
+        }
+        toast('Sparat'); c.close(); ctx.refresh();
+      },
     });
   };
   return {
@@ -132,6 +143,31 @@ async function mailTab(ctx) {
         if (!(await confirmDialog({ title: 'Skicka utskicket?', text: 'Mejlet skickas till alla bekräftade prenumeranter och kan inte tas tillbaka.', ok: 'Skicka' }))) return;
         try { const r = await api.mail.broadcast(v.subject, v.text); toast(`Skickat till ${r.sent} mottagare`); e.target.reset(); } catch (err) { toast(err.message, { error: true }); }
       });
+    },
+  };
+}
+
+async function aiTab(ctx) {
+  const { api } = ctx;
+  let keys = []; try { keys = await api.assistant.keys.list(); } catch { /* demo mode has none */ }
+  return {
+    html: html`<div class="stack" style="max-width:640px">
+      <div class="card"><h2>Delad Groq-nyckel</h2>
+        <p class="muted">Med en delad nyckel kan alla mekaniker använda assistenten utan att skaffa en egen. Nyckeln sparas i databasen och kan <b>aldrig läsas ut igen</b> - inte ens av administratörer - bara användas av servern. Gratisnivån räcker långt: assistenten begränsar svarens längd, tillåter bara utvalda modeller och max 40 frågor per person och timme. Hämta en nyckel på console.groq.com.</p>
+        ${keys.length ? html`<div class="list">${keys.map((k) => html`<div><div class="grow"><b>${k.label || 'Nyckel'}</b><div class="muted">slutar på ${k.last4} · lades in ${fmtDate(k.created_at)}</div></div><button class="btn danger" data-act="rm" data-id="${k.id}">Ta bort</button></div>`)}</div>` : html`<p class="muted">Ingen delad nyckel är inlagd.</p>`}
+        <form id="kf" class="stack" style="gap:12px;margin-top:12px"><label class="field"><span>Namn (valfritt)</span><input type="text" name="label" maxlength="40" placeholder="t.ex. Verkstaden"></label>
+          <label class="field"><span>Groq-nyckel</span><input type="password" name="key" maxlength="200" placeholder="gsk_…" autocomplete="off" required></label>
+          <div class="row"><button class="btn primary" type="submit">Lägg till nyckel</button></div></form></div>
+      <p class="muted">Du kan lägga in flera nycklar som reserv: om den första når gratisgränsen provas nästa.</p></div>`,
+    mount(root) {
+      $('#kf', root).addEventListener('submit', async (e) => {
+        e.preventDefault(); const v = formField(e.target);
+        try { await api.assistant.keys.add(v.label, v.key); toast('Nyckeln är sparad'); ctx.refresh(); } catch (err) { toast(err.message, { error: true }); }
+      });
+      delegate(root, { rm: async (el) => {
+        if (!(await confirmDialog({ title: 'Ta bort nyckeln?', text: 'Assistenten slutar fungera för alla om det var den enda.', ok: 'Ta bort', danger: true }))) return;
+        try { await api.assistant.keys.remove(Number(el.dataset.id)); toast('Nyckeln är borttagen'); ctx.refresh(); } catch (err) { toast(err.message, { error: true }); }
+      } });
     },
   };
 }

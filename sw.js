@@ -1,0 +1,66 @@
+// Service worker: lets the app open instantly and keep working for what was already loaded when the signal is bad (a workshop
+// basement, a field visit). Strategy - NETWORK FIRST: online, you always get the newest files (so an update is never hidden
+// behind a stale cache); offline, the last good copy is served. Only this app's own files and its four pinned CDN libraries are
+// cached - never the database / Edge Function traffic (different origin, and it must always be live and permissioned).
+// Bump VERSION when this list changes; scripts/tests/sw.test.mjs fails if a file is missing from it.
+const VERSION = 'mp-v1';
+const SHELL = [
+  './', 'index.html', 'reset.html', 'manifest.webmanifest', 'css/app.css',
+  'js/main.js', 'js/config.js', 'js/util.js', 'js/ui.js', 'js/theme.js', 'js/logger.js', 'js/slider.js', 'js/reset.js', 'js/frame-guard.js',
+  'js/api/index.js', 'js/api/errors.js', 'js/api/local.js', 'js/api/supabase.js',
+  'js/pages/login.js', 'js/pages/public.js', 'js/pages/dashboard.js', 'js/pages/machine.js', 'js/pages/calendar.js', 'js/pages/event-dialog.js',
+  'js/pages/catalog.js', 'js/pages/admin.js', 'js/pages/logs.js', 'js/pages/scan.js', 'js/pages/assistant.js', 'js/pages/manual.js', 'js/pdfview.js',
+  'modules/sanitize.js', 'modules/holidays-se.js', 'modules/machine-number.js', 'modules/contact-links.js', 'modules/availability.js',
+  'modules/checklist.js', 'modules/hash-chain.js', 'modules/calendar-range.js', 'modules/search.js', 'modules/seed-service.js',
+  'modules/service-due.js', 'modules/product-import.js', 'modules/csv.js', 'modules/assistant.js', 'modules/manual-crypto.js', 'modules/demo-manual.js', 'modules/rag.js',
+  'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs', 'vendor/pdfjs/pdf_viewer.css',
+  'supabase/functions/_shared/lockout.js', 'supabase/functions/_shared/drag-verify.js',
+  'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
+];
+const CDN = [
+  'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.3/dist/umd/supabase.min.js',
+  'https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.2/papaparse.min.js',
+  'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js',
+  'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js',
+];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil((async () => {
+    const cache = await caches.open(VERSION);
+    await Promise.allSettled([
+      ...SHELL.map((u) => cache.add(new Request(u, { cache: 'reload' }))),
+      ...CDN.map((u) => cache.add(new Request(u, { mode: 'cors', cache: 'reload' }))),
+    ]);
+    await self.skipWaiting();
+  })());
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    for (const k of await caches.keys()) if (k !== VERSION) await caches.delete(k);
+    await self.clients.claim();
+  })());
+});
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  const ours = url.origin === self.location.origin;
+  if (!ours && !CDN.includes(req.url)) return;                    // the API and everything else go straight to the network
+  if (ours && /\/(private|\.git)\//.test(url.pathname)) return;
+  if (ours && url.pathname.includes('/manuals/')) return;        // large, range-loaded and already protected: the browser's own HTTP cache handles them
+  event.respondWith((async () => {
+    const cache = await caches.open(VERSION);
+    try {
+      const res = await fetch(req, { cache: 'no-cache' });
+      if (res && res.ok) cache.put(req, res.clone());
+      return res;
+    } catch (e) {
+      const hit = await cache.match(req, { ignoreSearch: true });
+      if (hit) return hit;
+      if (req.mode === 'navigate') { const shell = await cache.match('index.html'); if (shell) return shell; }
+      return new Response('Offline', { status: 503, statusText: 'Offline', headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    }
+  })());
+});

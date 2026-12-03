@@ -38,7 +38,7 @@ async function as(role, uid, sql, params = []) {
   finally { await db.exec('reset role'); await db.query(`select set_config('request.jwt.claim.sub', '', false)`); }
 }
 async function ok(name, fn) { try { await fn(); pass++; console.log('ok   ' + name); } catch (e) { fails.push(name); console.log('FAIL ' + name + '\n       ' + (e.message || e).split('\n')[0]); } }
-async function denied(name, fn, re = /permission denied|row-level security|not allowed|already exists|bad action|admin only|append-only|locked|insert-only|never deleted|cannot change|last active|violates|not exist|only done/i) {
+async function denied(name, fn, re = /permission denied|row-level security|not allowed|already exists|bad action|does not look like|bad manual folder|must be the 43|admin only|append-only|locked|insert-only|never deleted|cannot change|last active|violates|not exist|only done/i) {
   try { await fn(); fails.push(name); console.log('FAIL ' + name + ' (was allowed)'); } catch (e) {
     if (re.test(String(e.message))) { pass++; console.log('ok   ' + name + '  [' + String(e.message).split('\n')[0].slice(0, 70) + ']'); }
     else { fails.push(name); console.log('FAIL ' + name + ' (wrong error: ' + e.message + ')'); }
@@ -123,7 +123,7 @@ await ok('mechanic books a rental; the public page shows days remaining and no h
   assert.equal(r.availability.state, 'uthyrd'); assert.equal(r.availability.days_remaining, 7);
   assert.equal(r.number, 'IC325-1'); assert.equal(r.manual_url, 'https://example.com/m.pdf');
   const keys = Object.keys(r).sort().join(',');
-  assert.equal(keys, 'accessories,availability,contact,manual_url,manufacturer,model,name,number');   // no notes / serial / order number / history
+  assert.equal(keys, 'accessories,availability,contact,manual_model,manual_url,manufacturer,model,name,number');   // no notes / serial / order number / history
 });
 await ok('chained bookings read as one busy period', async () => {
   await as('authenticated', A, `insert into public.calendar_events (machine_id,kind,starts_at,ends_at,created_by) values ($1,'service', now()+interval '6 days', now()+interval '9 days', $2)`, [m1.id, A]);
@@ -255,6 +255,54 @@ await ok('the last active admin cannot be demoted', async () => {
   await denied('  ...the only admin left cannot demote or disable themselves', () => as('authenticated', M2, `select public.admin_set_role($1, 'mechanic')`, [M2]));
 });
 
+// secrets: the assistant's Groq key and the manuals' decryption keys
+const GROQ = 'gsk_' + 'Ab3dEf6hIj9kLm2nOp5qRs8tUv'; const MKEY = 'A'.repeat(43);
+await ok('an admin adds a Groq key; the status shows only the last 4 characters', async () => {
+  await as('authenticated', M2, `select public.add_llm_key('Nyckel 1', $1)`, [GROQ]);
+  const st = (await as('authenticated', M2, `select * from public.llm_key_status()`)).rows;
+  assert.equal(st.length, 1); assert.equal(st[0].last4, GROQ.slice(-4)); assert.ok(!JSON.stringify(st).includes(GROQ));
+  assert.equal((await as('authenticated', M, `select public.has_llm_api_key() as h`)).rows[0].h, true);
+});
+await denied('a mechanic cannot add a Groq key', () => as('authenticated', M, `select public.add_llm_key('x', $1)`, [GROQ]));
+await denied('a mechanic cannot list the Groq keys', () => as('authenticated', M, `select * from public.llm_key_status()`));
+await denied('nobody can read the key table directly', () => as('authenticated', M2, `select api_key from public.llm_api_keys`));
+await denied('anon cannot even ask whether a key exists', () => as('anon', '', `select public.has_llm_api_key()`));
+await denied('a malformed key is refused', () => as('authenticated', M2, `select public.add_llm_key('x', 'not-a-key')`));
+await ok('the key never reaches the audit log; the service role can read it, the mirror role cannot', async () => {
+  const hit = (await db.query(`select count(*) n from public.audit_log where canon like '%' || $1 || '%' or details::text like '%' || $1 || '%'`, [GROQ])).rows[0].n;
+  assert.equal(Number(hit), 0);
+  assert.ok((await db.query(`select count(*) n from public.audit_log where action = 'llm_key.add'`)).rows[0].n >= 1);
+  assert.equal((await as('service_role', '', `select api_key from public.llm_api_keys`)).rows[0].api_key, GROQ);
+});
+await ok('an admin removes the key (the one thing that is really deleted) and it is logged', async () => {
+  const id = (await as('authenticated', M2, `select id from public.llm_key_status()`)).rows[0].id;
+  await as('authenticated', M2, `select public.remove_llm_key($1)`, [id]);
+  assert.equal((await db.query(`select count(*) n from public.llm_api_keys`)).rows[0].n, 0);
+  assert.equal((await as('authenticated', M, `select public.has_llm_api_key() as h`)).rows[0].h, false);
+});
+
+await ok('manual keys: staff get any, customers only public ones, nobody can read the table', async () => {
+  await as('authenticated', M2, `select public.set_manual_key('IC325', $1, 'manuals/IC325', false)`, [MKEY]);
+  const staff = (await as('authenticated', M, `select public.get_manual_key('ic325') as k`)).rows[0].k;
+  assert.equal(staff.key, MKEY); assert.equal(staff.path, 'manuals/IC325');
+  assert.equal((await as('anon', '', `select public.get_manual_key('IC325') as k`)).rows[0].k, null);       // not public yet
+  assert.equal((await as('anon', '', `select public.public_machine('IC325-1') as m`)).rows[0].m.manual_model, null);
+  await as('authenticated', M2, `select public.set_manual_key('IC325', null, 'manuals/IC325', true)`);          // make public, keep the key
+  const pub = (await as('anon', '', `select public.get_manual_key('IC325') as k`)).rows[0].k;
+  assert.equal(pub.key, MKEY);
+  assert.equal((await as('anon', '', `select public.public_machine('IC325-1') as m`)).rows[0].m.manual_model, 'IC325');
+  assert.equal((await as('anon', '', `select public.get_manual_key('IC310') as k`)).rows[0].k, null);          // another model: nothing
+  assert.equal((await as('anon', '', `select public.get_manual_key('nope') as k`)).rows[0].k, null);
+});
+await denied('the manual key table cannot be read through the API', () => as('authenticated', M2, `select key_b64 from public.manual_keys`));
+await denied('a mechanic cannot set a manual key', () => as('authenticated', M, `select public.set_manual_key('IC325', $1, 'manuals/IC325', true)`, [MKEY]));
+await denied('a bad manual folder (path traversal) is refused', () => as('authenticated', M2, `select public.set_manual_key('IC325', null, 'manuals/../private', false)`));
+await denied('a malformed manual key is refused', () => as('authenticated', M2, `select public.set_manual_key('IC325', 'short', 'manuals/IC325', false)`));
+await ok('the manual key never reaches the audit log', async () => {
+  assert.equal(Number((await db.query(`select count(*) n from public.audit_log where canon like '%' || $1 || '%'`, [MKEY])).rows[0].n), 0);
+  assert.ok((await db.query(`select count(*) n from public.audit_log where action = 'manual.set'`)).rows[0].n >= 2);
+});
+
 // mirror_reader: the read-only role for the backup job
 await db.exec('create role mirror_reader nologin'); await db.exec('select public.apply_mirror_grants()');
 await ok('mirror_reader can read the log and the tables', async () => {
@@ -264,6 +312,8 @@ await ok('mirror_reader can read the log and the tables', async () => {
 await denied('mirror_reader cannot write', () => as('mirror_reader', '', "update public.machines set notes = 'x'"));
 await denied('mirror_reader cannot delete', () => as('mirror_reader', '', 'delete from public.audit_log'));
 await denied('mirror_reader cannot read login_attempts', () => as('mirror_reader', '', 'select * from public.login_attempts'));
+await denied('mirror_reader cannot see the Groq or manual keys', () => as('mirror_reader', '', 'select * from public.llm_api_keys'));
+await denied('mirror_reader cannot see the manual key table', () => as('mirror_reader', '', 'select * from public.manual_keys'));
 await denied('mirror_reader cannot call admin functions', () => as('mirror_reader', '', 'select * from public.verify_audit_chain()'));
 
 

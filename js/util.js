@@ -52,3 +52,30 @@ export const fmtDate = (iso) => {
 };
 export const uid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
 export const clone = (o) => JSON.parse(JSON.stringify(o));
+
+/** Offers a text file as a download (CSV exports). Works on Android and iOS Safari (which hands it to the share sheet). */
+export function downloadText(filename, text, type = 'text/csv;charset=utf-8') {
+  const blob = new Blob([text], { type });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename; a.rel = 'noopener'; a.style.display = 'none';
+  document.body.appendChild(a); a.click();
+  setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 4000);
+}
+
+/**
+ * Sizes an element to the space that is really left on the screen (below its own top edge, above the phone's bottom bar) and keeps
+ * it right when the window or the on-screen keyboard changes. Returns a function that stops the listening.
+ */
+export function fitHeight(el, { minHeight = 320, extra = 8 } = {}) {
+  const run = () => {
+    const nav = document.querySelector('.nav'); const mobile = matchMedia('(max-width: 860px)').matches;
+    const reserve = (mobile && nav ? nav.getBoundingClientRect().height + 4 : 24) + extra;
+    const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+    el.style.height = Math.max(minHeight, Math.floor(vh - el.getBoundingClientRect().top - reserve)) + 'px';
+  };
+  run();
+  window.addEventListener('resize', run);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', run);
+  return () => { window.removeEventListener('resize', run); if (window.visualViewport) window.visualViewport.removeEventListener('resize', run); };
+}

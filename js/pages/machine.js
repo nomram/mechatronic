@@ -3,7 +3,7 @@
 import { html, raw, delegate, $, formField, machineUrl, fmtDate, fmtDateTime } from '../util.js';
 import { icon, openDialog, confirmDialog, toast } from '../ui.js';
 import { STATE_LABEL, daysRemainingLabel } from '../../modules/availability.js';
-import { formatRange } from '../../modules/calendar-range.js';
+import { formatRange, isoToStockholm, stockholmToIso } from '../../modules/calendar-range.js';
 import { dueTasks, sortDue, STATUS_LABEL } from '../../modules/service-due.js';
 import { describeInterval } from '../../modules/seed-service.js';
 import { progress, isLocked, lockLabel, nextOpenIndex } from '../../modules/checklist.js';
@@ -21,8 +21,8 @@ export async function render(ctx) {
   if (!m) return { title: 'Hittades inte', html: html`<div class="empty stack"><h1>Maskinen finns inte</h1><p>Numret ${number} hittades inte.</p><div><a class="btn" href="#/maskiner">Till maskinerna</a></div></div>` };
 
   const header = html`<div class="stack" style="gap:8px">
-    <div class="row"><a class="icon-btn" href="#/maskiner" aria-label="Tillbaka">${icon('back')}</a>
-      <div class="grow"><div class="muted">${m.model ? m.model.name : m.model_code}${m.model && m.model.manufacturer ? ' · ' + m.model.manufacturer : ''}</div><h1>${m.number}${m.name ? html` <span class="muted" style="font-weight:400">${m.name}</span>` : ''}</h1></div>
+    <div class="row hdr"><a class="icon-btn" href="#/maskiner" aria-label="Tillbaka">${icon('back')}</a>
+      <div class="grow"><div class="muted">${m.model ? m.model.name : m.model_code}${m.model && m.model.manufacturer ? ' · ' + m.model.manufacturer : ''}</div><h1>${m.number}</h1>${m.name ? html`<div class="muted">${m.name}</div>` : ''}</div>
       ${m.archived_at ? html`<span class="badge danger">Arkiverad</span>` : ''}
       <span class="badge ${m.availability.state === 'ledig' ? 'ok' : m.availability.state === 'service' ? 'service' : 'rental'}"><span class="dot"></span>${STATE_LABEL[m.availability.state]}${m.availability.days_remaining ? ' · ' + daysRemainingLabel(m.availability.days_remaining) : ''}</span></div>
     <nav class="tabs" aria-label="Maskinflikar">${TABS.map(([k, l]) => html`<a href="#/m/${encodeURIComponent(m.number)}${k ? '/' + k : ''}" aria-current="${(tab || '') === k || (k === 'besiktning' && tab === 'besiktning') ? 'page' : 'false'}">${l}</a>`)}</nav></div>`;
@@ -47,6 +47,7 @@ async function overview(ctx, m) {
     html: html`<div class="stack">
       <div class="row wrap" style="align-items:stretch">
         <button class="btn primary big" data-act="incoming">${icon('checklist', 20)} Maskin inkommen - starta besiktning</button>
+        ${m.model && (m.model.manual_path || m.model.manual_url) ? html`<a class="btn big" href="${m.model.manual_path ? '#/manual/' + encodeURIComponent(m.model_code) : m.model.manual_url}" ${m.model.manual_path ? '' : html`target="_blank" rel="noopener noreferrer"`}>${icon('book', 20)} Manual</a>` : ''}
         <button class="btn big" data-act="book">${icon('calendar', 20)} Boka</button>
         <button class="btn big" data-act="share">${icon('share', 20)} Dela</button>
         <a class="btn big" href="#/m/${encodeURIComponent(m.number)}/etikett">${icon('qr', 20)} QR-etikett</a>
@@ -156,14 +157,14 @@ async function serviceRecordDialog(ctx, m, task) {
     body: html`<h2>${task ? 'Markera som utförd' : 'Ny serviceanteckning'}</h2>
       <form id="rf" class="stack" style="gap:14px">
         <label class="field"><span>Vad gjordes?</span><input type="text" name="task" maxlength="400" value="${task ? task.task : ''}" required ${task ? 'readonly' : ''}></label>
-        <div class="row wrap"><label class="field grow"><span>Datum och tid</span><input type="datetime-local" name="when" value="${new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)}"></label>
+        <div class="row wrap"><label class="field grow"><span>Datum och tid</span><input type="datetime-local" name="when" value="${(() => { const s = isoToStockholm(new Date().toISOString()); return s.date + 'T' + s.time; })()}"></label>
           <label class="field grow"><span>Driftstimmar (valfritt)</span><input type="number" name="hours" min="0" max="1000000" inputmode="numeric"></label></div>
         <label class="field"><span>Anteckning</span><textarea name="note" maxlength="2000"></textarea></label>
         <div class="actions"><button type="button" class="btn text" data-act="close">Avbryt</button><button class="btn primary" type="submit">Spara</button></div>
       </form>`,
     onSubmit: async (form, c) => {
       const v = formField(form);
-      await ctx.api.service.addRecord({ machine_id: m.id, task_id: task ? task.id : null, task: v.task, done_at: v.when ? new Date(v.when).toISOString() : undefined, operating_hours: v.hours === '' ? null : Number(v.hours), note: v.note });
+      await ctx.api.service.addRecord({ machine_id: m.id, task_id: task ? task.id : null, task: v.task, done_at: v.when ? stockholmToIso(v.when.slice(0, 10), v.when.slice(11, 16)) : undefined, operating_hours: v.hours === '' ? null : Number(v.hours), note: v.note });
       saved = true; toast('Sparat i historiken'); c.close();
     },
   });

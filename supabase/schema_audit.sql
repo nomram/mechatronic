@@ -10,14 +10,14 @@ with checks as (
          case when not exists (select 1 from information_schema.role_table_grants g where g.table_schema = 'public' and g.grantee = 'anon') then 'ok'
               else 'FIX - anon can touch: ' || (select string_agg(distinct table_name, ', ') from information_schema.role_table_grants where table_schema = 'public' and grantee = 'anon') end
   union all
-  select 3, 'anon can execute ONLY the public QR functions (public_machine, public_fleet, public_contact, audit_head, keepalive_ping)',
+  select 3, 'anon can execute ONLY the public functions (public_machine, public_fleet, public_contact, audit_head, keepalive_ping, get_manual_key)',
          case when not exists (select 1 from information_schema.routine_privileges r where r.routine_schema = 'public' and r.grantee = 'anon'
-                                and r.routine_name not in ('public_machine', 'public_fleet', 'public_contact', 'audit_head', 'keepalive_ping')) then 'ok'
-              else 'FIX - anon can run: ' || (select string_agg(distinct routine_name, ', ') from information_schema.routine_privileges where routine_schema = 'public' and grantee = 'anon' and routine_name not in ('public_machine', 'public_fleet', 'public_contact', 'audit_head', 'keepalive_ping')) end
+                                and r.routine_name not in ('public_machine', 'public_fleet', 'public_contact', 'audit_head', 'keepalive_ping', 'get_manual_key')) then 'ok'
+              else 'FIX - anon can run: ' || (select string_agg(distinct routine_name, ', ') from information_schema.routine_privileges where routine_schema = 'public' and grantee = 'anon' and routine_name not in ('public_machine', 'public_fleet', 'public_contact', 'audit_head', 'keepalive_ping', 'get_manual_key')) end
   union all
   select 4, 'PUBLIC (everyone) has no execute right on the admin functions',
          case when not exists (select 1 from pg_proc p join pg_namespace s on s.oid = p.pronamespace
-                                where s.nspname = 'public' and p.proname in ('create_machine', 'admin_set_role', 'import_products', 'verify_audit_chain', 'audit_append', 'bootstrap_first_admin')
+                                where s.nspname = 'public' and p.proname in ('create_machine', 'admin_set_role', 'import_products', 'verify_audit_chain', 'audit_append', 'bootstrap_first_admin', 'add_llm_key', 'remove_llm_key', 'llm_key_status', 'set_manual_key', 'apply_mirror_grants')
                                   and has_function_privilege('public', p.oid, 'execute')) then 'ok' else 'FIX - revoke execute from public' end
   union all
   select 5, 'nobody with an API role can UPDATE or DELETE audit_log',
@@ -50,6 +50,9 @@ with checks as (
   union all
   select 13, 'the audit chain verifies end to end (run as admin in the app: Loggar > Granskningslogg > Verifiera kedjan)',
          case when (select count(*) from public.audit_log) > 0 then 'ok - ' || (select count(*) from public.audit_log) || ' rows; verify in the app' else 'CHECK - the log is empty' end
+  union all
+  select 15, 'the secret tables (Groq keys, manual keys) are unreadable through the API - no grant to anon or authenticated',
+         case when not exists (select 1 from information_schema.role_table_grants g where g.table_schema = 'public' and g.table_name in ('llm_api_keys', 'manual_keys') and g.grantee in ('anon', 'authenticated', 'public')) then 'ok' else 'FIX - a secret table is readable' end
   union all
   select 14, 'service tasks from the manual extract: how many are still unverified',
          case when not exists (select 1 from public.service_tasks where not verified and archived_at is null) then 'ok' else 'TODO - ' || (select count(*) from public.service_tasks where not verified and archived_at is null) || ' task(s) not yet checked against the manual' end

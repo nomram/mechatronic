@@ -94,17 +94,46 @@ export async function render(ctx) {
       $('#mf', root).addEventListener('change', (e) => { state.machine = e.target.value; reload(); });
 
       const grid = $('#grid', root);
+      let lastType = 'mouse';
+      grid.addEventListener('pointerdown', (e) => { lastType = e.pointerType || 'mouse'; }, true);
+
       if (state.view === 'month') {
-        let from = null; let to = null; let down = false; let moved = false;
-        const paint = () => { $$('.day', grid).forEach((c) => { const d = c.dataset.d; const r = from && normalizeRange(from, to || from); c.classList.toggle('sel', !!r && d >= r.start && d <= r.end); }); };
+        // mouse / pen: drag across days.   touch: tap the first day, tap the last day, then "Boka" (a drag would scroll the page)
+        let from = null; let to = null; let down = false;
+        let anchor = null; let tapSel = null; let bar = null;
+        const paint = (r) => { $$('.day', grid).forEach((c) => { const d = c.dataset.d; c.classList.toggle('sel', !!r && d >= r.start && d <= r.end); }); };
         const dayAt = (x, y2) => { const el = document.elementFromPoint(x, y2); const c = el && el.closest('.day'); return c ? c.dataset.d : null; };
-        grid.addEventListener('pointerdown', (e) => { if (e.target.closest('.ev')) return; const d = dayAt(e.clientX, e.clientY); if (!d) return; down = true; moved = false; from = d; to = d; paint(); });
-        grid.addEventListener('pointermove', (e) => { if (!down) return; const d = dayAt(e.clientX, e.clientY); if (d && d !== to) { to = d; moved = true; paint(); } });
-        const up = () => { if (!down) return; down = false; const r = normalizeRange(from, to || from); from = null; to = null; paint(); book({ start: r.start, end: r.end }); };
-        grid.addEventListener('pointerup', up);
-        grid.addEventListener('pointercancel', () => { down = false; from = to = null; paint(); });
+        const clearBar = () => { if (bar) bar.remove(); bar = null; anchor = null; tapSel = null; paint(null); };
+        const showBar = () => {
+          if (!bar) { bar = document.createElement('div'); bar.className = 'selbar'; root.appendChild(bar); }
+          const label = tapSel.start === tapSel.end ? prettyDate(tapSel.start) : `${prettyDate(tapSel.start)} - ${prettyDate(tapSel.end)}`;
+          bar.innerHTML = `<span class="grow">${label}</span><button class="btn text" data-bar="cancel">Avbryt</button><button class="btn primary" data-bar="book">Boka</button>`;
+        };
+        grid.addEventListener('pointerdown', (e) => {
+          if (e.pointerType === 'touch' || e.target.closest('.ev')) return;
+          const d = dayAt(e.clientX, e.clientY); if (!d) return; down = true; from = d; to = d; paint(normalizeRange(from, to));
+        });
+        grid.addEventListener('pointermove', (e) => { if (!down || e.pointerType === 'touch') return; const d = dayAt(e.clientX, e.clientY); if (d && d !== to) { to = d; paint(normalizeRange(from, to)); } });
+        grid.addEventListener('pointerup', (e) => {
+          if (!down || e.pointerType === 'touch') return;
+          down = false; const r = normalizeRange(from, to || from); from = null; to = null; paint(null); book({ start: r.start, end: r.end });
+        });
+        grid.addEventListener('pointercancel', () => { down = false; from = to = null; paint(null); });
+        grid.addEventListener('click', (e) => {
+          if (lastType !== 'touch' || e.target.closest('.ev')) return;
+          const c = e.target.closest('.day'); if (!c) return;
+          const d = c.dataset.d;
+          if (anchor && tapSel && tapSel.start === tapSel.end && d === anchor) { const r = tapSel; clearBar(); return book({ start: r.start, end: r.end }); }   // second tap on the same day = just that day
+          if (!anchor) anchor = d;
+          tapSel = normalizeRange(anchor, d); paint(tapSel); showBar();
+        });
+        root.addEventListener('click', (e) => {
+          const b = e.target.closest('[data-bar]'); if (!b) return;
+          const r = tapSel; clearBar();
+          if (b.dataset.bar === 'book' && r) book({ start: r.start, end: r.end });
+        });
       } else {
-        const wrap = grid.parentElement; wrap.style.maxHeight = '68vh'; wrap.style.overflowY = 'auto';
+        const wrap = grid.parentElement; wrap.style.maxHeight = '68vh'; wrap.style.maxHeight = '68dvh'; wrap.style.overflowY = 'auto';
         wrap.scrollTop = 7 * HOUR_PX;
         let col = null; let y0 = 0; let y1 = 0; let box = null;
         const snap = (py) => Math.min(24 * 60, Math.max(0, Math.round(((py / HOUR_PX) * 60) / 30) * 30));
@@ -114,8 +143,9 @@ export async function render(ctx) {
           const a = Math.min(y0, y1); const b = Math.max(y0, y1, a + 30);
           box.style.top = `${(a / 60) * HOUR_PX}px`; box.style.height = `${((b - a) / 60) * HOUR_PX}px`;
         };
+        // mouse / pen: drag over hours.   touch: tap a time - the dialog opens with a one-hour block there to adjust
         grid.addEventListener('pointerdown', (e) => {
-          if (e.target.closest('.ev')) return;
+          if (e.pointerType === 'touch' || e.target.closest('.ev')) return;
           const c = e.target.closest('.col'); if (!c) return;
           col = c; const rect = c.getBoundingClientRect(); y0 = y1 = snap(e.clientY - rect.top); draw(); c.setPointerCapture(e.pointerId);
         });
@@ -127,6 +157,12 @@ export async function render(ctx) {
           book({ start: d, end: d, startTime: mm(a), endTime: b >= 24 * 60 ? '23:59' : mm(b) });
         });
         grid.addEventListener('pointercancel', () => { if (box) box.remove(); box = null; col = null; });
+        grid.addEventListener('click', (e) => {
+          if (lastType !== 'touch' || e.target.closest('.ev')) return;
+          const c = e.target.closest('.col'); if (!c) return;
+          const a = snap(e.clientY - c.getBoundingClientRect().top); const b = Math.min(24 * 60, a + 60);
+          book({ start: c.dataset.d, end: c.dataset.d, startTime: mm(Math.min(a, 23 * 60)), endTime: b >= 24 * 60 ? '23:59' : mm(b) });
+        });
       }
     },
   };

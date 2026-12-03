@@ -2,7 +2,7 @@
 //   render(ctx) -> html`` | { html, mount(root) }      (async allowed)
 // ctx = { api, user, parts (route segments), query, go(hash), refresh(), toast }.
 import { html, raw, asHtml, delegate, esc, $ } from './util.js';
-import { icon, toast, openDialog } from './ui.js';
+import { icon, toast, openDialog, closeAllDialogs } from './ui.js';
 import { applyTheme, watchSystemTheme, cycleTheme, getTheme } from './theme.js';
 import * as logger from './logger.js';
 import { createApi } from './api/index.js';
@@ -17,10 +17,11 @@ window.__mp = { api };          // handy in the browser console while developing
 const app = document.getElementById('app');
 
 // route name -> page module (a fixed table: a URL can never choose which file gets imported)
-const PAGE_FILE = { maskiner: 'dashboard', kalender: 'calendar', katalog: 'catalog', skanna: 'scan', loggar: 'logs', admin: 'admin' };
+const PAGE_FILE = { maskiner: 'dashboard', kalender: 'calendar', katalog: 'catalog', skanna: 'scan', loggar: 'logs', assistent: 'assistant', admin: 'admin' };
 const STAFF_ROUTES = new Set(Object.keys(PAGE_FILE));
 let user = null;
 let navToken = 0;
+let currentCleanup = null;      // a page's mount() may return a function that stops its timers/listeners/workers
 
 export const go = (hash) => { if (location.hash === hash) refresh(); else location.hash = hash; };
 export const refresh = () => route();
@@ -38,7 +39,8 @@ const isAdmin = () => !!user && user.active && user.role === 'admin';
 async function route() {
   const token = ++navToken;
   // a dialog never outlives the page it was opened from
-  document.querySelectorAll('dialog').forEach((d) => { try { d.close(); } catch { /* already closed */ } d.remove(); });
+  closeAllDialogs();
+  if (currentCleanup) { try { currentCleanup(); } catch { /* ignore */ } currentCleanup = null; }
   const { parts, query } = parseHash();
   const first = parts[0] || '';
   const ctx = { api, user, parts, query, go, refresh, toast, isStaff: isStaff(), isAdmin: isAdmin(), config };
@@ -50,6 +52,7 @@ async function route() {
       if (isStaff()) page = await import('./pages/machine.js'); else { page = await import('./pages/public.js'); ctx.view = 'machine'; shell = 'public'; }
     } else if (first === '' && !isStaff()) { page = await import('./pages/public.js'); ctx.view = 'landing'; shell = 'public'; }
     else if (first === '' && isStaff()) { page = await import('./pages/dashboard.js'); }
+    else if (first === 'manual' && parts[1]) { page = await import('./pages/manual.js'); shell = isStaff() ? 'staff' : 'public'; }
     else if (first === 'flotta') { page = await import('./pages/public.js'); ctx.view = 'fleet'; shell = 'public'; }
     else if (first === 'msg') { page = await import('./pages/public.js'); ctx.view = 'msg'; shell = 'public'; }
     else if (STAFF_ROUTES.has(first)) {
@@ -72,10 +75,10 @@ async function route() {
 
   const body = out && out.html !== undefined ? out.html : out;
   if (shell === 'bare') app.innerHTML = asHtml(body);
-  else app.innerHTML = shellHtml(shell, asHtml(body), first);
+  else app.innerHTML = shellHtml(shell, asHtml(body), first, !!ctx.wide);
   const root = shell === 'bare' ? app : $('#page', app);
   if (shell !== 'bare') wireShell();
-  if (out && typeof out.mount === 'function') { try { out.mount(root, ctx); } catch (e) { logger.error('Fel i sidans funktioner:', e); } }
+  if (out && typeof out.mount === 'function') { try { const c = out.mount(root, ctx); if (typeof c === 'function') currentCleanup = c; } catch (e) { logger.error('Fel i sidans funktioner:', e); } }
   window.scrollTo({ top: 0 });
   document.title = (out && out.title ? out.title + ' · ' : '') + config.appName;
 }
@@ -86,16 +89,17 @@ const NAV = [
   ['#/kalender', 'Kalender', 'calendar', (f) => f === 'kalender'],
   ['#/katalog', 'Katalog', 'box', (f) => f === 'katalog'],
   ['#/skanna', 'Skanna', 'camera', (f) => f === 'skanna'],
-  ['#/loggar', 'Loggar', 'log', (f) => f === 'loggar'],
+  ['#/assistent', 'Assistent', 'spark', (f) => f === 'assistent'],
+  ['#/loggar', 'Loggar', 'log', (f) => f === 'loggar', 'desk-only'],
 ];
 
 function demoBanner() {
   return api.mode === 'local'
-    ? html`<div class="banner" style="margin:12px 16px 0">${api.label} <button class="btn text" style="height:28px;padding:0 8px" data-act="reset-demo">Återställ demodata</button></div>` : '';
+    ? html`<div class="banner demo"><span>${api.label}</span> <button class="btn text" data-act="reset-demo">Återställ demodata</button></div>` : '';
 }
 
 function topbar() {
-  return html`<header class="topbar">
+  return html`<header class="topbar" role="banner">
     <a class="brand" href="#/"><span class="logo">M</span><span class="name">${config.appName}</span></a>
     ${isStaff() ? html`<div class="search"><span class="ico">${icon('search')}</span>
       <input id="gsearch" type="search" placeholder="Sök maskin eller artikel" autocomplete="off" aria-label="Sök"><div id="gsuggest" class="suggest hidden"></div></div>` : html`<div class="grow"></div>`}
@@ -105,13 +109,13 @@ function topbar() {
   </header>`;
 }
 
-function shellHtml(shell, body, first) {
+function shellHtml(shell, body, first, wide) {
   if (shell === 'public') {
-    return `${asHtml(topbar())}${asHtml(demoBanner())}<main class="public-main" id="page">${body}</main>`;
+    return `${asHtml(topbar())}<div id="offline" class="offline hidden" role="status">Du är offline - det går inte att spara just nu.</div>${asHtml(demoBanner())}<main class="public-main${wide ? ' wide' : ''}" id="page">${body}</main>`;
   }
-  const items = NAV.map(([href, label, ic, on]) => html`<a href="${href || '#/'}" aria-current="${on(first) ? 'page' : 'false'}">${icon(ic)}<span>${label}</span></a>`);
+  const items = NAV.map(([href, label, ic, on, cls]) => html`<a class="${cls || ''}" href="${href || '#/'}" aria-current="${on(first) ? 'page' : 'false'}">${icon(ic)}<span>${label}</span></a>`);
   const adminLink = isAdmin() ? html`<div class="sep"></div><a href="#/admin" aria-current="${first === 'admin' ? 'page' : 'false'}">${icon('people')}<span>Admin</span></a>` : '';
-  return `${asHtml(topbar())}<div class="layout"><nav class="nav" aria-label="Huvudmeny">${asHtml(items)}${asHtml(adminLink)}</nav><main class="main" id="page-wrap">${asHtml(demoBanner())}<div id="page">${body}</div></main></div>`;
+  return `${asHtml(topbar())}<div id="offline" class="offline hidden" role="status">Du är offline - det går inte att spara just nu.</div><div class="layout"><nav class="nav" aria-label="Huvudmeny">${asHtml(items)}${asHtml(adminLink)}</nav><main class="main" id="page-wrap">${asHtml(demoBanner())}<div id="page">${body}</div></main></div>`;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -138,12 +142,14 @@ async function showUserMenu() {
       <button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div>
       <div class="stack" style="gap:8px">
         <button class="btn block" data-act="theme2">${icon('theme', 18)} Tema: ${mode}</button>
+        <button class="btn block" data-act="logpage">${icon('log', 18)} Loggar och granskning</button>
         <button class="btn block" data-act="log">${icon('log', 18)} Loggkonsol</button>
         <button class="btn block danger" data-act="logout">${icon('logout', 18)} Logga ut</button>
       </div>`,
     on: {
       theme2: (el) => { cycleTheme(); el.innerHTML = asHtml(html`${icon('theme', 18)} Tema: ${{ system: 'Systemets tema', light: 'Ljust', dark: 'Mörkt' }[getTheme()]}`); },
       log: (el, e, c) => { c.close(); showLog(); },
+      logpage: (el, e, c) => { c.close(); go('#/loggar'); },
       logout: async (el, e, c) => { c.close(); await api.auth.logout(); user = null; toast('Utloggad'); go('#/'); },
     },
   });
@@ -194,6 +200,22 @@ async function boot() {
     return;
   }
   window.addEventListener('hashchange', route);
+  // installable + offline-capable (https or localhost only); a failed registration just means no offline copy
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    navigator.serviceWorker.register('sw.js').catch((e) => logger.warn('Service worker kunde inte registreras:', e && e.message));
+  }
+  // connection state: a visible hint instead of mysterious failures (the app keeps working for anything already loaded)
+  const syncOnline = () => { const b = document.getElementById('offline'); if (b) b.classList.toggle('hidden', navigator.onLine !== false); };
+  window.addEventListener('online', () => { syncOnline(); toast('Du är online igen', { ms: 1800 }); });
+  window.addEventListener('offline', () => { syncOnline(); logger.warn('Offline'); });
+  new MutationObserver(syncOnline).observe(app, { childList: true });
+  // an expired login: say so and go to the login page instead of leaving a half-working screen
+  window.addEventListener('mp:session-expired', () => { if (!user) return; user = null; toast('Din inloggning har gått ut. Logga in igen.', { error: true }); sessionStorage.setItem('mp_return', location.hash); go('#/login'); });
+  // anything unexpected: one friendly toast (rate limited), the details go to the log console
+  let lastErrToast = 0;
+  const oops = () => { if (Date.now() - lastErrToast > 8000) { lastErrToast = Date.now(); toast('Något gick fel. Försök igen - detaljer finns i loggen.', { error: true }); } };
+  window.addEventListener('unhandledrejection', oops);
+  window.addEventListener('error', oops);
   document.addEventListener('keydown', (e) => { if (e.ctrlKey && e.altKey && e.key.toLowerCase() === 'l') showLog(); });
   await route();
 }

@@ -1,0 +1,54 @@
+name: pages
+
+# Publishes the site to GitHub Pages (Settings > Pages > Source: "GitHub Actions"). Only the files the browser needs are published
+# (scripts/build-site.mjs): never tests, SQL, scripts or secrets. The public Supabase values come from repository VARIABLES
+# (Settings > Secrets and variables > Actions > Variables): SUPABASE_URL and SUPABASE_ANON_KEY - the build refuses a service_role key.
+# The daily anchor commits (anchors/) do not trigger a redeploy.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['anchors/**', '**/*.md']
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Fast tests (the full suite runs in the "test" workflow)
+        run: node --test "modules/tests/*.test.js" "supabase/functions/_shared/*.test.js" "scripts/tests/site.test.mjs"
+      - name: Build the site
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+        run: node scripts/build-site.mjs _site
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

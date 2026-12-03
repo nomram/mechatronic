@@ -16,6 +16,7 @@ import { isLocked, DEFAULT_TEMPLATES } from '../../modules/checklist.js';
 import { nextLink, verifyChain, GENESIS } from '../../modules/hash-chain.js';
 import { searchProducts } from '../../modules/search.js';
 import { SERVICE_TEMPLATES, SEED_MODELS } from '../../modules/seed-service.js';
+import { DEMO_MANUAL_KEY, DEMO_MANUAL_PATH } from '../../modules/demo-manual.js';
 import { decide } from '../../supabase/functions/_shared/lockout.js';
 import { looksHuman } from '../../supabase/functions/_shared/drag-verify.js';
 
@@ -31,7 +32,7 @@ function seed() {
     { id: uid(), email: 'admin@demo.local', password: 'demo', display_name: 'Demo Admin', role: 'admin', active: true, created_at: iso(t) },
     { id: uid(), email: 'mekaniker@demo.local', password: 'demo', display_name: 'Demo Mekaniker', role: 'mechanic', active: true, created_at: iso(t) },
   ];
-  const models = SEED_MODELS.map((m) => ({ code: m.code, name: m.name, manufacturer: m.manufacturer, manual_url: '', notes: '', created_at: iso(t) }));
+  const models = SEED_MODELS.map((m) => ({ code: m.code, name: m.name, manufacturer: m.manufacturer, manual_url: '', manual_path: m.code === 'IC325' ? DEMO_MANUAL_PATH : null, manual_public: m.code === 'IC325', notes: '', created_at: iso(t) }));
   const tasks = SERVICE_TEMPLATES.flatMap((tpl) => tpl.tasks.map((x) => ({
     id: uid(), model_code: tpl.model, task: x.task, kind: x.kind, every_days: x.days, every_months: x.months,
     every_hours: x.hours, manual: x.manual || '', page: x.page ?? null, verified: false, archived_at: null, created_at: iso(t),
@@ -55,7 +56,7 @@ function seed() {
     ['415.007', 'Ventilkula 38 mm', 'Valve ball 38 mm'], ['415.010', 'Ventilsäte', 'Valve seat'],
   ].map(([p, sv, en]) => ({ id: uid(), manufacturer: 'DEMO', part_number: p, btk: '', name_sv: sv, name_en: en, alt_numbers: '', comments: 'Demodata', link: '', archived_at: null }));
   return {
-    v: 1, users, workshops: [{ id: W, name: 'Verkstad 1', created_at: iso(t), archived_at: null }], models, machines, events, tasks, records: [], templates,
+    v: 2, manualKeys: { IC325: DEMO_MANUAL_KEY }, users, workshops: [{ id: W, name: 'Verkstad 1', created_at: iso(t), archived_at: null }], models, machines, events, tasks, records: [], templates,
     inspections: [], items: [], products, audit: [], attempts: [], subs: [],
     settings: { contact_name: 'Demokontakt', contact_phone: '070-000 00 00', contact_email: 'kontakt@example.com', allowed_countries: ['SE', 'NO'], sms_gateways: [] },
   };
@@ -63,7 +64,7 @@ function seed() {
 
 let db;
 const load = () => {
-  try { const raw = localStorage.getItem(KEY); if (raw) { const d = JSON.parse(raw); if (d && d.v === 1) return d; } } catch { /* corrupt or blocked: start fresh */ }
+  try { const raw = localStorage.getItem(KEY); if (raw) { const d = JSON.parse(raw); if (d && d.v === 2) return d; } } catch { /* corrupt or blocked: start fresh */ }
   return seed();
 };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { /* storage full or blocked: keep working in memory */ } };
@@ -146,7 +147,7 @@ export function createLocalApi() {
         const m = db.machines.find((x) => x.number === n && !x.archived_at);
         if (!m) return null;
         const mo = db.models.find((x) => x.code === m.model_code);
-        return { number: m.number, name: m.name, model: mo ? mo.name : m.model_code, manufacturer: mo ? mo.manufacturer : '', manual_url: mo ? mo.manual_url || null : null,
+        return { number: m.number, name: m.name, model: mo ? mo.name : m.model_code, manufacturer: mo ? mo.manufacturer : '', manual_url: mo ? mo.manual_url || null : null, manual_model: mo && mo.manual_public && mo.manual_path ? mo.code : null,
           accessories: m.accessories, availability: avail(m.id), contact: contact() };
       },
       async fleet() {
@@ -217,6 +218,36 @@ export function createLocalApi() {
       },
     },
 
+    assistant: {
+      // demo mode has no server to hold a shared key: use a personal key (Assistent > Inställningar) - the manuals are searchable without any
+      async status() { return { shared: false }; },
+      async chat() { throw new ApiError('nokey', 'I demoläge finns ingen delad nyckel. Lägg in din egen Groq-nyckel under Inställningar.'); },
+      keys: {
+        async list() { needAdmin(); return []; },
+        async add() { needAdmin(); throw new ApiError('invalid', 'Delade nycklar sparas i databasen och finns inte i demoläge.'); },
+        async remove() { needAdmin(); },
+      },
+    },
+
+    manuals: {
+      async get(model) {
+        const mo = db.models.find((x) => x.code === String(model || '').toUpperCase());
+        if (!mo || !mo.manual_path) return null;
+        const staff = !!me && me.active && ['mechanic', 'admin'].includes(me.role);
+        if (!staff && !mo.manual_public) return null;
+        const key = db.manualKeys && db.manualKeys[mo.code];
+        return key ? { model: mo.code, name: mo.name, path: mo.manual_path, key, public: !!mo.manual_public } : null;
+      },
+      async set({ model, key, path, isPublic }) {
+        needAdmin();
+        const mo = db.models.find((x) => x.code === model); if (!mo) throw new ApiError('notfound', 'Modellen finns inte.');
+        if (!/^manuals\/[A-Za-z0-9._-]{1,40}$/.test(String(path || ''))) throw new ApiError('invalid', 'Ogiltig mapp (ska vara manuals/NAMN).');
+        if (key) { if (!/^[A-Za-z0-9_-]{43}=?$/.test(String(key).trim())) throw new ApiError('invalid', 'Nyckeln ska vara de 43 tecken som skriptet skrev ut.'); db.manualKeys = db.manualKeys || {}; db.manualKeys[model] = String(key).trim(); }
+        mo.manual_path = path; mo.manual_public = !!isPublic;
+        await audit('manual.set', 'machine_models', model, { path, public: !!isPublic, key_changed: !!key });
+      },
+    },
+
     workshops: {
       async list() { needStaff(); return clone(db.workshops.filter((w) => !w.archived_at)); },
       async save(p) { needAdmin(); const name = cleanText(p.name, { max: 80 }); if (!name) throw new ApiError('invalid', 'Ange ett namn.'); const w = { id: uid(), name, created_at: new Date().toISOString(), archived_at: null }; db.workshops.push(w); await audit('insert', 'workshops', w.id, { new: w }); },
@@ -250,6 +281,8 @@ export function createLocalApi() {
     },
 
     service: {
+      async tasksAll() { needStaff(); return clone(db.tasks.filter((t) => !t.archived_at)); },
+      async recordsAll() { needStaff(); return clone(db.records); },
       async tasks(modelCode) { needStaff(); return clone(db.tasks.filter((t) => t.model_code === modelCode && !t.archived_at)); },
       async records(machineId) {
         needStaff();
@@ -266,6 +299,7 @@ export function createLocalApi() {
     },
 
     inspections: {
+      async openAll() { needStaff(); return clone(db.inspections.filter((i) => i.status === 'open')); },
       async templates() { needStaff(); return clone(db.templates.filter((t) => !t.archived_at)); },
       async saveTemplate(p) {
         needStaff();

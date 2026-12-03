@@ -25,7 +25,10 @@ With `js/config.js` left empty the app runs in **demo mode**: everything is stor
 | **Catalogue** | CSV import from the stock app (admins), exact search first (`714.842` = `714 842` = `714842`), similar next, **Menade du…?** |
 | **Admin** | Invite users, set roles, disable, send password-reset links, models (+ manual URL), workshops, contact / country list / SMS gateways, mail to subscribers. |
 | **Logs** | Browser log console with **one-click copy all**; admin-only, read-only audit log with *Verifiera kedjan*. |
+| **Manuals** | Encrypted PDFs stored in the repository, opened in the app (`#/manual/IC325`): page 1 shows at once, the rest streams in order in the background, search inside the manual, select a part number → *Sök i katalogen*, full original PDF download. |
+| **Assistent** | Ask in Swedish (typing or voice) about the fleet and the manuals; answers cite pages ([IC325 s.161]) that open the manual there. Drafts checklists and messages. Works without any AI key as manual search. |
 | **Theme** | System default, remembered light/dark. |
+| **Installable** | Works as an app on iOS and Android (Add to Home Screen), keeps what was loaded when the signal drops. |
 
 Roles: **customer** = no account (public page only) · **mechanic** = reads the fleet, writes service records, inspections, calendar, notes · **admin** = + machines, models, products, users, settings, reads the audit log. **Nobody** can edit or delete audit rows or service records.
 
@@ -37,11 +40,17 @@ Roles: **customer** = no account (public page only) · **mechanic** = reads the 
    `supabase secrets set GMAIL_USER=… GMAIL_APP_PASSWORD=… MAIL_FROM_NAME=Maskinpark ALLOWED_ORIGINS=https://<your-pages-origin> SITE_URL=https://<your-pages-url> FUNCTION_URL=https://<ref>.supabase.co/functions/v1/fleet-mail THROTTLE_SALT=<random> CHALLENGE_SECRET=<random>`
    then `supabase functions deploy login-gate admin-users fleet-mail` (config in `supabase/config.toml`).
 4. **Connect the app:** put the project URL and the **anon** key (public) in `js/config.js`. Never the service_role key.
-5. **GitHub Pages:** Settings > Pages > deploy from `main` / root. Add repository **variables** `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
+5. **GitHub Pages (deployed by Actions):** Settings > Pages > Source: **GitHub Actions**. Add repository **variables** `SUPABASE_URL` and `SUPABASE_ANON_KEY` (public values; the build refuses a service_role key and writes them into the published `js/config.js`, so nothing needs committing). The `pages` workflow publishes only what the browser needs. The site is then at `https://<user>.github.io/<repo>/` - set `ALLOWED_ORIGINS` to `https://<user>.github.io` and `SITE_URL` to the full address. (A project site cannot serve its own `robots.txt` - search engines read that only at the domain root - so non-indexing relies on the `noindex` meta tags and on the manuals being encrypted.)
 6. **Check the country filter once:** after deploy, open the site from your own network and confirm login works; if a login says "Åtkomst nekad" for you, Supabase's edge did not send a country header – tell the developer, the filter then needs another source (it fails *closed* for logins by design).
 7. **Backups (second vendor):** create an Nhost (or any Postgres) project; run `supabase/mirror_reader.sql` on Supabase (choose a password); add GitHub secrets `SOURCE_DATABASE_URL` (Supabase *pooler* string for `mirror_reader`) and `TARGET_DATABASE_URL`. The `mirror` workflow then copies nightly.
 8. **Anchoring:** nothing to configure beyond step 5 – the `anchor` workflow stamps the audit log's head on Bitcoin daily (OpenTimestamps; free; no coins).
 9. **Manuals → service tasks:** the 120 seeded service tasks are an **AI extract** of the HÄNY manuals (via Google's notebook tool) and are all *unverified*. A mechanic checks each against the page shown and taps *Verifiera*.
+
+## Manuals and the assistant
+
+**Encrypted manuals on GitHub.** `node scripts/encrypt-manual.mjs "Manual IC325.pdf" IC325` cuts the PDF into 64 KB blocks, encrypts each with AES-256-GCM (authenticated, so a changed or reordered block is rejected), stores them in volume files under `manuals/IC325/` (each under GitHub's 100 MB limit) and writes the key to `private/manual-keys/` (git-ignored). Search engines and scrapers only ever see noise. Commit the folder, then in the app (Admin > Modeller) paste the key: it goes into the database, and only logged-in staff - or anyone scanning the QR code, if you tick *Offentlig* - can fetch it. The viewer reads just the blocks it needs with HTTP Range requests, so page 1 appears after one small request and PDF.js then pulls the rest in order while you read (it does not wait for the whole file); *Ladda ner* fetches everything and gives back the original PDF byte for byte, verified by checksum. The same command also extracts the manual's text (PDF.js) into an encrypted `txt-*.bin` index for the assistant, and warns about pages that are scans without a text layer (those need OCR first).
+
+**The assistant is a small free "NotebookLM".** A question is answered in three steps: (1) *search* - BM25 keyword ranking over the manuals' text in your browser, plus a built-in Swedish/English/German glossary (so "kolvtätning" finds "piston seal"), part numbers match however they are typed; (2) *fleet snapshot* - machines, availability, what is due, bookings, open inspections; (3) *answer* - a Groq model writes the reply from those passages and cites pages. No vector database or embedding model is needed: for roughly 1 000 pages the text is a few MB (encrypted, cached by the browser), the index builds in well under a second and a search takes a few milliseconds. With no key, or when Groq's free limit is reached, the best passages are shown directly - the knowledge half never costs anything and never goes silent. A key can be **shared** (Admin > AI; stored so that nobody, admins included, can read it back; the server enforces model allow-list, reply length and 40 questions per person per hour) or **personal** (Assistent > settings; kept only in that browser). What it does not do: it cannot change anything, read images/diagrams in the PDFs, or understand scanned pages without OCR; a semantic (embedding) search would help paraphrased questions but needs a 100+ MB model in the browser, so it is deliberately left out.
 
 ## Security design (layers, cheapest first)
 
@@ -67,8 +76,8 @@ Each audit row stores `hash = sha256(previous hash + row text)`. Change, remove 
 ## Development
 
 ```
-npm test              # modules, shared server logic, mirror (47 + 9 + 5 tests)
-npm run test:schema   # the whole schema in an embedded Postgres: RLS, escalation, audit log, 24 h lock (78 checks)
+npm test              # modules, retrieval, manual crypto, shared server logic, mirror, site build (100+ tests)
+npm run test:schema   # the whole schema in an embedded Postgres: RLS, escalation, audit log, 24 h lock, secrets (94 checks)
 npm run test:audit    # supabase/schema_audit.sql on a fresh install
 node scripts/gen-seed.mjs   # regenerate supabase/seed.sql from modules/seed-service.js + modules/checklist.js
 ```
@@ -77,4 +86,4 @@ node scripts/gen-seed.mjs   # regenerate supabase/seed.sql from modules/seed-ser
 
 ## Not built yet (on purpose)
 
-OCR of the manuals with clickable part numbers · ordering parts by mail from the catalogue · Sinch (the mail sender is already behind `MAIL_PROVIDER`) · customer accounts · a paid-plan switch (the only guarantee against the free plan pausing).
+OCR for scanned manual pages · automatically linking every part number in the manual text (selecting it already searches the catalogue) · reading images and drawings with a vision model · semantic (embedding) search · ordering parts by mail from the catalogue · Sinch (the mail sender is already behind `MAIL_PROVIDER`) · customer accounts · a paid-plan switch (the only guarantee against the free plan pausing).

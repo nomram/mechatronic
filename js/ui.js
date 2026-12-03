@@ -34,6 +34,8 @@ const P = {
   warn: 'M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z',
   print: 'M19 8H5a3 3 0 0 0-3 3v6h4v4h12v-4h4v-6a3 3 0 0 0-3-3zm-3 11H8v-5h8v5zm3-7a1 1 0 1 1 0-2 1 1 0 0 1 0 2zM18 3H6v4h12V3z',
   upload: 'M9 16h6v-6h4l-7-7-7 7h4v6zm-4 2h14v2H5v-2z',
+  mic: 'M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z',
+  spark: 'M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4L12 2zm7 12l1 2.6 2.6 1-2.6 1-1 2.6-1-2.6-2.6-1 2.6-1 1-2.6z',
   shield: 'M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm-2 16-4-4 1.41-1.41L10 14.17l6.59-6.59L18 9l-8 8z',
 };
 
@@ -52,29 +54,71 @@ export function toast(msg, { error = false, ms = 3800 } = {}) {
 }
 
 // ---------- dialogs ----------
+// Works with the native <dialog> where it exists, and with a plain overlay where it does not (iOS before 15.4). On Android the
+// hardware Back button closes the dialog instead of leaving the page: each open dialog pushes one history entry, and Back pops it.
+const openStack = [];
+let popping = false;
+
+window.addEventListener('popstate', () => {
+  if (popping) { popping = false; return; }
+  const top = openStack[openStack.length - 1];
+  if (top) top.dismiss();                       // Back = close the topmost dialog
+});
+
 /**
- * Opens a modal dialog. `body` is an html`` value. `on` maps data-act names to handlers; `form` handlers get the dialog.
- * Resolves when closed. Close with Esc, the backdrop, or dlg.close().
+ * Opens a modal dialog. `body` is an html`` value. `on` maps data-act names to handlers; `onSubmit` handles the form (the submit
+ * buttons are disabled while it runs, so a double tap can never save twice). Resolves when closed (Esc, backdrop, Back, dlg.close()).
  */
 export function openDialog({ body, wide = false, on = {}, onSubmit = null, onOpen = null }) {
   return new Promise((resolve) => {
     const dlg = document.createElement('dialog');
-    if (wide) dlg.className = 'wide';
+    dlg.className = wide ? 'wide' : '';
     dlg.innerHTML = `<div class="dlg">${asHtml(body)}</div>`;
     document.body.appendChild(dlg);
-    const finish = (v) => { dlg.close(); dlg.remove(); resolve(v); };
-    dlg.addEventListener('close', () => { dlg.remove(); resolve(dlg.returnValue || null); });
-    dlg.addEventListener('click', (e) => { if (e.target === dlg) finish(null); });
-    delegate(dlg, { close: () => finish(null), ...Object.fromEntries(Object.entries(on).map(([k, f]) => [k, (el, e) => f(el, e, { close: finish, dlg })])) });
+
+    const native = typeof dlg.showModal === 'function';
+    let backdrop = null;
+    let closed = false;
+    const entry = { dismiss: () => finish(null) };
+
+    function finish(value) {
+      if (closed) return;
+      closed = true;
+      const i = openStack.indexOf(entry); if (i >= 0) openStack.splice(i, 1);
+      try { if (native) dlg.close(); else dlg.removeAttribute('open'); } catch { /* already closed */ }
+      dlg.remove(); if (backdrop) backdrop.remove();
+      // we pushed one history entry when opening; take it back unless Back itself closed us
+      if (history.state && history.state.mpDialog && !entry.viaBack) { popping = true; history.back(); }
+      resolve(value === undefined ? null : value);
+    }
+
+    history.pushState({ mpDialog: true }, '');
+    openStack.push(entry);
+    // Back pressed: the browser already moved history, so only close (do not go back again)
+    const origDismiss = entry.dismiss;
+    entry.dismiss = () => { entry.viaBack = true; origDismiss(); };
+
+    dlg.addEventListener('cancel', (e) => { e.preventDefault(); entry.viaBack = false; finish(null); });   // Esc
+    dlg.addEventListener('click', (e) => { if (e.target === dlg) { entry.viaBack = false; finish(null); } });
+    delegate(dlg, {
+      close: () => { entry.viaBack = false; finish(null); },
+      ...Object.fromEntries(Object.entries(on).map(([k, f]) => [k, (el, e) => f(el, e, { close: (v) => { entry.viaBack = false; finish(v); }, dlg })])),
+    });
     dlg.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (!onSubmit) return;
-      try { await onSubmit(e.target, { close: finish, dlg }); } catch (err) { toast(err.message || 'Något gick fel', { error: true }); }
+      const buttons = [...e.target.querySelectorAll('button[type="submit"], button:not([type])')];
+      buttons.forEach((b) => { b.disabled = true; });
+      try { await onSubmit(e.target, { close: (v) => { entry.viaBack = false; finish(v); }, dlg }); }
+      catch (err) { toast((err && err.message) || 'Något gick fel', { error: true }); }
+      finally { buttons.forEach((b) => { b.disabled = false; }); }
     });
-    dlg.showModal();
-    if (onOpen) onOpen(dlg, { close: finish });
-    const first = dlg.querySelector('[autofocus], input:not([type=hidden]), select, textarea');
-    if (first) first.focus();
+
+    if (native) dlg.showModal();
+    else { backdrop = document.createElement('div'); backdrop.className = 'dialog-backdrop'; document.body.appendChild(backdrop); dlg.classList.add('polyfill'); dlg.setAttribute('open', ''); }
+    if (onOpen) onOpen(dlg, { close: (v) => { entry.viaBack = false; finish(v); } });
+    const first = dlg.querySelector('[autofocus], input:not([type=hidden]):not([type=checkbox]), select, textarea');
+    if (first && !matchMedia('(pointer: coarse)').matches) first.focus();    // on a phone, do not pop the keyboard up unasked
   });
 }
 
@@ -85,4 +129,10 @@ export async function confirmDialog({ title, text = '', ok = 'OK', danger = fals
     on: { yes: (el, e, c) => c.close('yes') },
   });
   return r === 'yes';
+}
+
+/** Close every open dialog without touching history - used when the page changes underneath them. */
+export function closeAllDialogs() {
+  for (const e of [...openStack]) { e.viaBack = true; e.dismiss(); }
+  document.querySelectorAll('dialog, .dialog-backdrop').forEach((d) => d.remove());
 }

@@ -1,12 +1,38 @@
 // Maskiner: the fleet at a glance - filter by state, search, add a machine (admin).
-import { html, delegate, $, formField } from '../util.js';
+import { html, delegate, $, formField, downloadText } from '../util.js';
 import { icon, openDialog, toast } from '../ui.js';
 import { STATE_LABEL, daysRemainingLabel } from '../../modules/availability.js';
 import { nextMachineNumber } from '../../modules/machine-number.js';
+import { dueTasks } from '../../modules/service-due.js';
+import { isLocked } from '../../modules/checklist.js';
+import { toCsv, safeFileName } from '../../modules/csv.js';
+import { todayStockholm } from '../../modules/calendar-range.js';
 
 export async function render(ctx) {
   const { api } = ctx;
   const [machines, models, workshops] = await Promise.all([api.machines.list(), api.models.list(), api.workshops.list()]);
+  // "Att göra": what needs a person today. Best effort - a failure here must never break the page itself.
+  let todo = [];
+  try {
+    const [tasks, records, openInsp] = await Promise.all([api.service.tasksAll(), api.service.recordsAll(), api.inspections.openAll()]);
+    const byModel = new Map(); tasks.forEach((t) => { if (!byModel.has(t.model_code)) byModel.set(t.model_code, []); byModel.get(t.model_code).push(t); });
+    const byMachine = new Map(); records.forEach((r) => { if (!byMachine.has(r.machine_id)) byMachine.set(r.machine_id, []); byMachine.get(r.machine_id).push(r); });
+    for (const m of machines) {
+      const a = m.availability || {};
+      if ((a.state === 'uthyrd' || a.state === 'service') && a.days_remaining && a.days_remaining <= 3) {
+        todo.push({ n: m.number, kind: a.state === 'uthyrd' ? 'Hyran slutar' : 'Servicen slutar', text: daysRemainingLabel(a.days_remaining), href: '#/m/' + encodeURIComponent(m.number) + '/tillganglighet', rank: 1 });
+      }
+      const due = dueTasks(byModel.get(m.model_code) || [], byMachine.get(m.id) || []);
+      const over = due.filter((d) => d.status === 'overdue').length; const soon = due.filter((d) => d.status === 'soon').length;
+      if (over || soon) todo.push({ n: m.number, kind: 'Service', text: [over ? over + ' försenade' : '', soon ? soon + ' snart' : ''].filter(Boolean).join(', '), href: '#/m/' + encodeURIComponent(m.number) + '/service', rank: over ? 0 : 2 });
+    }
+    for (const i of openInsp) {
+      const m = machines.find((x) => x.id === i.machine_id);
+      if (m && !isLocked(i.created_at)) todo.push({ n: m.number, kind: 'Besiktning pågår', text: i.name, href: '#/m/' + encodeURIComponent(m.number) + '/besiktning/' + i.id, rank: 1 });
+    }
+    todo.sort((a, b) => a.rank - b.rank || a.n.localeCompare(b.n));
+  } catch { todo = []; }
+
   let filter = 'alla'; let q = '';
 
   const card = (m) => {
@@ -33,7 +59,8 @@ export async function render(ctx) {
   return {
     title: 'Maskiner',
     html: html`<div class="stack">
-      <div class="row wrap"><h1 class="grow">Maskiner</h1></div>
+      <div class="row wrap"><h1 class="grow">Maskiner</h1><button class="btn" data-act="export">Exportera CSV</button></div>
+      ${todo.length ? html`<div class="card flat"><h3>Att göra</h3><div class="list" style="margin-top:4px">${todo.slice(0, 8).map((x) => html`<a href="${x.href}" style="color:inherit;text-decoration:none"><b>${x.n}</b><span class="grow">${x.kind}: ${x.text}</span>${icon('next', 18)}</a>`)}</div>${todo.length > 8 ? html`<div class="muted">+ ${todo.length - 8} till</div>` : ''}</div>` : ''}
       <div class="row wrap" id="chips">${[['alla', 'Alla'], ['ledig', 'Lediga'], ['uthyrd', 'Uthyrda'], ['service', 'På service']].map(([k, l]) => html`<button class="chip" data-act="f" data-k="${k}" aria-pressed="${k === filter}">${l} <span class="muted">${counts[k]}</span></button>`)}
         <label class="field grow" style="min-width:200px;max-width:320px"><span class="sr">Filtrera</span><input type="search" id="q" placeholder="Filtrera maskiner"></label></div>
       <div id="list">${list()}</div>
@@ -44,6 +71,13 @@ export async function render(ctx) {
       $('#q', root).addEventListener('input', (e) => { q = e.target.value.trim(); redraw(); });
       delegate(root, {
         f: (el) => { filter = el.dataset.k; redraw(); },
+        export: () => {
+          const cols = [{ label: 'Nummer', key: 'number' }, { label: 'Namn', key: 'name' }, { label: 'Modell', key: 'model_name' }, { label: 'Serienummer', key: 'serial' },
+            { label: 'Ordernummer', key: 'order_number' }, { label: 'Status', get: (m) => (m.availability ? m.availability.state : '') }, { label: 'Dagar kvar', get: (m) => (m.availability ? m.availability.days_remaining : '') },
+            { label: 'Tillbehör', get: (m) => (m.accessories || []).join(', ') }, { label: 'Verkstad', key: 'workshop_name' }, { label: 'Anteckningar', key: 'notes' }];
+          downloadText(safeFileName('flotta-' + todayStockholm() + '.csv'), toCsv(machines, cols));
+          toast('Exporterade ' + machines.length + ' maskiner');
+        },
         add: async () => {
           if (!models.length) { toast('Lägg först till en maskinmodell under Admin.', { error: true }); return ctx.go('#/admin/modeller'); }
           await openDialog({

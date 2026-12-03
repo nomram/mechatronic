@@ -24,7 +24,12 @@ export function createSupabaseApi(cfg) {
     auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storage: store, storageKey: 'mp_auth' },
   });
   const fnUrl = (name) => `${cfg.supabaseUrl.replace(/\/$/, '')}/functions/v1/${name}`;
-  const unwrap = ({ data, error }) => { if (error) throw fromSupabase(error); return data; };
+  // an expired / revoked login anywhere surfaces once as an event the shell turns into 'log in again'
+  const expired = (error) => !!error && (error.code === 'PGRST301' || error.status === 401 || /JWT (expired|invalid)|invalid claim|not authenticated/i.test(String(error.message || '')));
+  const unwrap = ({ data, error }) => {
+    if (error) { if (expired(error)) window.dispatchEvent(new Event('mp:session-expired')); throw fromSupabase(error); }
+    return data;
+  };
 
   let me = null;
   const listeners = new Set();
@@ -45,6 +50,7 @@ export function createSupabaseApi(cfg) {
       let msg = ''; let code = 'unknown';
       try { const j = await error.context.json(); msg = j.error || ''; } catch { /* no body */ }
       if (/Failed to fetch/i.test(String(error.message))) code = 'network';
+      if (error.context && error.context.status === 401) window.dispatchEvent(new Event('mp:session-expired'));
       throw new ApiError(code, msg || 'Något gick fel. Försök igen.');
     }
     return data;
@@ -54,7 +60,7 @@ export function createSupabaseApi(cfg) {
   async function gate(body) {
     let res;
     try {
-      res = await fetch(fnUrl('login-gate'), { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: cfg.supabaseAnonKey, Authorization: `Bearer ${cfg.supabaseAnonKey}` }, body: JSON.stringify(body) });
+      res = await fetch(fnUrl('login-gate'), { signal: AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined, method: 'POST', headers: { 'Content-Type': 'application/json', apikey: cfg.supabaseAnonKey, Authorization: `Bearer ${cfg.supabaseAnonKey}` }, body: JSON.stringify(body) });
     } catch { throw new ApiError('network', 'Det går inte att nå servern just nu.'); }
     const data = await res.json().catch(() => ({}));
     return { status: res.status, data };
@@ -139,6 +145,31 @@ export function createSupabaseApi(cfg) {
       },
     },
 
+    assistant: {
+      async status() { try { return { shared: !!unwrap(await sb.rpc('has_llm_api_key')) }; } catch { return { shared: false }; } },
+      // the shared key stays on the server: the function adds the system prompt, enforces the limits and calls Groq
+      async chat({ messages, context, model }) {
+        const { data, error } = await sb.functions.invoke('assistant', { body: { messages, context, model } });
+        if (error) {
+          let j = {}; try { j = await error.context.json(); } catch { /* no body */ }
+          if (error.context && error.context.status === 401) window.dispatchEvent(new Event('mp:session-expired'));
+          throw new ApiError(j.code || 'upstream', j.error || 'Assistenten kunde inte nås just nu.');
+        }
+        return data;
+      },
+      keys: {
+        async list() { return unwrap(await sb.rpc('llm_key_status')) || []; },
+        async add(label, key) { unwrap(await sb.rpc('add_llm_key', { p_label: label || '', p_key: key })); },
+        async remove(id) { unwrap(await sb.rpc('remove_llm_key', { p_id: id })); },
+      },
+    },
+
+    manuals: {
+      // the key for a manual: staff for any, anyone only for a manual an admin made public (the database decides)
+      async get(model) { return unwrap(await sb.rpc('get_manual_key', { p_model: String(model || '').slice(0, 30) })); },
+      async set({ model, key, path, isPublic }) { unwrap(await sb.rpc('set_manual_key', { p_model: model, p_key: key || null, p_path: path, p_public: !!isPublic })); },
+    },
+
     workshops: {
       async list() { return unwrap(await sb.from('workshops').select('*').is('archived_at', null).order('name')); },
       async save(p) { unwrap(await sb.from('workshops').insert({ name: cleanText(p.name, { max: 80 }) })); },
@@ -166,6 +197,8 @@ export function createSupabaseApi(cfg) {
     },
 
     service: {
+      async tasksAll() { return unwrap(await sb.from('service_tasks').select('*').is('archived_at', null)); },
+      async recordsAll() { return unwrap(await sb.from('service_records').select('id, machine_id, task_id, task, done_at, operating_hours').order('done_at', { ascending: false }).limit(5000)); },
       async tasks(modelCode) { return unwrap(await sb.from('service_tasks').select('*').eq('model_code', modelCode).is('archived_at', null).order('created_at')); },
       async records(machineId) {
         return unwrap(await sb.from('service_records').select('*, profiles(display_name, email)').eq('machine_id', machineId).order('done_at', { ascending: false }))
@@ -179,6 +212,7 @@ export function createSupabaseApi(cfg) {
     },
 
     inspections: {
+      async openAll() { return unwrap(await sb.from('inspections').select('*').eq('status', 'open').order('created_at', { ascending: false }).limit(200)); },
       async templates() { return unwrap(await sb.from('inspection_templates').select('*').is('archived_at', null).order('created_at')); },
       async saveTemplate(p) {
         const items = (p.items || []).map((i) => cleanText(i, { max: 200 })).filter(Boolean).slice(0, 60);

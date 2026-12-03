@@ -193,9 +193,14 @@ create table if not exists public.machine_models (
   name text not null check (char_length(name) between 1 and 80),
   manufacturer text not null default '' check (char_length(manufacturer) <= 80),
   manual_url text check (manual_url is null or (char_length(manual_url) <= 2000 and manual_url ~* '^https?://')),
+  manual_path text check (manual_path is null or manual_path ~ '^manuals/[A-Za-z0-9._-]{1,40}$'),   -- folder of the encrypted manual in the site
+  manual_public boolean not null default false,                                                       -- true = customers on the QR page may open it too
   notes text not null default '' check (char_length(notes) <= 2000),
   created_at timestamptz not null default now()
 );
+
+alter table public.machine_models add column if not exists manual_path text check (manual_path is null or manual_path ~ '^manuals/[A-Za-z0-9._-]{1,40}$');
+alter table public.machine_models add column if not exists manual_public boolean not null default false;
 
 create table if not exists public.machines (
   id uuid primary key default gen_random_uuid(),
@@ -604,12 +609,12 @@ language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare m record;
 begin
   if p_number is null or char_length(p_number) > 40 then return null; end if;
-  select ma.id, ma.number, ma.name, ma.model_code, mo.name as model_name, mo.manufacturer, mo.manual_url, ma.accessories
+  select ma.id, ma.number, ma.name, ma.model_code, mo.name as model_name, mo.manufacturer, mo.manual_url, mo.manual_path, mo.manual_public, ma.accessories
     into m from public.machines ma join public.machine_models mo on mo.code = ma.model_code
    where ma.number = upper(trim(p_number)) and ma.archived_at is null;
   if not found then return null; end if;
   return jsonb_build_object('number', m.number, 'name', m.name, 'model', m.model_name, 'manufacturer', m.manufacturer,
-                            'manual_url', m.manual_url, 'accessories', to_jsonb(m.accessories),
+                            'manual_url', m.manual_url, 'manual_model', case when m.manual_public and m.manual_path is not null then m.model_code end, 'accessories', to_jsonb(m.accessories),
                             'availability', public.machine_availability(m.id), 'contact', public.public_contact());
 end $$;
 
@@ -633,6 +638,86 @@ begin
   return jsonb_build_object('ok', true, 'at', now());
 end $$;
 
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- secrets: the AI assistant's Groq key(s) and the decryption keys of the manuals
+-- ---------------------------------------------------------------------------------------------------------------------
+create table if not exists public.llm_api_keys (
+  id bigint generated always as identity primary key,
+  provider text not null default 'groq' check (provider = 'groq'),
+  label text not null default '' check (char_length(label) <= 40),
+  api_key text not null check (api_key ~ '^gsk_[A-Za-z0-9_-]{16,180}$'),
+  added_by uuid default auth.uid(),
+  created_at timestamptz not null default now()
+);
+create table if not exists public.manual_keys (
+  model_code text primary key references public.machine_models (code),
+  key_b64 text not null check (key_b64 ~ '^[A-Za-z0-9_-]{43}=?$'),     -- 32 bytes, base64url
+  updated_at timestamptz not null default now()
+);
+
+create or replace function public.add_llm_key(p_label text, p_key text) returns void
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare k text := trim(p_key);
+begin
+  if not public.is_admin() then raise exception 'admin only' using errcode = '42501'; end if;
+  if k !~ '^gsk_[A-Za-z0-9_-]{16,180}$' then raise exception 'that does not look like a Groq key (gsk_...)'; end if;
+  insert into public.llm_api_keys (label, api_key) values (left(coalesce(p_label, ''), 40), k);
+  perform public.audit_append('llm_key.add', 'llm_api_keys', null, jsonb_build_object('label', left(coalesce(p_label, ''), 40), 'last4', right(k, 4)));
+end $$;
+
+create or replace function public.remove_llm_key(p_id bigint) returns void
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare r record;
+begin
+  if not public.is_admin() then raise exception 'admin only' using errcode = '42501'; end if;
+  delete from public.llm_api_keys where id = p_id returning label, api_key into r;       -- a secret is the one thing that IS deleted
+  if found then perform public.audit_append('llm_key.remove', 'llm_api_keys', p_id::text, jsonb_build_object('label', r.label, 'last4', right(r.api_key, 4))); end if;
+end $$;
+
+create or replace function public.llm_key_status() returns table (id bigint, label text, last4 text, created_at timestamptz)
+language plpgsql stable security definer set search_path = public, pg_temp as $$
+begin
+  if not public.is_admin() then raise exception 'admin only' using errcode = '42501'; end if;
+  return query select k.id, k.label, right(k.api_key, 4), k.created_at from public.llm_api_keys k order by k.id;
+end $$;
+
+-- a plain yes/no for the app ("is the shared assistant set up?") - never the key
+create or replace function public.has_llm_api_key() returns boolean
+language sql stable security definer set search_path = public, pg_temp as $$
+  select public.is_staff() and exists (select 1 from public.llm_api_keys)
+$$;
+
+-- admin registers the key printed by scripts/encrypt-manual.mjs, the folder, and whether customers may open the manual
+create or replace function public.set_manual_key(p_model text, p_key text, p_path text, p_public boolean default false) returns void
+language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  if not public.is_admin() then raise exception 'admin only' using errcode = '42501'; end if;
+  if not exists (select 1 from public.machine_models where code = p_model) then raise exception 'unknown model'; end if;
+  if p_path !~ '^manuals/[A-Za-z0-9._-]{1,40}$' then raise exception 'bad manual folder'; end if;
+  if p_key is not null and trim(p_key) <> '' then
+    if trim(p_key) !~ '^[A-Za-z0-9_-]{43}=?$' then raise exception 'the key must be the 43 characters printed by the encrypt script'; end if;
+    insert into public.manual_keys (model_code, key_b64) values (p_model, trim(p_key))
+    on conflict (model_code) do update set key_b64 = excluded.key_b64, updated_at = now();
+  end if;
+  update public.machine_models set manual_path = p_path, manual_public = coalesce(p_public, false) where code = p_model;
+  perform public.audit_append('manual.set', 'machine_models', p_model, jsonb_build_object('path', p_path, 'public', coalesce(p_public, false), 'key_changed', p_key is not null and trim(p_key) <> ''));
+end $$;
+
+-- the key to open a manual: staff for any manual, anyone (not logged in) only for manuals an admin marked public
+create or replace function public.get_manual_key(p_model text) returns jsonb
+language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare mo public.machine_models; k text;
+begin
+  if p_model is null or char_length(p_model) > 30 then return null; end if;
+  select * into mo from public.machine_models where code = upper(trim(p_model));
+  if not found or mo.manual_path is null then return null; end if;
+  if not (public.is_staff() or mo.manual_public) then return null; end if;
+  select key_b64 into k from public.manual_keys where model_code = mo.code;
+  if k is null then return null; end if;
+  return jsonb_build_object('model', mo.code, 'name', mo.name, 'path', mo.manual_path, 'key', k, 'public', mo.manual_public);
+end $$;
+
 -- ---------------------------------------------------------------------------------------------------------------------
 -- audit triggers on the tables that matter
 -- ---------------------------------------------------------------------------------------------------------------------
@@ -654,7 +739,7 @@ declare t text;
 begin
   foreach t in array array['workshops', 'profiles', 'audit_log', 'machine_models', 'machines', 'calendar_events', 'service_tasks', 'service_records',
                            'inspection_templates', 'inspections', 'inspection_items', 'products', 'product_words', 'settings', 'subscriptions',
-                           'login_attempts', 'used_nonces', 'keepalive_heartbeat'] loop
+                           'login_attempts', 'used_nonces', 'keepalive_heartbeat', 'llm_api_keys', 'manual_keys'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on public.%I from public, anon, authenticated', t);
   end loop;
@@ -744,9 +829,10 @@ revoke execute on all functions in schema public from public, anon, authenticate
 grant execute on function public.is_staff(), public.is_admin() to authenticated;
 grant execute on function public.search_products(text, int), public.suggest_query(text), public.log_client_event(text, jsonb),
   public.verify_audit_chain(), public.create_machine(uuid, text, text, text, text, text, text[], int), public.archive_machine(uuid, boolean),
-  public.start_inspection(uuid, uuid), public.verify_service_task(uuid, boolean), public.import_products(jsonb), public.admin_set_role(uuid, public.app_role, boolean, uuid) to authenticated;
+  public.start_inspection(uuid, uuid), public.verify_service_task(uuid, boolean), public.add_llm_key(text, text), public.remove_llm_key(bigint),
+  public.llm_key_status(), public.has_llm_api_key(), public.set_manual_key(text, text, text, boolean), public.import_products(jsonb), public.admin_set_role(uuid, public.app_role, boolean, uuid) to authenticated;
 grant execute on function public.public_machine(text), public.public_fleet(), public.public_contact(), public.audit_head(),
-  public.keepalive_ping() to anon, authenticated;
+  public.keepalive_ping(), public.get_manual_key(text) to anon, authenticated;
 
 -- ---------------------------------------------------------------------------------------------------------------------
 -- the Edge Functions' own role (service_role): only what they need - nothing else is granted to it either
@@ -754,7 +840,7 @@ grant execute on function public.public_machine(text), public.public_fleet(), pu
 grant usage on schema public to service_role;
 grant select, insert, update on public.login_attempts, public.used_nonces, public.subscriptions to service_role;
 grant delete on public.login_attempts, public.used_nonces to service_role;          -- housekeeping of throttle rows only
-grant select on public.settings, public.profiles to service_role;
+grant select on public.settings, public.profiles, public.llm_api_keys to service_role;
 grant execute on function public.audit_append(text, text, text, jsonb) to service_role;
 
 -- ---------------------------------------------------------------------------------------------------------------------

@@ -68,3 +68,28 @@ test('a hand-typed record matches a task by identical text; list sorts overdue f
   assert.equal(list[0].task.id, 'a'); assert.equal(list[0].status, 'overdue');
   assert.equal(list[1].status, 'ok');
 });
+
+// ---------- csv export ----------
+import { csvCell, toCsv, safeFileName } from '../csv.js';
+test('csv: quoting, semicolons, newlines, booleans and numbers', () => {
+  assert.equal(csvCell('a;b'), '"a;b"');
+  assert.equal(csvCell('say "hi"'), '"say ""hi"""');
+  assert.equal(csvCell('rad1\nrad2'), '"rad1\nrad2"');
+  assert.equal(csvCell(null), ''); assert.equal(csvCell(undefined), '');
+  assert.equal(csvCell(true), 'ja'); assert.equal(csvCell(false), 'nej');
+  assert.equal(csvCell(42), '42'); assert.equal(csvCell(-5), '-5'); assert.equal(csvCell(NaN), '');
+});
+test('csv: formula injection is neutralised in text cells', () => {
+  for (const evil of ['=1+1', '+SUM(A1)', '-2+3', '@cmd', '\t=1', '=HYPERLINK("http://x","y")']) {
+    assert.ok(csvCell(evil).replace(/^"/, '').startsWith("'"), evil);
+  }
+  assert.equal(csvCell('normal text'), 'normal text');
+  assert.equal(csvCell('IC325-1'), 'IC325-1');                 // a hyphen inside is fine
+});
+test('csv: header, BOM, CRLF and column getters', () => {
+  const out = toCsv([{ a: 'x', n: 1 }, { a: '=evil', n: 2 }], [{ key: 'a', label: 'Namn' }, { key: 'n', label: 'Tal' }, { label: 'Dubbel', get: (r) => r.n * 2 }]);
+  assert.ok(out.startsWith('﻿Namn;Tal;Dubbel\r\n'));
+  assert.ok(out.includes("x;1;2\r\n")); assert.ok(out.includes("'=evil;2;4\r\n"));
+  assert.equal(toCsv([], [{ key: 'a', label: 'A' }], { bom: false }), 'A\r\n');
+  const f = safeFileName('../../etc/pass wd?.csv'); assert.ok(!f.includes('/') && !f.includes('..') && !f.startsWith('.') && f.endsWith('.csv'), f); assert.equal(safeFileName(''), 'export'); assert.equal(safeFileName('flotta-2026-12-03.csv'), 'flotta-2026-12-03.csv');
+});

@@ -1,0 +1,22 @@
+{
+ "v": 1,
+ "name": "Demomanual (exempel)",
+ "bytes": 39183,
+ "blockSize": 4096,
+ "blocks": 10,
+ "fileId": "deadbeef",
+ "sha256": "68baa66c4cf3be13f51067731b54aaf0c866bb409a30c3ff67a9c4ca4f57025b",
+ "created": "2026-12-03T21:23:11.926Z",
+ "volumes": [
+  {
+   "file": "vol-001.bin",
+   "blocks": 6,
+   "bytes": 24672
+  },
+  {
+   "file": "vol-002.bin",
+   "blocks": 4,
+   "bytes": 14671
+  }
+ ]
+}
