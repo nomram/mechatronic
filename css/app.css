@@ -203,19 +203,38 @@ dialog.wide { width: min(860px, calc(100vw - 24px)); }
 /* ---------- calendar ---------- */
 .cal-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
 .cal-head h2 { min-width: 180px; }
-.month { display: grid; grid-template-columns: 40px repeat(7, 1fr); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; user-select: none; touch-action: pan-y; }
-.month .dow { padding: 8px; text-align: center; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--border); background: var(--surface); }
-.month .wk { color: var(--muted); font-size: 11px; padding: 6px 4px; text-align: center; background: var(--surface); border-right: 1px solid var(--border); border-top: 1px solid var(--border); }
-.month .day { min-height: 96px; padding: 4px; border-top: 1px solid var(--border); border-right: 1px solid var(--border); position: relative; cursor: pointer; }
-.month .day:nth-child(8n) { border-right: 0; }
-.month .day.other { background: var(--surface); }
+/* month: a block per week - 7 day cells behind, the bookings as bars on top (see modules/calendar-layout.js) */
+.month { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; user-select: none; touch-action: pan-y; }
+.mhead, .mweek { display: grid; grid-template-columns: 34px repeat(7, minmax(0, 1fr)); }
+.month .dow { padding: 6px 0; text-align: center; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.month .dow.we { background: var(--surface-2); }
+.mweek { grid-template-rows: 22px repeat(var(--lanes, 0), 19px) var(--moreh, 0px) minmax(2px, 1fr); min-height: 56px; position: relative; }
+.month .wk { grid-column: 1; grid-row: 1 / -1; display: grid; place-items: start center; padding: 5px 0 0; border: 0; border-top: 1px solid var(--border); background: var(--surface); color: var(--muted); font: inherit; font-size: 11px; cursor: pointer; min-width: 0; }
+.month .wk:hover { background: var(--primary-soft); color: var(--primary); }
+.month .day { grid-row: 1 / -1; border-top: 1px solid var(--border); border-left: 1px solid var(--border); position: relative; cursor: pointer; min-width: 0; padding: 0 2px; }
+.mhead + .mweek .day, .mhead + .mweek .wk { border-top: 0; }
+.month .day.we { background: var(--surface); }
+.month .day.other { background: color-mix(in srgb, var(--surface-2) 70%, var(--bg)); }
 .month .day.other .dn { color: var(--muted); }
 .month .day.sel { background: var(--primary-soft); }
-.dn { display: inline-grid; place-items: center; min-width: 26px; height: 26px; border-radius: 13px; font-size: 12px; padding: 0 4px; }
+.month .dh { display: flex; align-items: center; gap: 4px; height: 22px; min-width: 0; }
+.month .dh .hol { flex: 1; min-width: 0; margin: 0; }
+.month .dragging .ev, .month.dragging .ev { pointer-events: none; }
+/* a booking: one bar over all its days; a solid border all round, open on the side where it carries on into the next or from the previous week */
+.month .ev, .month .ev.rental, .month .ev.service, .month .ev.reserved { --c: var(--rental); position: relative; z-index: 2; align-self: center; box-sizing: border-box; height: 17px; line-height: 13px; margin: 0 2px; padding: 0 5px; border: 2px solid var(--c); border-radius: 5px; background: color-mix(in srgb, var(--c) 16%, var(--bg)); color: var(--text); font-size: 11px; }
+.month .ev.service { --c: var(--service); }
+.month .ev.reserved { --c: var(--reserved); }
+.month .ev.cl { margin-left: 0; border-left-width: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; padding-left: 7px; }
+.month .ev.cr { margin-right: 0; border-right-width: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.month .ev:hover { background: color-mix(in srgb, var(--c) 28%, var(--bg)); }
+.month .more { z-index: 2; align-self: start; justify-self: start; margin: 0 0 0 4px; padding: 0 4px; height: 14px; line-height: 14px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 10px; font-weight: 500; cursor: pointer; border-radius: 4px; }
+.month .more:hover { background: var(--primary-soft); color: var(--primary); }
+.dn { display: inline-grid; place-items: center; min-width: 22px; height: 22px; border-radius: 11px; font-size: 12px; padding: 0 3px; }
 .day.today .dn { background: var(--primary); color: var(--primary-ink); }
 .day.red .dn { color: var(--danger); font-weight: 500; }
 .day.red.today .dn { color: var(--primary-ink); background: var(--danger); }
 .day .hol { font-size: 10px; color: var(--danger); display: block; line-height: 12px; margin: 0 2px 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.week .colh.we, .week .col.we:not(.red) { background: var(--surface); }
 .day .hol.eve { color: var(--muted); }
 .ev { display: block; margin: 1px 2px; padding: 0 6px; height: 20px; line-height: 20px; border-radius: 4px; font-size: 11px; font-weight: 500; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .ev.rental { background: var(--rental); color: var(--primary-ink); }
@@ -231,6 +250,37 @@ dialog.wide { width: min(860px, calc(100vw - 24px)); }
 .week .col .slot { height: 40px; border-top: 1px solid var(--border); }
 .week .col .ev { position: absolute; left: 2px; right: 2px; height: auto; line-height: 14px; padding: 2px 4px; white-space: normal; z-index: 2; }
 .week .col .sel { position: absolute; left: 2px; right: 2px; background: var(--primary-soft); border: 2px solid var(--primary); border-radius: 4px; z-index: 1; pointer-events: none; }
+/* booking date picker: from - to, the period shown as one band */
+.rp { border: 1px solid var(--border); border-radius: 16px; padding: 8px 10px 10px; user-select: none; }
+.rp-head { display: flex; align-items: center; gap: 4px; }
+.rp-months { display: grid; gap: 16px; }
+.rp-months.n2 { grid-template-columns: 1fr 1fr; }
+.rp-mt { text-align: center; font-weight: 500; margin-bottom: 4px; text-transform: capitalize; }
+.rp-g { display: grid; grid-template-columns: 26px repeat(7, minmax(0, 1fr)); row-gap: 2px; }
+.rp-h { text-align: center; font-size: 11px; color: var(--muted); padding: 2px 0; }
+.rp-h.we { color: var(--text); opacity: .7; }
+.rp-wk { border: 0; background: none; color: var(--muted); font: inherit; font-size: 10px; cursor: pointer; border-radius: 6px; padding: 0; height: 34px; }
+.rp-wk:hover { background: var(--primary-soft); color: var(--primary); }
+.rp-d { position: relative; height: 34px; border: 0; background: none; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; padding: 0; min-width: 0; }
+.rp-d.blank { cursor: default; }
+.rp-d.we { background: var(--surface); }
+.rp-d.red { color: var(--danger); }
+.rp-d.today { font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.rp-d.busy::after { content: ""; position: absolute; left: 22%; right: 22%; bottom: 3px; height: 3px; border-radius: 2px; background: var(--rental); }
+.rp-d.busy.b-service::after { background: var(--service); }
+.rp-d.busy.b-reserved::after { background: var(--reserved); }
+.rp-d.in, .rp-d.pv { background: var(--primary-soft); color: var(--primary); }
+.rp-d.in.mon, .rp-d.pv.mon { border-radius: 17px 0 0 17px; } .rp-d.in.sun, .rp-d.pv.sun { border-radius: 0 17px 17px 0; }
+.rp-d.s, .rp-d.e { background: var(--primary); color: var(--primary-ink); font-weight: 600; z-index: 1; border-radius: 17px; }
+.rp-d.s.in:not(.e), .rp-d.s.pv:not(.e) { border-radius: 17px 0 0 17px; } .rp-d.e.in:not(.s) { border-radius: 0 17px 17px 0; }
+.rp-d:not(.blank):not(.s):not(.e):hover { outline: 2px solid var(--primary); outline-offset: -2px; border-radius: 17px; }
+.rp-legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--muted); font-size: 11px; margin: 8px 0 2px; }
+.rp-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.rp-legend .lg-we { background: var(--surface-2); border: 1px solid var(--border); } .rp-legend .lg-red { background: var(--danger); } .rp-legend .lg-busy { background: var(--rental); height: 4px; vertical-align: 2px; }
+.rp-sum { margin-top: 6px; font-size: 14px; }
+.rp-warn { margin-top: 6px; }
+.rp-add { height: 28px; min-height: 28px; }
+@media (max-width: 640px) { .rp-months.n2 { grid-template-columns: 1fr; } .rp-d, .rp-wk { height: 38px; } }
 .legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--muted); font-size: 12px; }
 .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; }
 
@@ -285,8 +335,6 @@ h1, h2, .card, .kv dd { overflow-wrap: anywhere; }
 .nav { top: calc(64px + env(safe-area-inset-top)); }
 
 /* the calendar must never be wider than the screen: minmax(0, 1fr) lets columns shrink below their content */
-.month { grid-template-columns: 30px repeat(7, minmax(0, 1fr)); }
-.month .day { min-width: 0; overflow: hidden; }
 .fallback-red { background: var(--danger-soft); }
 .week .col.red { background: var(--danger-soft); background: color-mix(in srgb, var(--danger-soft) 55%, transparent); }
 .week { overflow: hidden; overflow: clip; }
@@ -320,11 +368,17 @@ h1, h2, .card, .kv dd { overflow-wrap: anywhere; }
   .row.wrap > .btn.big { flex: 1 1 calc(50% - 8px); }
   .row.wrap > .btn.primary.big { flex-basis: 100%; }
   /* month calendar: compact cells, short chips */
-  .month .day { min-height: 62px; padding: 2px; }
-  .month .dow { padding: 6px 0; font-size: 11px; }
-  .month .wk { font-size: 9px; padding: 4px 0; }
-  .dn { min-width: 22px; height: 22px; font-size: 11px; }
+  .mhead, .mweek { grid-template-columns: 26px repeat(7, minmax(0, 1fr)); }
+  .mweek { grid-template-rows: 20px repeat(var(--lanes, 0), 16px) var(--moreh, 0px) minmax(2px, 1fr); min-height: 46px; }
+  .month .day { padding: 0 1px; }
+  .month .dh { height: 20px; }
+  .month .dow { padding: 5px 0; font-size: 11px; }
+  .month .wk { font-size: 9px; padding-top: 4px; }
+  .dn { min-width: 20px; height: 20px; font-size: 11px; }
   .day .hol { display: none; }
+  .month .ev, .month .ev.rental, .month .ev.service, .month .ev.reserved { height: 15px; line-height: 11px; font-size: 9px; padding: 0 3px; border-width: 1.5px; margin: 0 1px; border-radius: 4px; }
+  .month .ev.cl, .month .ev.service.cl, .month .ev.reserved.cl { margin-left: 0; border-left-width: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+  .month .ev.cr, .month .ev.service.cr, .month .ev.reserved.cr { margin-right: 0; border-right-width: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
   .ev { margin: 1px 1px; padding: 0 3px; height: 14px; line-height: 14px; font-size: 9px; border-radius: 3px; }
   .week { grid-template-columns: 40px repeat(7, minmax(78px, 1fr)); min-width: 620px; }
   .cal-head h2 { min-width: 0; font-size: 16px; flex-basis: 100%; order: 5; }

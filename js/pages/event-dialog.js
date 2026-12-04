@@ -2,8 +2,10 @@
 // Mechanics and admins both use it. Nothing is deleted: "Avboka" marks the booking cancelled and it stays in the log.
 import { html } from '../util.js';
 import { openDialog, toast, confirmDialog, icon } from '../ui.js';
-import { buildEventRange, isoToStockholm, todayStockholm } from '../../modules/calendar-range.js';
+import { buildEventRange, isoToStockholm, todayStockholm, stockholmToIso } from '../../modules/calendar-range.js';
 import { addDays, dayInfo } from '../../modules/holidays-se.js';
+import { createRangePicker } from '../range-picker.js';
+import { weekEnd, weekStart } from '../../modules/range-pick.js';
 
 const KINDS = [['rental', 'Uthyrning'], ['service', 'Service / besiktning'], ['reserved', 'Reserverad']];
 
@@ -22,14 +24,20 @@ export async function openEventDialog({ api, machines, event = null, machineId =
     v = { kind: 'service', machine_id: machineId || (machines[0] && machines[0].id) || '', allDay: !range || !range.startTime, startDate: d, startTime: (range && range.startTime) || '08:00',
       endDate: range ? range.end : d, endTime: (range && range.endTime) || '16:00', title: '', note: '' };
   }
+  let mode = !event && range && range.weeks ? 'weeks' : 'days';
+  if (mode === 'weeks') { v.startDate = weekStart(v.startDate); v.endDate = weekEnd(v.endDate); v.allDay = true; }
   const readOnlyMachine = !!event || !!machineId;
+  let machineEvents = [];
   let saved = false;
 
   await openDialog({
+    wide: true,
     body: html`<div class="row"><h2 class="grow">${event ? 'Ändra bokning' : 'Ny bokning'}</h2><button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div>
       <form id="ef" class="stack" style="gap:14px">
         <div class="seg" role="group" aria-label="Typ">${KINDS.map(([k, l]) => html`<button type="button" data-act="kind" data-k="${k}" aria-pressed="${k === v.kind}">${l}</button>`)}</div>
         <label class="field"><span>Maskin</span><select name="machine_id" ${readOnlyMachine ? 'disabled' : ''}>${machines.map((m) => html`<option value="${m.id}" ${m.id === v.machine_id ? 'selected' : ''}>${m.number}${m.name ? ` - ${m.name}` : ''}</option>`)}</select></label>
+        <div class="row wrap" style="gap:10px"><span class="muted">Boka</span><div class="seg" role="group" aria-label="Period"><button type="button" data-act="mode" data-m="days" aria-pressed="${mode === 'days'}">Dagar</button><button type="button" data-act="mode" data-m="weeks" aria-pressed="${mode === 'weeks'}">Veckor</button></div><span class="muted" id="modehint"></span></div>
+        <div id="rpbox"></div>
         <label class="check"><input type="checkbox" name="allDay" ${v.allDay ? 'checked' : ''}> Hela dagar</label>
         <div class="row wrap">
           <label class="field grow"><span>Startdatum</span><input type="date" name="startDate" value="${v.startDate}" required></label>
@@ -44,6 +52,7 @@ export async function openEventDialog({ api, machines, event = null, machineId =
           <button type="button" class="btn text" data-act="close">Stäng</button><button class="btn primary" type="submit">Spara</button></div>
       </form>`,
     on: {
+      mode: (el, e, c) => { mode = el.dataset.m; c.dlg.querySelectorAll('[data-act="mode"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.m === mode))); c.dlg.__setMode(mode); },
       kind: (el, e, c) => { v.kind = el.dataset.k; c.dlg.querySelectorAll('[data-act="kind"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === v.kind))); },
       cancel: async (el, e, c) => {
         if (await confirmDialog({ title: 'Avboka bokningen?', text: 'Den tas inte bort - den markeras som avbokad och finns kvar i loggen.', ok: 'Avboka', danger: true })) {
@@ -53,7 +62,28 @@ export async function openEventDialog({ api, machines, event = null, machineId =
     },
     onOpen: (dlg) => {
       const f = dlg.querySelector('#ef');
+      const machineNow = () => (event ? event.machine_id : (f.elements.machine_id.value || machineId));
+      const picker = createRangePicker({
+        start: v.startDate, end: v.endDate, mode, ignoreId: event ? event.id : null,
+        events: () => machineEvents.filter((e) => e.machine_id === machineNow()),
+        onChange: (r) => { f.elements.startDate.value = r.start; f.elements.endDate.value = r.end; sync(); },
+      });
+      dlg.querySelector('#rpbox').appendChild(picker.el);
+      // the dates can also be typed; the picker follows
+      const ISO = /^\d{4}-\d{2}-\d{2}$/;
+      const fromInputs = () => { const s = f.elements.startDate.value; const e2 = f.elements.endDate.value; if (ISO.test(s) && ISO.test(e2) && e2 >= s) picker.setRange(s, e2); };
+      f.elements.startDate.addEventListener('change', fromInputs); f.elements.endDate.addEventListener('change', fromInputs);
+      f.elements.machine_id.addEventListener('change', () => picker.refresh());
+      // switching to weeks: whole weeks, Monday to Sunday, always whole days - Saturday and Sunday come with them
+      dlg.__setMode = (m) => { picker.setMode(m); sync(); };
+      // the machine's other bookings (shown in the picker so you can see what is taken); a failure here only means no markings
+      const today = todayStockholm();
+      Promise.resolve(api.events.list({ from: stockholmToIso(addDays(today, -62), '00:00'), to: stockholmToIso(addDays(today, 500), '00:00') })).then((l) => { machineEvents = Array.isArray(l) ? l : []; picker.refresh(); }).catch(() => {});
       const sync = () => {
+        const wk = mode === 'weeks';
+        if (wk) f.elements.allDay.checked = true;
+        f.elements.allDay.disabled = wk;
+        dlg.querySelector('#modehint').textContent = wk ? 'hela veckor, måndag-söndag' : '';
         dlg.querySelectorAll('[data-time]').forEach((x) => x.classList.toggle('hidden', f.elements.allDay.checked));
         const sd = f.elements.startDate.value; const ed = f.elements.endDate.value;
         const notes = [sd, ed].filter(Boolean).map((d) => dayInfo(d)).filter((i) => i.red || i.kind === 'eve').map((i) => `${i.iso}: ${i.name || 'söndag'}`);

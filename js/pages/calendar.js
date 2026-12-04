@@ -6,11 +6,14 @@ import { icon } from '../ui.js';
 import { openEventDialog } from './event-dialog.js';
 import { monthGrid, weekDays, monthName, normalizeRange, eventOnDay, todayStockholm, stockholmToIso, isoToStockholm, prettyDate } from '../../modules/calendar-range.js';
 import { addDays, dayInfo, isoWeek } from '../../modules/holidays-se.js';
+import { layoutWeek } from '../../modules/calendar-layout.js';
+import { weekEnd } from '../../modules/range-pick.js';
 
 const state = { view: 'month', anchor: null, machine: '' };   // survives re-renders (after saving a booking)
 const KIND = { rental: 'Uthyrning', service: 'Service', reserved: 'Reserverad' };
 const WD = ['mån', 'tis', 'ons', 'tor', 'fre', 'lör', 'sön'];
 const HOUR_PX = 40;
+const MAX_LANES = 3;                                   // booking rows shown per week; the rest becomes "+n"
 
 export async function render(ctx) {
   const { api } = ctx;
@@ -28,19 +31,28 @@ export async function render(ctx) {
   const title = state.view === 'month' ? `${monthName(mo)} ${y}` : `Vecka ${isoWeek(state.anchor)} · ${prettyDate(days7[0])} – ${prettyDate(days7[6], { year: true })}`;
   const evChip = (e, extra = '') => html`<span class="ev ${e.kind} ${e.cancelled_at ? 'cancelled' : ''}" data-act="ev" data-id="${e.id}" title="${KIND[e.kind]} · ${e.machine_number}${e.title ? ' · ' + e.title : ''}" ${raw(extra)}>${e.machine_number}${e.title ? ' ' + e.title : ''}</span>`;
 
+  // Month: one block per week. A booking over several days is ONE bar across its days (same row all the way) with a solid border that is
+  // open where it continues into the next / from the previous week - so you can see which days belong together.
+  const barLabel = (e) => `${e.machine_number}${e.title ? ' ' + e.title : ''}`;
+  const bar = (s) => html`<span class="ev ${s.ev.kind} ${s.cl ? 'cl' : ''} ${s.cr ? 'cr' : ''}" data-act="ev" data-id="${s.ev.id}" title="${KIND[s.ev.kind]} · ${barLabel(s.ev)}" style="grid-column:${s.c0 + 2} / ${s.c1 + 3};grid-row:${s.lane + 2}">${barLabel(s.ev)}</span>`;
   const monthHtml = html`<div class="month" id="grid">
-    <div class="dow"></div>${WD.map((d, i) => html`<div class="dow" style="${i === 6 ? 'color:var(--danger)' : ''}">${d}</div>`)}
-    ${weeks.map((w) => html`<div class="wk">${isoWeek(w[0])}</div>${w.map((d) => {
-      const info = dayInfo(d); const list = evs.filter((e) => eventOnDay(e, d) && !e.cancelled_at);
-      return html`<div class="day ${d.slice(5, 7) !== String(mo).padStart(2, '0') ? 'other' : ''} ${info.red ? 'red' : ''} ${d === today ? 'today' : ''}" data-d="${d}">
-        <span class="dn">${Number(d.slice(8))}</span>${info.name ? html`<span class="hol ${info.kind === 'eve' ? 'eve' : ''}">${info.name}</span>` : ''}
-        ${list.slice(0, 3).map((e) => evChip(e))}${list.length > 3 ? html`<span class="muted" style="font-size:11px;margin-left:6px">+${list.length - 3} till</span>` : ''}</div>`;
-    })}`)}
+    <div class="mhead"><div class="dow" title="Veckonummer">v.</div>${WD.map((d, i) => html`<div class="dow ${i >= 5 ? 'we' : ''}" style="${i === 6 ? 'color:var(--danger)' : ''}">${d}</div>`)}</div>
+    ${weeks.map((w) => {
+      const L = layoutWeek(w, evs, MAX_LANES); const more = L.hidden.some((n) => n > 0);
+      return html`<div class="mweek" style="--lanes:${L.lanes};--moreh:${more ? '14px' : '0px'}">
+        <button type="button" class="wk" data-wk="${w[0]}" title="Markera hela veckan (måndag-söndag)" aria-label="Vecka ${isoWeek(w[0])}">${isoWeek(w[0])}</button>
+        ${w.map((d, i) => { const info = dayInfo(d);
+          return html`<div class="day ${d.slice(5, 7) !== String(mo).padStart(2, '0') ? 'other' : ''} ${i >= 5 ? 'we' : ''} ${info.red ? 'red' : ''} ${d === today ? 'today' : ''}" data-d="${d}" style="grid-column:${i + 2}">
+            <div class="dh"><span class="dn">${Number(d.slice(8))}</span>${info.name ? html`<span class="hol ${info.kind === 'eve' ? 'eve' : ''}">${info.name}</span>` : ''}</div></div>`; })}
+        ${L.segments.map(bar)}
+        ${L.hidden.map((n, i) => (n ? html`<button type="button" class="more" data-act="more" data-d="${w[i]}" style="grid-column:${i + 2};grid-row:${L.lanes + 2}" aria-label="${n} bokningar till - visa veckan">+${n}</button>` : ''))}
+      </div>`;
+    })}
   </div>`;
 
   const dayMs = (d) => new Date(stockholmToIso(d, '00:00')).getTime();
   const weekHtml = html`<div class="scroll-x"><div class="week" id="grid">
-    <div class="colh"></div>${days7.map((d) => { const i = dayInfo(d); return html`<div class="colh ${i.red ? 'red' : ''}"><div class="muted ${i.red ? '' : ''}" style="${i.red ? 'color:var(--danger)' : ''}">${WD[(i.weekday + 6) % 7]}</div>
+    <div class="colh"></div>${days7.map((d) => { const i = dayInfo(d); return html`<div class="colh ${i.red ? 'red' : ''} ${i.weekday === 0 || i.weekday === 6 ? 'we' : ''}"><div class="muted ${i.red ? '' : ''}" style="${i.red ? 'color:var(--danger)' : ''}">${WD[(i.weekday + 6) % 7]}</div>
       <div class="dn" style="${d === today ? 'background:var(--primary);color:var(--primary-ink)' : i.red ? 'color:var(--danger)' : ''}">${Number(d.slice(8))}</div>${i.name ? html`<div class="hol ${i.kind === 'eve' ? 'eve' : ''}" style="font-size:10px;color:${i.kind === 'eve' ? 'var(--muted)' : 'var(--danger)'}">${i.name}</div>` : ''}</div>`; })}
     <div class="hours" id="hours">${Array.from({ length: 24 }, (_, h) => html`<div>${String(h).padStart(2, '0')}:00</div>`)}</div>
     ${days7.map((d) => {
@@ -54,7 +66,7 @@ export async function render(ctx) {
         ends[i] = new Date(e.ends_at).getTime(); laneOf.set(e.id, i);
       });
       const lanes = Math.max(1, ends.length);
-      return html`<div class="col ${i.red ? 'red' : ''}" data-d="${d}" style="height:${24 * HOUR_PX}px">
+      return html`<div class="col ${i.red ? 'red' : ''} ${i.weekday === 0 || i.weekday === 6 ? 'we' : ''}" data-d="${d}" style="height:${24 * HOUR_PX}px">
         ${Array.from({ length: 24 }, () => html`<div class="slot"></div>`)}
         ${list.map((e) => {
           const s = Math.max(new Date(e.starts_at).getTime(), s0); const en = Math.min(new Date(e.ends_at).getTime(), s1);
@@ -76,7 +88,7 @@ export async function render(ctx) {
         <label class="field" style="min-width:170px"><span class="sr">Maskin</span><select id="mf"><option value="">Alla maskiner</option>${machines.map((m) => html`<option value="${m.id}" ${m.id === state.machine ? 'selected' : ''}>${m.number}</option>`)}</select></label>
         <div class="seg"><button data-act="view" data-v="month" aria-pressed="${state.view === 'month'}">Månad</button><button data-act="view" data-v="week" aria-pressed="${state.view === 'week'}">Vecka</button></div>
       </div>
-      <div class="legend"><span><i style="background:var(--rental)"></i>Uthyrning</span><span><i style="background:var(--service)"></i>Service</span><span><i style="background:var(--reserved)"></i>Reserverad</span><span style="color:var(--danger)"><i style="background:var(--danger)"></i>Röd dag / helgdag</span><span>Dra över dagar eller timmar för att boka</span></div>
+      <div class="legend"><span><i style="background:var(--rental)"></i>Uthyrning</span><span><i style="background:var(--service)"></i>Service</span><span><i style="background:var(--reserved)"></i>Reserverad</span><span style="color:var(--danger)"><i style="background:var(--danger)"></i>Röd dag / helgdag</span><span>Dra över dagar eller timmar för att boka · klicka på ett veckonummer för hela veckan</span></div>
       ${state.view === 'month' ? monthHtml : weekHtml}
       <button class="fab" data-act="new">${icon('add')} Ny bokning</button>
     </div>`,
@@ -89,6 +101,7 @@ export async function render(ctx) {
         prev: () => step(-1), next: () => step(1),
         view: (el) => { state.view = el.dataset.v; reload(); },
         new: () => book(null),
+        more: (el, e) => { e.stopPropagation(); state.view = 'week'; state.anchor = el.dataset.d; reload(); },
         ev: async (el, e) => { e.stopPropagation(); const ev = byId.get(el.dataset.id); if (await openEventDialog({ api, machines, event: ev })) reload(); },
       });
       $('#mf', root).addEventListener('change', (e) => { state.machine = e.target.value; reload(); });
@@ -100,37 +113,46 @@ export async function render(ctx) {
       if (state.view === 'month') {
         // mouse / pen: drag across days.   touch: tap the first day, tap the last day, then "Boka" (a drag would scroll the page)
         let from = null; let to = null; let down = false;
-        let anchor = null; let tapSel = null; let bar = null;
+        let anchor = null; let tapSel = null; let bar = null; let wkAnchor = null;
         const paint = (r) => { $$('.day', grid).forEach((c) => { const d = c.dataset.d; c.classList.toggle('sel', !!r && d >= r.start && d <= r.end); }); };
         const dayAt = (x, y2) => { const el = document.elementFromPoint(x, y2); const c = el && el.closest('.day'); return c ? c.dataset.d : null; };
-        const clearBar = () => { if (bar) bar.remove(); bar = null; anchor = null; tapSel = null; paint(null); };
+        const clearBar = () => { if (bar) bar.remove(); bar = null; anchor = null; wkAnchor = null; tapSel = null; paint(null); };
         const showBar = () => {
           if (!bar) { bar = document.createElement('div'); bar.className = 'selbar'; root.appendChild(bar); }
-          const label = tapSel.start === tapSel.end ? prettyDate(tapSel.start) : `${prettyDate(tapSel.start)} - ${prettyDate(tapSel.end)}`;
+          const wl = isoWeek(tapSel.start) === isoWeek(tapSel.end) ? isoWeek(tapSel.start) : `${isoWeek(tapSel.start)}-${isoWeek(tapSel.end)}`;
+          const label = tapSel.weeks ? `v. ${wl} · ${prettyDate(tapSel.start)} - ${prettyDate(tapSel.end)}` : tapSel.start === tapSel.end ? prettyDate(tapSel.start) : `${prettyDate(tapSel.start)} - ${prettyDate(tapSel.end)}`;
           bar.innerHTML = `<span class="grow">${label}</span><button class="btn text" data-bar="cancel">Avbryt</button><button class="btn primary" data-bar="book">Boka</button>`;
         };
         grid.addEventListener('pointerdown', (e) => {
           if (e.pointerType === 'touch' || e.target.closest('.ev')) return;
-          const d = dayAt(e.clientX, e.clientY); if (!d) return; down = true; from = d; to = d; paint(normalizeRange(from, to));
+          const d = dayAt(e.clientX, e.clientY); if (!d) return; down = true; from = d; to = d; grid.classList.add('dragging'); paint(normalizeRange(from, to));
         });
         grid.addEventListener('pointermove', (e) => { if (!down || e.pointerType === 'touch') return; const d = dayAt(e.clientX, e.clientY); if (d && d !== to) { to = d; paint(normalizeRange(from, to)); } });
         grid.addEventListener('pointerup', (e) => {
           if (!down || e.pointerType === 'touch') return;
-          down = false; const r = normalizeRange(from, to || from); from = null; to = null; paint(null); book({ start: r.start, end: r.end });
+          down = false; grid.classList.remove('dragging'); const r = normalizeRange(from, to || from); from = null; to = null; paint(null); book({ start: r.start, end: r.end });
         });
-        grid.addEventListener('pointercancel', () => { down = false; from = to = null; paint(null); });
+        grid.addEventListener('pointercancel', () => { down = false; grid.classList.remove('dragging'); from = to = null; paint(null); });
         grid.addEventListener('click', (e) => {
           if (lastType !== 'touch' || e.target.closest('.ev')) return;
           const c = e.target.closest('.day'); if (!c) return;
-          const d = c.dataset.d;
+          const d = c.dataset.d; wkAnchor = null;
           if (anchor && tapSel && tapSel.start === tapSel.end && d === anchor) { const r = tapSel; clearBar(); return book({ start: r.start, end: r.end }); }   // second tap on the same day = just that day
           if (!anchor) anchor = d;
           tapSel = normalizeRange(anchor, d); paint(tapSel); showBar();
         });
+        // a week number selects the whole week (Monday to Sunday); a second one extends the selection to a span of weeks
+        grid.addEventListener('click', (e) => {
+          const w = e.target.closest('.wk'); if (!w) return;
+          const mon = w.dataset.wk; const sun = weekEnd(mon);
+          if (!wkAnchor || !tapSel || !tapSel.weeks) { wkAnchor = mon; anchor = null; tapSel = { start: mon, end: sun, weeks: true }; }
+          else { const lo = wkAnchor < mon ? wkAnchor : mon; const hi = wkAnchor < mon ? mon : wkAnchor; wkAnchor = null; tapSel = { start: lo, end: weekEnd(hi), weeks: true }; }
+          paint(tapSel); showBar();
+        });
         root.addEventListener('click', (e) => {
           const b = e.target.closest('[data-bar]'); if (!b) return;
           const r = tapSel; clearBar();
-          if (b.dataset.bar === 'book' && r) book({ start: r.start, end: r.end });
+          if (b.dataset.bar === 'book' && r) book({ start: r.start, end: r.end, weeks: !!r.weeks });
         });
       } else {
         const wrap = grid.parentElement; wrap.style.maxHeight = '68vh'; wrap.style.maxHeight = '68dvh'; wrap.style.overflowY = 'auto';
