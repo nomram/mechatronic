@@ -9,7 +9,7 @@
 import { verifyChain, GENESIS } from '../../modules/hash-chain.js';
 
 export const TABLES = ['workshops', 'profiles', 'machine_models', 'machines', 'calendar_events', 'service_tasks', 'service_records',
-  'inspection_templates', 'inspections', 'inspection_items', 'products', 'settings', 'subscriptions'];
+  'inspection_templates', 'inspections', 'inspection_items', 'parts_requests', 'products', 'settings', 'subscriptions'];
 const keyOf = (r) => String(r.id ?? r.key ?? r.code);
 
 export class TamperError extends Error { constructor(msg, detail) { super(msg); this.name = 'TamperError'; this.detail = detail; } }

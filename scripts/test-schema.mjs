@@ -38,7 +38,7 @@ async function as(role, uid, sql, params = []) {
   finally { await db.exec('reset role'); await db.query(`select set_config('request.jwt.claim.sub', '', false)`); }
 }
 async function ok(name, fn) { try { await fn(); pass++; console.log('ok   ' + name); } catch (e) { fails.push(name); console.log('FAIL ' + name + '\n       ' + (e.message || e).split('\n')[0]); } }
-async function denied(name, fn, re = /permission denied|row-level security|not allowed|already exists|bad action|does not look like|bad manual folder|must be the 43|admin only|append-only|locked|insert-only|never deleted|cannot change|last active|violates|not exist|only done/i) {
+async function denied(name, fn, re = /permission denied|row-level security|not allowed|already exists|bad action|does not look like|bad manual folder|must be the 43|admin only|append-only|locked|insert-only|never deleted|paused|finished|signed|every point|cannot change|last active|violates|not exist|only done/i) {
   try { await fn(); fails.push(name); console.log('FAIL ' + name + ' (was allowed)'); } catch (e) {
     if (re.test(String(e.message))) { pass++; console.log('ok   ' + name + '  [' + String(e.message).split('\n')[0].slice(0, 70) + ']'); }
     else { fails.push(name); console.log('FAIL ' + name + ' (wrong error: ' + e.message + ')'); }
@@ -202,11 +202,61 @@ await denied('inspection item label cannot be rewritten', async () => {
   const id = (await db.query(`select id from public.inspection_items where inspection_id='${insp}' limit 1`)).rows[0].id;
   await as('authenticated', M, `update public.inspection_items set label='annat' where id=$1`, [id]);
 });
-await ok('after 24 h the inspection is locked', async () => {
-  await db.exec(`update public.inspections set created_at = now() - interval '25 hours' where id = '${insp}'`);
-  const id = (await db.query(`select id from public.inspection_items where inspection_id='${insp}' limit 1`)).rows[0].id;
-  await denied('  ...tick an item', () => as('authenticated', M, `update public.inspection_items set done=true where id=$1`, [id]));
-  await denied('  ...complete the inspection', () => as('authenticated', M, `update public.inspections set status='done' where id=$1`, [insp]));
+await ok('every point carries the signature of whoever ticked it, and the client cannot forge it', async () => {
+  const items = (await as('authenticated', M, `select * from public.inspection_items where inspection_id=$1 order by position`, [insp])).rows;
+  await as('authenticated', M, `update public.inspection_items set done=true where id=$1`, [items[0].id]);
+  await as('authenticated', M2, `update public.inspection_items set done=true where id=$1`, [items[1].id]);
+  const r = (await db.query(`select done_by from public.inspection_items where inspection_id=$1 order by position`, [insp])).rows.map((x) => x.done_by);
+  assert.deepEqual(r, [M, M2]);
+  await denied('  ...set done_by by hand', () => as('authenticated', M, `update public.inspection_items set done_by=$2 where id=$1`, [items[0].id, M2]));
+  await as('authenticated', M2, `update public.inspection_items set note='fler anm' where id=$1`, [items[0].id]);           // a note does not change who signed
+  assert.equal((await db.query(`select done_by from public.inspection_items where id=$1`, [items[0].id])).rows[0].done_by, M);
+  await as('authenticated', M, `update public.inspection_items set done=false where id=$1`, [items[1].id]);                // not yet finished: one point is open again
+  const names = (await as('authenticated', M, `select * from public.staff_directory()`)).rows;
+  assert.ok(names.length >= 2 && names.every((n) => n.id && n.name && !String(n.name).includes('@')));
+});
+await ok('a pending user gets no staff names', async () => { assert.equal((await as('authenticated', P, `select * from public.staff_directory()`)).rows.length, 0); });
+await ok('an inspection can be paused and resumed; nothing is ticked while paused', async () => {
+  await as('authenticated', M, `update public.inspections set status='paused' where id=$1`, [insp]);
+  assert.ok((await db.query(`select paused_at from public.inspections where id=$1`, [insp])).rows[0].paused_at);
+  const id = (await db.query(`select id from public.inspection_items where inspection_id='${insp}' and not done limit 1`)).rows[0].id;
+  await denied('  ...tick while paused', () => as('authenticated', M, `update public.inspection_items set done=true where id=$1`, [id]));
+  await as('authenticated', M2, `update public.inspections set status='open' where id=$1`, [insp]);
+  assert.equal((await db.query(`select paused_at from public.inspections where id=$1`, [insp])).rows[0].paused_at, null);
+});
+await ok('a long pause does not lock the open points, but a signed point is concrete after 24 h', async () => {
+  await db.exec(`update public.inspections set created_at = now() - interval '72 hours' where id = '${insp}'`);
+  const open = (await db.query(`select id from public.inspection_items where inspection_id='${insp}' and not done limit 1`)).rows[0].id;
+  await as('authenticated', M, `update public.inspection_items set done=true where id=$1`, [open]);                 // days after the start: still possible
+  await db.exec('alter table public.inspection_items disable trigger inspection_items_lock');                         // only to back-date the signature for this test
+  await db.exec(`update public.inspection_items set done_at = now() - interval '25 hours' where id = '${open}'`);
+  await db.exec('alter table public.inspection_items enable trigger inspection_items_lock');
+  await denied('  ...untick a point signed 25 h ago', () => as('authenticated', M, `update public.inspection_items set done=false where id=$1`, [open]));
+  await denied('  ...edit the note of a point signed 25 h ago', () => as('authenticated', M, `update public.inspection_items set note='x' where id=$1`, [open]));
+});
+await ok('finishing needs every point signed; a finished inspection never changes', async () => {
+  const t3 = (await as('authenticated', A, `insert into public.inspection_templates (kind,name,items,created_by) values ('other','Kort','["a","b"]'::jsonb,$1) returning id`, [A])).rows[0].id;
+  const i2 = (await as('authenticated', M, `select public.start_inspection($1,$2) as i`, [m1.id, t3])).rows[0].i;
+  await denied('  ...finish with open points', () => as('authenticated', M, `update public.inspections set status='done' where id=$1`, [i2]));
+  await db.exec(`update public.inspection_items set done=true, done_by='${M}', done_at=now() where inspection_id='${i2}'`);
+  await as('authenticated', M, `update public.inspections set status='done' where id=$1`, [i2]);
+  assert.ok((await db.query(`select completed_at from public.inspections where id=$1`, [i2])).rows[0].completed_at);
+  const id = (await db.query(`select id from public.inspection_items where inspection_id='${i2}' limit 1`)).rows[0].id;
+  await denied('  ...change a point', () => as('authenticated', M, `update public.inspection_items set note='sent' where id=$1`, [id]));
+  await denied('  ...reopen it', () => as('authenticated', M, `update public.inspections set status='open' where id=$1`, [i2]));
+});
+await ok('parts requests: staff ask, move them on, never delete; who/when are set by the database', async () => {
+  const id = (await as('authenticated', M, `insert into public.parts_requests (machine_id, inspection_id, part_number, name, qty, note) values ($1,$2,'714.842','Kolvtätning 80 mm',2,'slitage') returning id`, [m1.id, insp])).rows[0].id;
+  const r = (await db.query(`select requested_by, status from public.parts_requests where id=$1`, [id])).rows[0]; assert.equal(r.requested_by, M); assert.equal(r.status, 'requested');
+  await denied('  ...forge the requester', () => as('authenticated', M, `insert into public.parts_requests (machine_id, name, requested_by) values ($1,'x',$2)`, [m1.id, M2]));
+  await denied('  ...a pending user asks', () => as('authenticated', P, `insert into public.parts_requests (machine_id, name) values ($1,'x')`, [m1.id]));
+  await denied('  ...zero quantity', () => as('authenticated', M, `insert into public.parts_requests (machine_id, name, qty) values ($1,'x',0)`, [m1.id]));
+  await as('authenticated', M2, `update public.parts_requests set status='ordered' where id=$1`, [id]);
+  const o = (await db.query(`select ordered_by, ordered_at from public.parts_requests where id=$1`, [id])).rows[0]; assert.equal(o.ordered_by, M2); assert.ok(o.ordered_at);
+  await denied('  ...edit the quantity', () => as('authenticated', M, `update public.parts_requests set qty=9 where id=$1`, [id]));
+  await denied('  ...delete', () => db.exec('delete from public.parts_requests'));
+  await as('authenticated', M2, `update public.parts_requests set status='received' where id=$1`, [id]);
+  await denied('  ...a received request cannot move again', () => as('authenticated', M, `update public.parts_requests set status='cancelled' where id=$1`, [id]));
 });
 
 // products + search

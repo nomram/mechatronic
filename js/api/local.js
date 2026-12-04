@@ -12,7 +12,7 @@ import { uid, clone, sleep } from '../util.js';
 import { cleanText } from '../../modules/sanitize.js';
 import { parseMachineNumber, nextMachineNumber, normalizeModelCode, isValidModelCode } from '../../modules/machine-number.js';
 import { availability, toApiShape } from '../../modules/availability.js';
-import { isLocked, DEFAULT_TEMPLATES } from '../../modules/checklist.js';
+import { isLocked, itemLocked, DEFAULT_TEMPLATES } from '../../modules/checklist.js';
 import { nextLink, verifyChain, GENESIS } from '../../modules/hash-chain.js';
 import { searchProducts } from '../../modules/search.js';
 import { SERVICE_TEMPLATES, SEED_MODELS } from '../../modules/seed-service.js';
@@ -57,14 +57,14 @@ function seed() {
   ].map(([p, sv, en]) => ({ id: uid(), manufacturer: 'DEMO', part_number: p, btk: '', name_sv: sv, name_en: en, alt_numbers: '', comments: 'Demodata', link: '', archived_at: null }));
   return {
     v: 2, manualKeys: { IC325: DEMO_MANUAL_KEY }, users, workshops: [{ id: W, name: 'Verkstad 1', created_at: iso(t), archived_at: null }], models, machines, events, tasks, records: [], templates,
-    inspections: [], items: [], products, audit: [], attempts: [], subs: [],
-    settings: { contact_name: 'Demokontakt', contact_phone: '070-000 00 00', contact_email: 'kontakt@example.com', allowed_countries: ['SE', 'NO'], sms_gateways: [] },
+    inspections: [], items: [], parts: [], products, audit: [], attempts: [], subs: [],
+    settings: { contact_name: 'Demokontakt', contact_phone: '070-000 00 00', contact_email: 'kontakt@example.com', allowed_countries: ['SE', 'NO'], sms_gateways: [], order_email: '', order_company: '' },
   };
 }
 
 let db;
 const load = () => {
-  try { const raw = localStorage.getItem(KEY); if (raw) { const d = JSON.parse(raw); if (d && d.v === 2) return d; } } catch { /* corrupt or blocked: start fresh */ }
+  try { const raw = localStorage.getItem(KEY); if (raw) { const d = JSON.parse(raw); if (d && d.v === 2) { d.parts = d.parts || []; d.settings = { order_email: '', order_company: '', ...d.settings }; return d; } } } catch { /* corrupt or blocked: start fresh */ }
   return seed();
 };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { /* storage full or blocked: keep working in memory */ } };
@@ -85,6 +85,7 @@ async function audit(action, entity, entityId, details = {}) {
 
 const needStaff = () => { if (!me || !me.active || !['mechanic', 'admin'].includes(me.role)) throw new ApiError('forbidden', 'Du har inte behörighet till det här.'); };
 const needAdmin = () => { if (!me || !me.active || me.role !== 'admin') throw new ApiError('forbidden', 'Det här kräver administratörsrättigheter.'); };
+const nameOf = (id) => { const u = db.users.find((x) => x.id === id); return id ? (u && u.display_name) || 'Mekaniker' : ''; };
 const pub = (u) => (u ? { id: u.id, email: u.email, display_name: u.display_name, role: u.role, active: u.active } : null);
 const eventsOf = (machineId) => db.events.filter((e) => e.machine_id === machineId && !e.cancelled_at);
 function avail(machineId) {
@@ -318,30 +319,82 @@ export function createLocalApi() {
       async get(id) {
         needStaff();
         const i = db.inspections.find((x) => x.id === id); if (!i) return null;
-        return { ...clone(i), items: clone(db.items.filter((x) => x.inspection_id === id).sort((a, b) => a.position - b.position)) };
+        return { ...clone(i), started_by_name: nameOf(i.started_by), items: clone(db.items.filter((x) => x.inspection_id === id).sort((a, b) => a.position - b.position)).map((x) => ({ ...x, done_by_name: nameOf(x.done_by) })) };
       },
       async start(machineId, templateId) {
         needStaff();
         const t = db.templates.find((x) => x.id === templateId && !x.archived_at); if (!t) throw new ApiError('notfound', 'Mallen finns inte.');
-        const i = { id: uid(), machine_id: machineId, template_id: t.id, kind: t.kind, name: t.name, status: 'open', started_by: me.id, notes: '', created_at: new Date().toISOString(), completed_at: null };
+        const i = { id: uid(), machine_id: machineId, template_id: t.id, kind: t.kind, name: t.name, status: 'open', started_by: me.id, notes: '', created_at: new Date().toISOString(), completed_at: null, paused_at: null };
         db.inspections.push(i);
         t.items.forEach((label, position) => db.items.push({ id: uid(), inspection_id: i.id, position, label, done: false, note: '', done_by: null, done_at: null }));
         await audit('insert', 'inspections', i.id, { new: i }); return i.id;
       },
+      // the same rules as the database triggers in supabase/schema.sql: work only while the inspection runs; a signed point is concrete after 24 h
       async setItem(id, patch) {
         needStaff();
         const it = db.items.find((x) => x.id === id); if (!it) throw new ApiError('notfound', 'Punkten finns inte.');
         const insp = db.inspections.find((x) => x.id === it.inspection_id);
-        if (isLocked(insp.created_at)) throw new ApiError('locked_edit', 'Besiktningen är låst: den kunde bara ändras under 24 timmar efter att den startades.');
-        if ('done' in patch) { it.done = !!patch.done; it.done_by = it.done ? me.id : null; it.done_at = it.done ? new Date().toISOString() : null; }
+        if (insp.status === 'done') throw new ApiError('locked_edit', 'Besiktningen är avslutad och kan inte ändras.');
+        if (insp.status === 'paused') throw new ApiError('locked_edit', 'Besiktningen är pausad: återuppta den först.');
+        if (itemLocked(it)) throw new ApiError('locked_edit', 'Punkten signerades för mer än 24 timmar sedan och är låst.');
+        if ('done' in patch) { const on = !!patch.done; if (on && !it.done) { it.done_by = me.id; it.done_at = new Date().toISOString(); } if (!on) { it.done_by = null; it.done_at = null; } it.done = on; }
         if ('note' in patch) it.note = cleanText(patch.note, { max: 1000, multiline: true });
         await audit('update', 'inspection_items', id, { changes: { done: { to: it.done }, note: { to: it.note } } });
+      },
+      async setStatus(id, status) {
+        needStaff();
+        const i = db.inspections.find((x) => x.id === id); if (!i) throw new ApiError('notfound', 'Besiktningen finns inte.');
+        if (i.status === 'done') throw new ApiError('locked_edit', 'Besiktningen är avslutad.');
+        if (!['open', 'paused'].includes(status)) throw new ApiError('invalid', 'Okänd status.');
+        i.status = status; i.paused_at = status === 'paused' ? (i.paused_at || new Date().toISOString()) : null;
+        await audit('update', 'inspections', id, { changes: { status: { to: status } } });
       },
       async complete(id) {
         needStaff();
         const i = db.inspections.find((x) => x.id === id); if (!i) return;
-        if (isLocked(i.created_at)) throw new ApiError('locked_edit', 'Besiktningen är låst.');
-        i.status = 'done'; i.completed_at = new Date().toISOString(); await audit('update', 'inspections', id, { changes: { status: { to: 'done' } } });
+        if (i.status === 'done') throw new ApiError('locked_edit', 'Besiktningen är redan avslutad.');
+        if (db.items.some((x) => x.inspection_id === id && !x.done)) throw new ApiError('locked_edit', 'Alla punkter måste vara signerade innan besiktningen avslutas.');
+        i.status = 'done'; i.completed_at = new Date().toISOString(); i.paused_at = null; await audit('update', 'inspections', id, { changes: { status: { to: 'done' } } });
+      },
+      /** the incoming-machines board: running and paused inspections (the page puts the latest on top) and what was finished today */
+      async board() {
+        needStaff();
+        const day = new Date(); day.setHours(0, 0, 0, 0);
+        const rows = db.inspections.filter((i) => i.status !== 'done' || new Date(i.completed_at) >= day);
+        return clone(rows).map((i) => { const items = db.items.filter((x) => x.inspection_id === i.id); return { ...i, started_by_name: nameOf(i.started_by), total: items.length, done: items.filter((x) => x.done).length, notes: items.filter((x) => x.note).length }; });
+      },
+      /** notes written on points of running / paused inspections - they show on the overview, for staff only */
+      async notes() {
+        needStaff();
+        const live = new Map(db.inspections.filter((i) => i.status !== 'done').map((i) => [i.id, i]));
+        return clone(db.items.filter((x) => x.note && live.has(x.inspection_id))).map((x) => ({ id: x.id, inspection_id: x.inspection_id, machine_id: live.get(x.inspection_id).machine_id, label: x.label, note: x.note, by_name: nameOf(x.done_by || live.get(x.inspection_id).started_by), at: x.done_at || live.get(x.inspection_id).created_at }));
+      },
+    },
+
+    parts: {
+      async list({ status } = {}) {
+        needStaff();
+        const want = status ? [].concat(status) : null;
+        return clone(db.parts.filter((p) => !want || want.includes(p.status)).sort((a, b) => new Date(b.created_at) - new Date(a.created_at)))
+          .map((p) => ({ ...p, machine_number: (db.machines.find((m) => m.id === p.machine_id) || {}).number || '?', requested_by_name: nameOf(p.requested_by) }));
+      },
+      async request(p) {
+        needStaff();
+        const name = cleanText(p.name, { max: 300 }); const qty = Math.round(Number(p.qty));
+        if (!name) throw new ApiError('invalid', 'Ange vilken del.');
+        if (!(qty >= 1 && qty <= 999)) throw new ApiError('invalid', 'Antalet måste vara 1-999.');
+        if (!db.machines.some((m) => m.id === p.machine_id)) throw new ApiError('notfound', 'Välj en maskin.');
+        const r = { id: uid(), machine_id: p.machine_id, inspection_id: p.inspection_id || null, product_id: p.product_id || null, part_number: cleanText(p.part_number, { max: 60 }), name, qty, note: cleanText(p.note, { max: 500 }),
+          status: 'requested', requested_by: me.id, created_at: new Date().toISOString(), ordered_by: null, ordered_at: null };
+        db.parts.push(r); await audit('insert', 'parts_requests', r.id, { new: r }); return clone(r);
+      },
+      async setStatus(id, status) {
+        needStaff();
+        const r = db.parts.find((x) => x.id === id); if (!r) throw new ApiError('notfound', 'Beställningen finns inte.');
+        if (['received', 'cancelled'].includes(r.status)) throw new ApiError('locked_edit', 'Den här beställningen är avslutad.');
+        if (!['requested', 'ordered', 'received', 'cancelled'].includes(status)) throw new ApiError('invalid', 'Okänd status.');
+        r.status = status; if (status === 'ordered') { r.ordered_by = me.id; r.ordered_at = new Date().toISOString(); }
+        await audit('update', 'parts_requests', id, { changes: { status: { to: status } } });
       },
     },
 
@@ -397,9 +450,11 @@ export function createLocalApi() {
 
     settings: {
       async get() { needAdmin(); return clone(db.settings); },
+      /** where parts are ordered (the e-mail address and company for the order mail) - readable by staff */
+      async orderInfo() { needStaff(); return { order_email: db.settings.order_email || '', order_company: db.settings.order_company || '' }; },
       async save(patch) {
         needAdmin();
-        for (const k of ['contact_name', 'contact_phone', 'contact_email']) if (k in patch) db.settings[k] = cleanText(patch[k], { max: 120 });
+        for (const k of ['contact_name', 'contact_phone', 'contact_email', 'order_email', 'order_company']) if (k in patch) db.settings[k] = cleanText(patch[k], { max: 120 });
         if ('allowed_countries' in patch) db.settings.allowed_countries = String(patch.allowed_countries).split(/[\s,;]+/).map((c) => c.toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c));
         if ('sms_gateways' in patch) db.settings.sms_gateways = String(patch.sms_gateways).split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 10);
         await audit('update', 'settings', null, { changes: Object.fromEntries(Object.keys(patch).map((k) => [k, { to: db.settings[k] }])) });

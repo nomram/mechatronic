@@ -61,3 +61,29 @@ export function nextOpenIndex(items = [], from = -1) {
   for (let i = 0; i <= from && i < items.length; i++) if (!items[i].done) return i;
   return null;
 }
+
+// ---- the running inspection: signatures, pause, and the "incoming machines" board --------------------------------------------------
+// Each point is signed by whoever ticks it (the database records who and when) and is set like concrete 24 hours after ITS signature; an
+// unsigned point stays open for as long as the inspection runs, so a pause of days is fine. A finished inspection never changes.
+
+export const STATUS_LABEL = { open: 'Pågår', paused: 'Pausad', done: 'Klar' };
+
+/** a signed point is locked 24 h after its signature (fail closed when the time is unusable) */
+export function itemLocked(item, now = new Date()) {
+  if (!item || !item.done) return false;
+  const t = new Date(item.done_at).getTime();
+  return !Number.isFinite(t) || now.getTime() >= t + LOCK_AFTER_MS;
+}
+
+/** may this point be ticked / unticked / noted right now? (the database decides the same; this only hides the controls) */
+export const itemEditable = (insp, item, now = new Date()) => !!insp && insp.status === 'open' && !itemLocked(item, now);
+
+/** "Anna 14:05" - who signed and when; '' when unsigned */
+export function signatureText(item, fmt = (iso) => iso) {
+  if (!item || !item.done) return '';
+  return `${item.done_by_name || 'Okänd'} ${fmt(item.done_at)}`.trim();
+}
+
+/** the incoming-machines board: running and paused inspections, the latest on top (like an order queue) */
+export const boardOrder = (list) => list.slice().sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+export const canFinish = (items) => items.length > 0 && items.every((i) => i.done);

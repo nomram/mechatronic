@@ -356,7 +356,8 @@ create table if not exists public.inspections (
   template_id uuid references public.inspection_templates (id),
   kind text not null check (kind in ('incoming', 'predelivery', 'other')),
   name text not null check (char_length(name) between 1 and 80),
-  status text not null default 'open' check (status in ('open', 'done')),
+  status text not null default 'open' check (status in ('open', 'paused', 'done')),
+  paused_at timestamptz,
   started_by uuid not null default auth.uid() references public.profiles (id),
   notes text not null default '' check (char_length(notes) <= 4000),
   created_at timestamptz not null default now(),
@@ -389,14 +390,24 @@ end $$;
 drop trigger if exists inspection_templates_lock on public.inspection_templates;
 create trigger inspection_templates_lock before update or delete on public.inspection_templates for each row execute function public.lock_templates();
 
+-- The rules for a running inspection (see js/pages/machine.js): it can be PAUSED and resumed (work waits for parts, or for tomorrow) and is only
+-- finished when every point is signed. Each point is signed by whoever ticks it (done_by / done_at are set HERE, never by the client) and
+-- is "set like concrete" 24 hours after ITS signature - an unsigned point stays open for as long as the inspection runs. A finished
+-- inspection can never change again.
 create or replace function public.lock_inspections() returns trigger
 language plpgsql set search_path = public, pg_temp as $$
 begin
   if tg_op = 'DELETE' then raise exception 'inspections are never deleted' using errcode = '42501'; end if;
-  if now() >= old.created_at + interval '24 hours' then
-    raise exception 'this inspection is locked: it could only be edited for 24 hours after it was started' using errcode = '42501';
+  if old.status = 'done' then raise exception 'this inspection is finished and locked' using errcode = '42501'; end if;
+  if new.status = 'done' then
+    if exists (select 1 from public.inspection_items where inspection_id = old.id and not done) then
+      raise exception 'every point must be signed before the inspection is finished' using errcode = '42501';
+    end if;
+    new.completed_at := now(); new.paused_at := null;
+  else
+    new.completed_at := null;
+    new.paused_at := case when new.status = 'paused' then coalesce(old.paused_at, now()) else null end;
   end if;
-  if new.status = 'done' and old.status <> 'done' then new.completed_at := now(); end if;
   return new;
 end $$;
 drop trigger if exists inspections_lock on public.inspections;
@@ -404,20 +415,26 @@ create trigger inspections_lock before update or delete on public.inspections fo
 
 create or replace function public.lock_inspection_items() returns trigger
 language plpgsql set search_path = public, pg_temp as $$
-declare started timestamptz;
+declare insp public.inspections;
 begin
   if tg_op = 'DELETE' then raise exception 'inspection items are never deleted' using errcode = '42501'; end if;
-  select created_at into started from public.inspections where id = coalesce(new.inspection_id, old.inspection_id);
-  if started is null or now() >= started + interval '24 hours' then
-    raise exception 'this inspection is locked' using errcode = '42501';
+  select * into insp from public.inspections where id = coalesce(new.inspection_id, old.inspection_id);
+  if not found then raise exception 'this inspection is locked' using errcode = '42501'; end if;
+  if tg_op = 'INSERT' then
+    if insp.status <> 'open' then raise exception 'this inspection is locked' using errcode = '42501'; end if;
+    return new;
   end if;
-  if tg_op = 'UPDATE' then
-    if new.inspection_id <> old.inspection_id or new.position <> old.position or new.label <> old.label then
-      raise exception 'only done / note may change on an inspection item' using errcode = '42501';
-    end if;
-    if new.done and not old.done then new.done_by := auth.uid(); new.done_at := now();
-    elsif not new.done then new.done_by := null; new.done_at := null; end if;
+  if insp.status = 'done' then raise exception 'this inspection is finished and locked' using errcode = '42501'; end if;
+  if insp.status = 'paused' then raise exception 'this inspection is paused: resume it first' using errcode = '42501'; end if;
+  if new.inspection_id <> old.inspection_id or new.position <> old.position or new.label <> old.label then
+    raise exception 'only done / note may change on an inspection item' using errcode = '42501';
   end if;
+  if old.done and now() >= old.done_at + interval '24 hours' then
+    raise exception 'this point was signed more than 24 hours ago and is locked' using errcode = '42501';
+  end if;
+  if new.done and not old.done then new.done_by := auth.uid(); new.done_at := now();
+  elsif not new.done then new.done_by := null; new.done_at := null;
+  else new.done_by := old.done_by; new.done_at := old.done_at; end if;
   return new;
 end $$;
 drop trigger if exists inspection_items_lock on public.inspection_items;
@@ -540,7 +557,7 @@ create table if not exists public.settings (
   updated_at timestamptz not null default now()
 );
 insert into public.settings (key, value) values
-  ('contact_name', '""'), ('contact_phone', '""'), ('contact_email', '""'),
+  ('contact_name', '""'), ('contact_phone', '""'), ('contact_email', '""'), ('order_email', '""'), ('order_company', '""'),
   ('allowed_countries', '["SE","NO"]'), ('sms_gateways', '[]')
 on conflict (key) do nothing;
 
@@ -719,13 +736,59 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------------------------------------------------
+-- parts to order: asked for from an inspection (or the overview), then marked ordered / received. Never deleted - cancel instead.
+-- ---------------------------------------------------------------------------------------------------------------------
+create table if not exists public.parts_requests (
+  id uuid primary key default gen_random_uuid(),
+  machine_id uuid not null references public.machines (id),
+  inspection_id uuid references public.inspections (id),
+  product_id uuid references public.products (id),
+  part_number text not null default '' check (char_length(part_number) <= 60),
+  name text not null check (char_length(name) between 1 and 300),
+  qty int not null default 1 check (qty between 1 and 999),
+  note text not null default '' check (char_length(note) <= 500),
+  status text not null default 'requested' check (status in ('requested', 'ordered', 'received', 'cancelled')),
+  requested_by uuid not null default auth.uid() references public.profiles (id),
+  created_at timestamptz not null default now(),
+  ordered_by uuid references public.profiles (id),
+  ordered_at timestamptz
+);
+create index if not exists parts_requests_status_idx on public.parts_requests (status, created_at desc);
+
+create or replace function public.parts_requests_guard() returns trigger
+language plpgsql set search_path = public, pg_temp as $$
+begin
+  if tg_op = 'DELETE' then raise exception 'parts requests are never deleted (cancel instead)' using errcode = '42501'; end if;
+  if new.status is distinct from old.status then
+    if old.status in ('received', 'cancelled') then raise exception 'this request is finished' using errcode = '42501'; end if;
+    if new.status = 'ordered' then new.ordered_by := auth.uid(); new.ordered_at := now(); end if;
+  end if;
+  return new;
+end $$;
+drop trigger if exists parts_requests_guard_trg on public.parts_requests;
+create trigger parts_requests_guard_trg before update or delete on public.parts_requests for each row execute function public.parts_requests_guard();
+
+-- where parts are ordered: the supplier's address and the company name for the order e-mail (settings themselves are admin-only)
+create or replace function public.order_info() returns table (order_email text, order_company text)
+language sql stable security definer set search_path = public, pg_temp as $$
+  select coalesce((select value #>> '{}' from public.settings where key = 'order_email'), ''), coalesce((select value #>> '{}' from public.settings where key = 'order_company'), '')
+  where public.is_staff();
+$$;
+
+-- who signed what: the names of staff, for staff (profiles themselves are readable by the person and admins only). Name only - never an e-mail.
+create or replace function public.staff_directory() returns table (id uuid, name text)
+language sql stable security definer set search_path = public, pg_temp as $$
+  select p.id, coalesce(nullif(trim(p.display_name), ''), 'Mekaniker') from public.profiles p where public.is_staff();
+$$;
+
+-- ---------------------------------------------------------------------------------------------------------------------
 -- audit triggers on the tables that matter
 -- ---------------------------------------------------------------------------------------------------------------------
 do $$
 declare t text;
 begin
   foreach t in array array['workshops', 'machine_models', 'machines', 'calendar_events', 'service_tasks', 'service_records',
-                           'inspection_templates', 'inspections', 'inspection_items', 'profiles', 'settings', 'subscriptions'] loop
+                           'inspection_templates', 'inspections', 'inspection_items', 'parts_requests', 'profiles', 'settings', 'subscriptions'] loop
     execute format('drop trigger if exists audit_row_trg on public.%I', t);
     execute format('create trigger audit_row_trg after insert or update on public.%I for each row execute function public.audit_row()', t);
   end loop;
@@ -738,7 +801,7 @@ do $$
 declare t text;
 begin
   foreach t in array array['workshops', 'profiles', 'audit_log', 'machine_models', 'machines', 'calendar_events', 'service_tasks', 'service_records',
-                           'inspection_templates', 'inspections', 'inspection_items', 'products', 'product_words', 'settings', 'subscriptions',
+                           'inspection_templates', 'inspections', 'inspection_items', 'parts_requests', 'products', 'product_words', 'settings', 'subscriptions',
                            'login_attempts', 'used_nonces', 'keepalive_heartbeat', 'llm_api_keys', 'manual_keys'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on public.%I from public, anon, authenticated', t);
@@ -756,7 +819,8 @@ end $$;
 
 -- reads (staff see the whole fleet; admins also see users and the log)
 grant select on public.workshops, public.machine_models, public.machines, public.calendar_events, public.service_tasks, public.service_records,
-  public.inspection_templates, public.inspections, public.inspection_items, public.products, public.product_words to authenticated;
+  public.inspection_templates, public.inspections, public.inspection_items, public.parts_requests, public.products, public.product_words to authenticated;
+create policy staff_read on public.parts_requests for select to authenticated using (public.is_staff());
 create policy staff_read on public.workshops for select to authenticated using (public.is_staff());
 create policy staff_read on public.machine_models for select to authenticated using (public.is_staff());
 create policy staff_read on public.machines for select to authenticated using (public.is_staff());
@@ -821,6 +885,11 @@ create policy staff_update on public.inspection_templates for update to authenti
 grant update (status, notes, completed_at) on public.inspections to authenticated;
 create policy staff_update on public.inspections for update to authenticated using (public.is_staff()) with check (public.is_staff());
 grant update (done, note) on public.inspection_items to authenticated;
+-- parts requests: staff ask (the columns below only: who/when are set by the database), and move them on: requested -> ordered -> received
+grant insert (machine_id, inspection_id, product_id, part_number, name, qty, note) on public.parts_requests to authenticated;
+create policy staff_insert on public.parts_requests for insert to authenticated with check (public.is_staff() and requested_by = auth.uid());
+grant update (status) on public.parts_requests to authenticated;
+create policy staff_update on public.parts_requests for update to authenticated using (public.is_staff()) with check (public.is_staff());
 create policy staff_update on public.inspection_items for update to authenticated using (public.is_staff()) with check (public.is_staff());
 -- (inspections and their items are created through start_inspection())
 
@@ -829,7 +898,7 @@ revoke execute on all functions in schema public from public, anon, authenticate
 grant execute on function public.is_staff(), public.is_admin() to authenticated;
 grant execute on function public.search_products(text, int), public.suggest_query(text), public.log_client_event(text, jsonb),
   public.verify_audit_chain(), public.create_machine(uuid, text, text, text, text, text, text[], int), public.archive_machine(uuid, boolean),
-  public.start_inspection(uuid, uuid), public.verify_service_task(uuid, boolean), public.add_llm_key(text, text), public.remove_llm_key(bigint),
+  public.start_inspection(uuid, uuid), public.staff_directory(), public.order_info(), public.verify_service_task(uuid, boolean), public.add_llm_key(text, text), public.remove_llm_key(bigint),
   public.llm_key_status(), public.has_llm_api_key(), public.set_manual_key(text, text, text, boolean), public.import_products(jsonb), public.admin_set_role(uuid, public.app_role, boolean, uuid) to authenticated;
 grant execute on function public.public_machine(text), public.public_fleet(), public.public_contact(), public.audit_head(),
   public.keepalive_ping(), public.get_manual_key(text) to anon, authenticated;
@@ -855,7 +924,7 @@ begin
   if not exists (select 1 from pg_roles where rolname = 'mirror_reader') then return; end if;
   execute 'grant usage on schema public to mirror_reader';
   foreach t in array array['audit_log', 'workshops', 'profiles', 'machine_models', 'machines', 'calendar_events', 'service_tasks', 'service_records',
-                           'inspection_templates', 'inspections', 'inspection_items', 'products', 'settings', 'subscriptions'] loop
+                           'inspection_templates', 'inspections', 'inspection_items', 'parts_requests', 'products', 'settings', 'subscriptions'] loop
     execute format('grant select on public.%I to mirror_reader', t);
     execute format('drop policy if exists mirror_read on public.%I', t);
     execute format('create policy mirror_read on public.%I for select to mirror_reader using (true)', t);

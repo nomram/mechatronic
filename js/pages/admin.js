@@ -120,6 +120,9 @@ async function settingsTab(ctx) {
       <label class="field"><span>Namn</span><input type="text" name="contact_name" maxlength="120" value="${s.contact_name || ''}"></label>
       <div class="row wrap"><label class="field grow"><span>Telefon (även för SMS)</span><input type="tel" name="contact_phone" maxlength="40" value="${s.contact_phone || ''}"></label>
         <label class="field grow"><span>E-post</span><input type="email" name="contact_email" maxlength="254" value="${s.contact_email || ''}"></label></div>
+      <h2>Beställning av delar</h2><p class="muted">Mekaniker lägger delar i en beställningslista (från en besiktning eller översikten). <b>Skicka beställning</b> öppnar ett färdigt e-postmeddelande till adressen nedan i deras eget e-postprogram - appen skickar inget själv.</p>
+      <div class="row wrap"><label class="field grow"><span>Leverantörens e-post</span><input type="email" name="order_email" maxlength="254" value="${s.order_email || ''}" placeholder="order@leverantor.se"></label>
+        <label class="field grow"><span>Företagsnamn i beställningen</span><input type="text" name="order_company" maxlength="120" value="${s.order_company || ''}"></label></div>
       <h2>Tillåtna länder</h2><p class="muted">Inloggning, lösenordsåterställning och utskick är bara tillåtna från dessa länder (landskoder med komma). Tomt = inga begränsningar. Standard: SE, NO.</p>
       <label class="field"><span>Landskoder</span><input type="text" name="allowed_countries" value="${(s.allowed_countries || []).join(', ')}" maxlength="80"></label>
       <h2>SMS via e-post (valfritt)</h2><p class="muted">Vissa operatörer levererar e-post till <i>nummer@deras-gateway</i> som SMS. Det beror på mottagarens operatör och fungerar inte alltid - testa först. En mall per rad, t.ex. <code>{national}@gateway.exempel.se</code> (platshållare: {national}, {e164}, {msisdn}).</p>

@@ -483,3 +483,13 @@ body.pdf-focus .nav, body.pdf-focus .topbar, body.pdf-focus .fab, body.pdf-focus
 }
 
 .pdf-nav .pg span { white-space: nowrap; }
+
+/* inspections: signatures, the incoming-machines board */
+.cl-item .sig { font-size: 12px; color: var(--ok); display: flex; align-items: center; gap: 4px; margin-top: 2px; }
+.cl-item .sig .muted { margin-left: 6px; }
+.banner.service { background: color-mix(in srgb, var(--service) 18%, var(--bg)); color: var(--text); }
+.bd-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--border); }
+.bd-row:first-child { border-top: 0; }
+.bd-row .circle { flex: none; width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--muted); background: none; cursor: pointer; display: grid; place-items: center; color: transparent; padding: 0; }
+.bd-row .circle:hover { border-color: var(--ok); color: var(--ok); }
+.bd-row.paused { opacity: .85; }

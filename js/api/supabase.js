@@ -26,6 +26,13 @@ export function createSupabaseApi(cfg) {
   const fnUrl = (name) => `${cfg.supabaseUrl.replace(/\/$/, '')}/functions/v1/${name}`;
   // an expired / revoked login anywhere surfaces once as an event the shell turns into 'log in again'
   const expired = (error) => !!error && (error.code === 'PGRST301' || error.status === 401 || /JWT (expired|invalid)|invalid claim|not authenticated/i.test(String(error.message || '')));
+  // who is who, for signatures: names of staff only (never e-mail), fetched once per minute
+  let namesAt = 0; let namesMap = new Map();
+  const staffNames = async () => {
+    if (Date.now() - namesAt < 60000 && namesMap.size) return namesMap;
+    try { const rows = unwrap(await sb.rpc('staff_directory')); namesMap = new Map((rows || []).map((r) => [r.id, r.name])); namesAt = Date.now(); } catch { /* names are a courtesy: the signature still exists */ }
+    return namesMap;
+  };
   const unwrap = ({ data, error }) => {
     if (error) { if (expired(error)) window.dispatchEvent(new Event('mp:session-expired')); throw fromSupabase(error); }
     return data;
@@ -201,8 +208,9 @@ export function createSupabaseApi(cfg) {
       async recordsAll() { return unwrap(await sb.from('service_records').select('id, machine_id, task_id, task, done_at, operating_hours').order('done_at', { ascending: false }).limit(5000)); },
       async tasks(modelCode) { return unwrap(await sb.from('service_tasks').select('*').eq('model_code', modelCode).is('archived_at', null).order('created_at')); },
       async records(machineId) {
-        return unwrap(await sb.from('service_records').select('*, profiles(display_name, email)').eq('machine_id', machineId).order('done_at', { ascending: false }))
-          .map((r) => ({ ...r, done_by_name: r.profiles?.display_name || r.profiles?.email || '' }));
+        const names = await staffNames();                       // a mechanic cannot read other people's profile rows, but may see who signed
+        return unwrap(await sb.from('service_records').select('*, profiles(display_name)').eq('machine_id', machineId).order('done_at', { ascending: false }))
+          .map((r) => ({ ...r, done_by_name: names.get(r.done_by) || r.profiles?.display_name || '' }));
       },
       async addRecord(p) {
         const { data: s } = await sb.auth.getSession();
@@ -227,7 +235,26 @@ export function createSupabaseApi(cfg) {
         const i = unwrap(await sb.from('inspections').select('*').eq('id', id).maybeSingle());
         if (!i) return null;
         const items = unwrap(await sb.from('inspection_items').select('*').eq('inspection_id', id).order('position'));
-        return { ...i, items };
+        const names = await staffNames();
+        return { ...i, started_by_name: names.get(i.started_by) || '', items: items.map((x) => ({ ...x, done_by_name: names.get(x.done_by) || '' })) };
+      },
+      async setStatus(id, status) { unwrap(await sb.from('inspections').update({ status }).eq('id', id)); },
+      async board() {
+        const day = new Date(); day.setHours(0, 0, 0, 0);
+        const live = unwrap(await sb.from('inspections').select('*').in('status', ['open', 'paused']).order('created_at', { ascending: false }).limit(100));
+        const done = unwrap(await sb.from('inspections').select('*').eq('status', 'done').gte('completed_at', day.toISOString()).order('completed_at', { ascending: false }).limit(50));
+        const rows = [...live, ...done]; if (!rows.length) return [];
+        const items = unwrap(await sb.from('inspection_items').select('inspection_id, done, note').in('inspection_id', rows.map((r) => r.id)).limit(5000));
+        const names = await staffNames();
+        return rows.map((i) => { const its = items.filter((x) => x.inspection_id === i.id); return { ...i, started_by_name: names.get(i.started_by) || '', total: its.length, done: its.filter((x) => x.done).length, notes: its.filter((x) => x.note).length }; });
+      },
+      async notes() {
+        const live = unwrap(await sb.from('inspections').select('id, machine_id, started_by, created_at').in('status', ['open', 'paused']).limit(100));
+        if (!live.length) return [];
+        const by = new Map(live.map((i) => [i.id, i]));
+        const items = unwrap(await sb.from('inspection_items').select('id, inspection_id, label, note, done_by, done_at').in('inspection_id', live.map((i) => i.id)).neq('note', '').limit(500));
+        const names = await staffNames();
+        return items.map((x) => ({ id: x.id, inspection_id: x.inspection_id, machine_id: by.get(x.inspection_id).machine_id, label: x.label, note: x.note, by_name: names.get(x.done_by || by.get(x.inspection_id).started_by) || '', at: x.done_at || by.get(x.inspection_id).created_at }));
       },
       async start(machineId, templateId) { return unwrap(await sb.rpc('start_inspection', { p_machine: machineId, p_template: templateId })); },
       async setItem(id, patch) {
@@ -237,6 +264,22 @@ export function createSupabaseApi(cfg) {
         unwrap(await sb.from('inspection_items').update(row).eq('id', id));
       },
       async complete(id) { unwrap(await sb.from('inspections').update({ status: 'done' }).eq('id', id)); },
+    },
+
+    parts: {
+      async list({ status } = {}) {
+        let q = sb.from('parts_requests').select('*, machines(number)').order('created_at', { ascending: false }).limit(300);
+        if (status) q = q.in('status', [].concat(status));
+        const names = await staffNames();
+        return unwrap(await q).map((p) => ({ ...p, machine_number: p.machines?.number || '?', requested_by_name: names.get(p.requested_by) || '' }));
+      },
+      async request(p) {
+        const name = cleanText(p.name, { max: 300 }); const qty = Math.round(Number(p.qty));
+        if (!name) throw new ApiError('invalid', 'Ange vilken del.');
+        if (!(qty >= 1 && qty <= 999)) throw new ApiError('invalid', 'Antalet måste vara 1-999.');
+        return unwrap(await sb.from('parts_requests').insert({ machine_id: p.machine_id, inspection_id: p.inspection_id || null, product_id: p.product_id || null, part_number: cleanText(p.part_number, { max: 60 }), name, qty, note: cleanText(p.note, { max: 500 }) }).select().single());
+      },
+      async setStatus(id, status) { unwrap(await sb.from('parts_requests').update({ status }).eq('id', id)); },
     },
 
     products: {
@@ -279,9 +322,10 @@ export function createSupabaseApi(cfg) {
     },
 
     settings: {
+      async orderInfo() { const r = unwrap(await sb.rpc('order_info')); const row = Array.isArray(r) ? r[0] : r; return { order_email: (row && row.order_email) || '', order_company: (row && row.order_company) || '' }; },
       async get() { const rows = unwrap(await sb.from('settings').select('key, value')); return Object.fromEntries(rows.map((r) => [r.key, r.value])); },
       async save(patch) {
-        const map = { contact_name: (v) => cleanText(v, { max: 120 }), contact_phone: (v) => cleanText(v, { max: 40 }), contact_email: (v) => cleanText(v, { max: 254 }),
+        const map = { contact_name: (v) => cleanText(v, { max: 120 }), contact_phone: (v) => cleanText(v, { max: 40 }), contact_email: (v) => cleanText(v, { max: 254 }), order_email: (v) => cleanText(v, { max: 254 }), order_company: (v) => cleanText(v, { max: 120 }),
           allowed_countries: (v) => String(v).split(/[\s,;]+/).map((c) => c.toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c)),
           sms_gateways: (v) => String(v).split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 10) };
         for (const [k, v] of Object.entries(patch)) if (map[k]) unwrap(await sb.from('settings').update({ value: map[k](v), updated_at: new Date().toISOString() }).eq('key', k));

@@ -6,7 +6,9 @@ import { STATE_LABEL, daysRemainingLabel } from '../../modules/availability.js';
 import { formatRange, isoToStockholm, stockholmToIso } from '../../modules/calendar-range.js';
 import { dueTasks, sortDue, STATUS_LABEL } from '../../modules/service-due.js';
 import { describeInterval } from '../../modules/seed-service.js';
-import { progress, isLocked, lockLabel, nextOpenIndex } from '../../modules/checklist.js';
+import { progress, isLocked, lockLabel, nextOpenIndex, itemLocked, itemEditable, canFinish, STATUS_LABEL as INSP_STATUS } from '../../modules/checklist.js';
+import { REQ_STATUS as PARTS_STATUS } from '../../modules/parts-order.js';
+import { activeService, endService, openStartService, openPartRequest, openOrderDialog } from '../inspection-actions.js';
 import { shareLinks } from '../../modules/contact-links.js';
 import { openEventDialog } from './event-dialog.js';
 
@@ -43,6 +45,11 @@ async function overview(ctx, m) {
   const users = ctx.isAdmin ? await api.users.list().catch(() => []) : [];
   const url = machineUrl(m.number);
   const f = (k) => m[k] || '';
+  // for mechanics only (the public QR page never loads these): notes from the running inspection and parts waiting to be ordered for this machine
+  const [notes, wanted, running] = await Promise.all([api.inspections.notes().then((l) => l.filter((n) => n.machine_id === m.id)).catch(() => []),
+    api.parts.list({ status: ['requested', 'ordered'] }).then((l) => l.filter((p) => p.machine_id === m.id)).catch(() => []),
+    api.inspections.board().then((l) => l.filter((i) => i.machine_id === m.id && i.status !== 'done')).catch(() => [])]);
+  const inspUrl = (id) => `#/m/${encodeURIComponent(m.number)}/besiktning/${id}`;
   return {
     html: html`<div class="stack">
       <div class="row wrap" style="align-items:stretch">
@@ -52,6 +59,10 @@ async function overview(ctx, m) {
         <button class="btn big" data-act="share">${icon('share', 20)} Dela</button>
         <a class="btn big" href="#/m/${encodeURIComponent(m.number)}/etikett">${icon('qr', 20)} QR-etikett</a>
       </div>
+      ${running.length || notes.length || wanted.length ? html`<div class="card flat"><h3>Pågående arbete <span class="muted" style="font-size:12px">(syns bara för mekaniker)</span></h3>
+        ${running.map((i) => html`<a class="row" href="${inspUrl(i.id)}" style="color:inherit;text-decoration:none">${icon('checklist', 20)}<span class="grow">${i.name} <span class="badge ${i.status === 'paused' ? 'service' : ''}">${INSP_STATUS[i.status]}</span><br><span class="muted" style="font-size:12px">Mottagen ${fmtDateTime(i.created_at)}${i.started_by_name ? ' av ' + i.started_by_name : ''} · ${i.done}/${i.total} signerade</span></span>${icon('next', 18)}</a>`)}
+        ${notes.length ? html`<div class="list" style="margin-top:6px">${notes.map((n) => html`<a href="${inspUrl(n.inspection_id)}" style="color:inherit;text-decoration:none;align-items:flex-start">${icon('note', 18)}<span class="grow"><span class="muted">${n.label}</span><br>${n.note}<div class="muted" style="font-size:12px">${n.by_name || ''} ${fmtDateTime(n.at)}</div></span></a>`)}</div>` : ''}
+        ${wanted.length ? html`<div style="margin-top:8px"><b>Delar:</b> ${wanted.map((p) => html`<span class="badge ${p.status === 'ordered' ? 'service' : ''}">${p.qty} × ${p.part_number ? p.part_number : p.name} · ${PARTS_STATUS[p.status]}</span> `)}</div>` : ''}</div>` : ''}
       <div class="row wrap" style="align-items:flex-start;gap:16px">
         <div class="card grow" style="min-width:280px">
           <h2 style="margin-bottom:12px">Uppgifter</h2>
@@ -143,7 +154,7 @@ async function historyTab(ctx, m) {
       <div class="row"><div class="grow muted">Allt som gjorts på maskinen. Poster raderas aldrig - ett misstag rättas med en ny post.</div><button class="btn primary" data-act="add">${icon('add', 18)} Ny serviceanteckning</button></div>
       ${items.length ? html`<div class="card"><div class="list">${items.map((x) => x.kind === 'service' ? html`<div>${icon('machine', 22)}<div class="grow"><div>${x.r.task}</div>
           <div class="muted">${fmtDateTime(x.r.done_at)}${x.r.done_by_name ? ' · ' + x.r.done_by_name : ''}${x.r.operating_hours != null ? ' · ' + x.r.operating_hours + ' h' : ''}</div>${x.r.note ? html`<div>${x.r.note}</div>` : ''}</div></div>`
-        : html`<a href="#/m/${encodeURIComponent(m.number)}/besiktning/${x.i.id}" style="color:inherit;text-decoration:none">${icon('checklist', 22)}<div class="grow"><div>${x.i.name}</div><div class="muted">${fmtDateTime(x.i.created_at)} · ${x.i.status === 'done' ? 'Klar' : 'Pågår'}</div></div></a>`)}</div></div>` : html`<div class="empty">Ingen historik än.</div>`}
+        : html`<a href="#/m/${encodeURIComponent(m.number)}/besiktning/${x.i.id}" style="color:inherit;text-decoration:none">${icon('checklist', 22)}<div class="grow"><div>${x.i.name}</div><div class="muted">${fmtDateTime(x.i.created_at)} · ${INSP_STATUS[x.i.status] || x.i.status}</div></div></a>`)}</div></div>` : html`<div class="empty">Ingen historik än.</div>`}
     </div>`,
     mount(root) {
       delegate(root, { add: async () => { if (await serviceRecordDialog(ctx, m, null)) ctx.refresh(); } });
@@ -211,11 +222,11 @@ async function inspectionList(ctx, m) {
   const withProg = await Promise.all(list.map(async (i) => ({ i, p: progress((await api.inspections.get(i.id)).items) })));
   return {
     html: html`<div class="stack">
-      <div class="row wrap"><div class="grow muted">Checklistor för maskinen. En besiktning kan ändras i 24 timmar efter att den startats - sedan är den låst.</div>
+      <div class="row wrap"><div class="grow muted">Checklistor för maskinen. Varje punkt signeras med ditt namn och är låst 24 timmar efter signeringen. Besiktningen kan pausas och återupptas.</div>
         <button class="btn" data-act="tpl">${icon('edit', 18)} Mallar</button><button class="btn primary" data-act="start">${icon('add', 18)} Starta besiktning</button></div>
       ${withProg.length ? html`<div class="card"><div class="list">${withProg.map(({ i, p }) => html`<a href="#/m/${encodeURIComponent(m.number)}/besiktning/${i.id}" style="color:inherit;text-decoration:none">${icon('checklist', 22)}
-        <div class="grow"><div>${i.name}</div><div class="muted">${fmtDateTime(i.created_at)} · ${p.done}/${p.total} klara · ${lockLabel(i.created_at)}</div></div>
-        <span class="badge ${i.status === 'done' ? 'ok' : ''}">${i.status === 'done' ? 'Klar' : 'Pågår'}</span></a>`)}</div></div>` : html`<div class="empty">Ingen besiktning än. Starta en när maskinen kommit in.</div>`}
+        <div class="grow"><div>${i.name}</div><div class="muted">${fmtDateTime(i.created_at)} · ${p.done}/${p.total} signerade</div></div>
+        <span class="badge ${i.status === 'done' ? 'ok' : i.status === 'paused' ? 'service' : ''}">${INSP_STATUS[i.status] || i.status}</span></a>`)}</div></div>` : html`<div class="empty">Ingen besiktning än. Starta en när maskinen kommit in.</div>`}
     </div>`,
     mount(root) {
       delegate(root, {
@@ -271,23 +282,34 @@ async function inspectionView(ctx, m, id) {
   const { api } = ctx;
   const insp = await api.inspections.get(id);
   if (!insp) return { html: html`<div class="empty">Besiktningen finns inte. <a href="#/m/${encodeURIComponent(m.number)}/besiktning">Tillbaka</a></div>` };
-  const locked = isLocked(insp.created_at);
+  const [parts, service] = await Promise.all([api.parts.list().then((l) => l.filter((x) => x.inspection_id === id)).catch(() => []), activeService(api, m.id)]);
   const p = progress(insp.items);
-  const cur = nextOpenIndex(insp.items);
-  const readOnly = locked || insp.status === 'done';
+  const running = insp.status === 'open'; const paused = insp.status === 'paused'; const finished = insp.status === 'done';
+  const cur = running ? nextOpenIndex(insp.items) : null;
+  const hhmm = (iso) => fmtDateTime(iso);
+  const sigLine = (it) => (it.done ? html`<div class="sig">${icon('check', 14)} ${it.done_by_name || 'Okänd'} · ${hhmm(it.done_at)}${itemLocked(it) ? html` <span class="muted">${icon('lock', 12)} låst</span>` : ''}</div>` : '');
   return {
     html: html`<div class="stack">
       <div class="row"><a class="icon-btn" href="#/m/${encodeURIComponent(m.number)}/besiktning" aria-label="Tillbaka">${icon('back')}</a><div class="grow"><h2>${insp.name}</h2>
-        <div class="muted">Startad ${fmtDateTime(insp.created_at)} · ${lockLabel(insp.created_at)}</div></div>
-        <span class="badge ${insp.status === 'done' ? 'ok' : ''}">${insp.status === 'done' ? 'Klar' : 'Pågår'}</span></div>
-      ${locked ? html`<div class="banner">${icon('lock', 16)} Besiktningen är låst och kan inte längre ändras.</div>` : ''}
-      <div><div class="progress"><i style="width:${p.percent}%"></i></div><div class="muted" style="margin-top:6px">${p.done} av ${p.total} klara</div></div>
-      <div class="card">${insp.items.map((it, idx) => html`<div class="cl-item ${it.done ? 'done' : ''} ${!readOnly && idx === cur ? 'current' : ''}">
-          <button class="circle" data-act="tog" data-id="${it.id}" aria-label="${it.done ? 'Ångra' : 'Klar'}: ${it.label}" aria-pressed="${it.done}" ${readOnly ? 'disabled' : ''}>${icon('check', 18)}</button>
-          <div class="grow"><div class="label">${it.label}</div>
-            <input type="text" class="note" data-id="${it.id}" placeholder="Anteckning" maxlength="1000" value="${it.note}" ${readOnly ? 'disabled' : ''} style="margin-top:6px;min-height:36px;padding:6px 10px"></div></div>`)}</div>
-      ${readOnly ? '' : html`<div class="row wrap"><button class="btn primary big" data-act="next">${cur === null ? 'Alla punkter klara' : 'Klar - nästa punkt'}</button>
-        <button class="btn big" data-act="finish" ${p.complete ? '' : 'disabled'}>Avsluta besiktningen</button></div>`}
+        <div class="muted">Maskinen togs in ${fmtDateTime(insp.created_at)}${insp.started_by_name ? ' av ' + insp.started_by_name : ''}${finished && insp.completed_at ? ' · klar ' + fmtDateTime(insp.completed_at) : ''}</div></div>
+        <span class="badge ${finished ? 'ok' : paused ? 'service' : ''}">${INSP_STATUS[insp.status] || insp.status}</span></div>
+      ${paused ? html`<div class="banner">${icon('pause', 16)} Besiktningen är pausad${insp.paused_at ? ' sedan ' + fmtDateTime(insp.paused_at) : ''}. Återuppta den för att fortsätta signera punkter.</div>` : ''}
+      ${finished ? html`<div class="banner ok">${icon('lock', 16)} Besiktningen är avslutad och kan inte längre ändras.</div>` : ''}
+      ${service ? html`<div class="banner service">${icon('wrench', 16)} Service pågår sedan ${fmtDateTime(service.starts_at)}${service.title ? ' (' + service.title + ')' : ''}. <button class="btn text" data-act="svcend" style="height:28px;min-height:28px">Avsluta service</button></div>` : ''}
+      ${finished ? '' : html`<div class="row wrap" style="gap:8px">
+        ${running ? html`<button class="btn" data-act="pause">${icon('pause', 18)} Pausa</button>` : html`<button class="btn primary" data-act="resume">${icon('play', 18)} Återuppta</button>`}
+        ${service ? '' : html`<button class="btn" data-act="svc">${icon('wrench', 18)} Starta service</button>`}
+        <button class="btn" data-act="order">${icon('cart', 18)} Beställ del</button></div>`}
+      <div><div class="progress"><i style="width:${p.percent}%"></i></div><div class="muted" style="margin-top:6px">${p.done} av ${p.total} signerade${running ? ' · signera de punkter du hunnit med, resten kan vänta' : ''}</div></div>
+      <div class="card">${insp.items.map((it, idx) => { const ed = itemEditable(insp, it); return html`<div class="cl-item ${it.done ? 'done' : ''} ${idx === cur ? 'current' : ''}">
+          <button class="circle" data-act="tog" data-id="${it.id}" aria-label="${it.done ? 'Ångra' : 'Signera'}: ${it.label}" aria-pressed="${it.done}" ${ed ? '' : 'disabled'}>${icon('check', 18)}</button>
+          <div class="grow"><div class="label">${it.label}</div>${sigLine(it)}
+            <div class="row" style="gap:6px;margin-top:6px"><input type="text" class="note grow" data-id="${it.id}" placeholder="Anteckning" maxlength="1000" value="${it.note}" ${ed ? '' : 'disabled'} style="min-height:36px;padding:6px 10px">
+              <button class="icon-btn" data-act="itemorder" data-id="${it.id}" aria-label="Beställ del till: ${it.label}" title="Beställ del">${icon('cart', 20)}</button></div></div></div>`; })}</div>
+      ${parts.length ? html`<div class="card flat"><div class="row"><h3 class="grow">Delar för den här besiktningen</h3><button class="btn text" data-act="orders">Beställningslistan</button></div>
+        <div class="list">${parts.map((r) => html`<div><div class="grow"><b>${r.qty} ×</b> ${r.part_number ? r.part_number + ' ' : ''}${r.name}<div class="muted" style="font-size:12px">${r.requested_by_name || ''} ${fmtDateTime(r.created_at)}</div></div><span class="badge ${r.status === 'received' ? 'ok' : ''}">${PARTS_STATUS[r.status]}</span></div>`)}</div></div>` : ''}
+      ${running ? html`<div class="row wrap"><button class="btn primary big" data-act="next" ${cur === null ? 'disabled' : ''}>${cur === null ? 'Alla punkter signerade' : 'Signera nästa punkt'}</button>
+        <button class="btn big" data-act="finish" ${canFinish(insp.items) ? '' : 'disabled'}>Avsluta besiktningen</button></div>` : ''}
     </div>`,
     mount(root) {
       const guard = async (fn) => { try { await fn(); } catch (e) { toast(e.message, { error: true }); } finally { ctx.refresh(); } };
@@ -295,6 +317,13 @@ async function inspectionView(ctx, m, id) {
         tog: (el) => guard(() => api.inspections.setItem(el.dataset.id, { done: el.getAttribute('aria-pressed') !== 'true' })),
         next: () => guard(async () => { if (cur !== null) await api.inspections.setItem(insp.items[cur].id, { done: true }); }),
         finish: () => guard(() => api.inspections.complete(insp.id)),
+        pause: () => guard(() => api.inspections.setStatus(insp.id, 'paused')),
+        resume: () => guard(() => api.inspections.setStatus(insp.id, 'open')),
+        svc: async () => { if (await openStartService(ctx, { machine: m, inspection: insp })) ctx.refresh(); },
+        svcend: () => guard(() => endService(ctx, service)),
+        order: async () => { await openPartRequest(ctx, { machine: m, inspectionId: insp.id }); ctx.refresh(); },
+        itemorder: async (el) => { const it = insp.items.find((x) => x.id === el.dataset.id); await openPartRequest(ctx, { machine: m, inspectionId: insp.id, hint: it ? (it.note ? `${it.label} - ${it.note}` : it.label) : '' }); ctx.refresh(); },
+        orders: async () => { await openOrderDialog(ctx); ctx.refresh(); },
       });
       root.addEventListener('change', async (e) => {
         const n = e.target.closest('.note'); if (!n) return;
