@@ -15,7 +15,7 @@
 // Secrets (supabase secrets set ...):  ALLOWED_ORIGINS, THROTTLE_SALT, CHALLENGE_SECRET, SITE_URL, plus the mail secrets (see _shared/mail.js).
 // SUPABASE_URL and the project keys are provided by Supabase to every function automatically (_shared/keys.js picks them).
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.117.3';
+import { createClient } from 'npm:@supabase/supabase-js@2.117.3';
 import { corsHeaders, json } from '../_shared/cors.js';
 import { projectKeys } from '../_shared/keys.js';
 import { decide, POLICY } from '../_shared/lockout.js';
@@ -98,7 +98,7 @@ Deno.serve(async (req) => {
       const link = data?.properties?.action_link;
       if (link) {
         try {
-          await sendMail({ to: email, subject: 'Återställ ditt lösenord', text: `Hej!\n\nKlicka på länken för att välja ett nytt lösenord:\n${link}\n\nOm du inte har begärt detta kan du bortse från mejlet.\n` });
+          await sendMail({ to: email, subject: 'Återställ ditt lösenord', text: `Hej!\n\nKlicka på länken för att välja ett nytt lösenord:\n${link}\n\nOm du inte har begärt detta kan du bortse från mejlet.\nVi ber dig aldrig att skicka ditt lösenord till någon.\n` });
         } catch { /* mail trouble must not reveal anything to the caller */ }
       }
       await audit('password_reset.requested', { email_hash: emailKey.slice(2) });

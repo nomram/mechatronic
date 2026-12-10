@@ -4,7 +4,7 @@
 import { html, raw, delegate, $, $$ } from '../util.js';
 import { icon } from '../ui.js';
 import { openEventDialog } from './event-dialog.js';
-import { monthGrid, weekDays, monthName, normalizeRange, eventOnDay, todayStockholm, stockholmToIso, isoToStockholm, prettyDate } from '../../modules/calendar-range.js';
+import { monthGrid, weekDays, monthName, normalizeRange, eventOnDay, formatRange, todayStockholm, stockholmToIso, isoToStockholm, prettyDate } from '../../modules/calendar-range.js';
 import { addDays, dayInfo, isoWeek } from '../../modules/holidays-se.js';
 import { layoutWeek } from '../../modules/calendar-layout.js';
 import { weekEnd } from '../../modules/range-pick.js';
@@ -88,7 +88,7 @@ export async function render(ctx) {
         <label class="field" style="min-width:170px"><span class="sr">Maskin</span><select id="mf"><option value="">Alla maskiner</option>${machines.map((m) => html`<option value="${m.id}" ${m.id === state.machine ? 'selected' : ''}>${m.number}</option>`)}</select></label>
         <div class="seg"><button data-act="view" data-v="month" aria-pressed="${state.view === 'month'}">Månad</button><button data-act="view" data-v="week" aria-pressed="${state.view === 'week'}">Vecka</button></div>
       </div>
-      <div class="legend"><span><i style="background:var(--rental)"></i>Uthyrning</span><span><i style="background:var(--service)"></i>Service</span><span><i style="background:var(--reserved)"></i>Reserverad</span><span style="color:var(--danger)"><i style="background:var(--danger)"></i>Röd dag / helgdag</span><span>Dra över dagar eller timmar för att boka · klicka på ett veckonummer för hela veckan</span></div>
+      <div class="legend"><span><i style="background:var(--rental)"></i>Uthyrning</span><span><i style="background:var(--service)"></i>Service</span><span><i class="striped"></i>Reserverad (randig)</span><span style="color:var(--danger)"><i style="background:var(--danger)"></i>Röd dag / helgdag</span><span>Dra över dagar eller timmar för att boka · klicka på ett veckonummer för hela veckan</span></div>
       ${state.view === 'month' ? monthHtml : weekHtml}
       <button class="fab" data-act="new">${icon('add')} Ny bokning</button>
     </div>`,
@@ -121,7 +121,8 @@ export async function render(ctx) {
           if (!bar) { bar = document.createElement('div'); bar.className = 'selbar'; root.appendChild(bar); }
           const wl = isoWeek(tapSel.start) === isoWeek(tapSel.end) ? isoWeek(tapSel.start) : `${isoWeek(tapSel.start)}-${isoWeek(tapSel.end)}`;
           const label = tapSel.weeks ? `v. ${wl} · ${prettyDate(tapSel.start)} - ${prettyDate(tapSel.end)}` : tapSel.start === tapSel.end ? prettyDate(tapSel.start) : `${prettyDate(tapSel.start)} - ${prettyDate(tapSel.end)}`;
-          bar.innerHTML = `<span class="grow">${label}</span><button class="btn text" data-bar="cancel">Avbryt</button><button class="btn primary" data-bar="book">Boka</button>`;
+          const booked = tapSel.start === tapSel.end ? evs.filter((e) => !e.cancelled_at && eventOnDay(e, tapSel.start)) : [];
+          bar.innerHTML = html`${booked.length ? html`<div class="daylist">${booked.map((e) => html`<button type="button" data-act="ev" data-id="${e.id}"><b>${e.machine_number}</b> ${KIND[e.kind]}${e.title ? ' · ' + e.title : ''}<span class="muted">${formatRange(e)}</span></button>`)}</div>` : ''}<span class="grow">${label}</span><button class="btn text" data-bar="cancel">Avbryt</button><button class="btn primary" data-bar="book">Boka</button>`.__raw;
         };
         grid.addEventListener('pointerdown', (e) => {
           if (e.pointerType === 'touch' || e.target.closest('.ev')) return;

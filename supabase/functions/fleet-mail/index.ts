@@ -7,7 +7,7 @@
 //
 // Secrets: ALLOWED_ORIGINS, THROTTLE_SALT, FUNCTION_URL (this function's public URL), SITE_URL + the mail secrets (_shared/mail.js).
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.117.3';
+import { createClient } from 'npm:@supabase/supabase-js@2.117.3';
 import { corsHeaders, json } from '../_shared/cors.js';
 import { projectKeys } from '../_shared/keys.js';
 import { countryFrom, clientIp, hashIp, isCountryAllowed, normalizeCountries, DEFAULT_ALLOWED } from '../_shared/geo.js';

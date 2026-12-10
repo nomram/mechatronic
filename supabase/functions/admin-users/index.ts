@@ -10,7 +10,7 @@
 // and the database's own rules (no self-change, never the last admin) still apply. Public sign-up must stay switched OFF in
 // Supabase Auth: accounts only come from here.
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.117.3';
+import { createClient } from 'npm:@supabase/supabase-js@2.117.3';
 import { corsHeaders, json } from '../_shared/cors.js';
 import { projectKeys } from '../_shared/keys.js';
 import { countryFrom, isCountryAllowed, normalizeCountries, DEFAULT_ALLOWED } from '../_shared/geo.js';
@@ -46,7 +46,7 @@ Deno.serve(async (req) => {
   const mailReset = async (email: string, why: string) => {
     const { data, error } = await service.auth.admin.generateLink({ type: 'recovery', email, options: { redirectTo: `${env('SITE_URL')}/reset.html` } });
     if (error || !data?.properties?.action_link) throw new Error('could not create the link');
-    await sendMail({ to: email, subject: why, text: `Hej!\n\n${why}. Klicka på länken för att välja ditt lösenord:\n${data.properties.action_link}\n\nLänken fungerar en gång och löper ut efter en stund.\n` });
+    await sendMail({ to: email, subject: why, text: `Hej!\n\n${why}. Klicka på länken för att välja ditt lösenord:\n${data.properties.action_link}\n\nLänken fungerar en gång och löper ut efter en stund.\nVi ber dig aldrig att skicka ditt lösenord till någon.\n` });
   };
 
   try {

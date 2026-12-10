@@ -1,5 +1,6 @@
 // Login: e-post + lösenord, "kom ihåg mig", drag-to-verify after failed attempts, password reset.
 import { html, raw, delegate, $, formField } from '../util.js';
+import { armIdleLock } from '../idle-lock.js';
 import { icon, openDialog, toast } from '../ui.js';
 import { sliderHtml, mountSlider } from '../slider.js';
 
@@ -19,12 +20,14 @@ export async function render(ctx) {
         <div style="text-align:center"><span class="logo lg" aria-hidden="true">M</span>
         <h1 style="margin-top:14px;font-size:22px">Logga in</h1><div class="muted">${ctx.config.appName}</div></div>
         ${api.mode === 'local' ? html`<div class="banner">${api.label}<br>Demokonton: <b>admin@demo.local</b> eller <b>mekaniker@demo.local</b>, lösenord <b>demo</b>.</div>` : ''}
+        ${sessionStorage.getItem('mp_idled') ? html`<div class="banner">Du loggades ut efter 10 minuter utan aktivitet.</div>` : ''}
         <div id="msg" class="banner err hidden" role="alert"></div>
         <form id="f" class="stack" style="gap:14px" autocomplete="on" novalidate>
           <label class="field"><span>E-post</span><input type="email" name="email" autocomplete="username" inputmode="email" required autofocus></label>
           <label class="field"><span>Lösenord</span><input type="password" name="password" autocomplete="current-password" required></label>
           <div id="sliderBox" class="hidden">${sliderHtml()}</div>
-          <label class="check"><input type="checkbox" name="remember"> Kom ihåg mig på den här enheten</label>
+          <label class="check"><input type="checkbox" name="remember"> Kom ihåg mig (min egen telefon eller dator)</label>
+          <div class="muted small">Delad surfplatta? Kryssa inte i: du loggas ut efter 10 minuter utan aktivitet.</div>
           <button class="btn primary big block" type="submit" id="go">Logga in</button>
         </form>
         <button class="btn text block" data-act="forgot">Glömt lösenordet?</button>
@@ -72,6 +75,7 @@ export async function render(ctx) {
         try {
           const u = await api.auth.login({ email: f.email.trim(), password: f.password, remember: f.remember, challenge, trace: slider.trace() });
           form.elements.password.value = '';
+          armIdleLock(!f.remember); sessionStorage.removeItem('mp_idled');
           const back = sessionStorage.getItem('mp_return'); sessionStorage.removeItem('mp_return');
           ctx.go(u.role === 'pending' ? '#/login' : (back && back.startsWith('#/') ? back : '#/'));
         } catch (err) {

@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { writeSetupFiles, pagesAddress, projectRef, renderSecrets, FUNCTIONS } from '../setup-files.mjs';
 import { checkSetup } from '../check-setup.mjs';
+import { idleExpired, LIMIT_MS } from '../../js/idle-lock.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'mp-setup-'));
 const value = (env, name) => new RegExp(`^${name}=(.*)$`, 'm').exec(env)[1];
@@ -85,4 +86,10 @@ test('a secret key or a foreign address is refused before anything is sent', asy
   await assert.rejects(checkSetup({ ...args, key: 'sb_secret_abcdefghij1234567890', fetchImpl }), /PUBLIC/);
   await assert.rejects(checkSetup({ ...args, url: 'https://evil.example.com', fetchImpl }), /supabase\.co/);
   assert.equal(sent, 0);
+});
+
+test('a shared-device login times out after 10 idle minutes, a remembered one never', () => {
+  assert.equal(idleExpired(null, 1e12), false);
+  assert.equal(idleExpired('1000000', 1000000 + LIMIT_MS - 1), false);
+  assert.equal(idleExpired('1000000', 1000000 + LIMIT_MS), true);
 });

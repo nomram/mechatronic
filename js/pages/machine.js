@@ -355,6 +355,11 @@ async function inspectionView(ctx, m, id) {
     mount(root) {
       const guard = async (fn) => { try { await fn(); } catch (e) { toast(e.message, { error: true }); } finally { ctx.refresh(); } };
       const field = (itemId) => document.querySelector(`.note[data-id="${itemId}"]`);
+      // signing is one tap, so taking it back is one tap too
+      const sign = (it, result) => guard(async () => {
+        await api.inspections.setItem(it.id, { done: true, result });
+        toast(`${RESULT_LABEL[result]}: ${it.label.length > 40 ? it.label.slice(0, 39) + '…' : it.label}`, { ms: 6000, action: 'Ångra', onAction: () => guard(() => api.inspections.setItem(it.id, { done: false })) });
+      });
       const mark = (itemId, on) => { const f = field(itemId); if (f) f.closest('.cl-item').querySelector('.unsaved').classList.toggle('hidden', !on); };
       const saveNote = async (itemId, text) => {
         setDraft(key(itemId), text);
@@ -382,17 +387,17 @@ async function inspectionView(ctx, m, id) {
       };
 
       delegate(root, {
-        tog: (el) => guard(() => api.inspections.setItem(el.dataset.id, { done: el.getAttribute('aria-pressed') !== 'true' })),
+        tog: (el) => (el.getAttribute('aria-pressed') === 'true' ? guard(() => api.inspections.setItem(el.dataset.id, { done: false })) : sign(item(el), 'ok')),
         find: async (el) => {
           const it = item(el); const k = el.dataset.r;
           if (resultOf(it) === k) return guard(() => api.inspections.setItem(it.id, { done: false }));
-          if (k === 'na') return guard(() => api.inspections.setItem(it.id, { done: true, result: 'na' }));
+          if (k === 'na') return sign(it, 'na');
           if (await reportFault(it)) ctx.refresh();
         },
         next: () => {
           if (cur === null || Date.now() - lastNext < 1500) return;
           lastNext = Date.now();
-          guard(() => api.inspections.setItem(insp.items[cur].id, { done: true, result: 'ok' }));
+          sign(insp.items[cur], 'ok');
         },
         savenote: async (el) => saveNote(el.dataset.id, field(el.dataset.id).value),
         finish: () => guard(() => finishInspection(ctx, { machine: m, id: insp.id })),
@@ -422,7 +427,7 @@ async function labelTab(ctx, m) {
   return {
     html: html`<div class="stack"><div class="row no-print"><a class="icon-btn" href="#/m/${encodeURIComponent(m.number)}" aria-label="Tillbaka">${icon('back')}</a><h2 class="grow">QR-etikett</h2><button class="btn primary" data-act="print">${icon('print', 18)} Skriv ut</button></div>
       <div class="label-sheet"><div id="qr" style="padding:12px;background:#fff;border-radius:12px"></div><div class="num">${m.number}</div><div class="muted" style="font-size:18px">${m.model ? m.model.name : m.model_code}${m.serial ? ' · ' + m.serial : ''}</div>
-      <div class="muted no-print" style="word-break:break-all;max-width:420px;margin-top:8px">${url}</div></div></div>`,
+      <div class="label-url">${url}</div></div></div>`,
     mount(root) {
       try { if (window.QRCode) new window.QRCode($('#qr', root), { text: url, width: 280, height: 280, correctLevel: window.QRCode.CorrectLevel.M }); } catch { /* shows the number and link anyway */ }
       delegate(root, { print: () => window.print() });

@@ -101,6 +101,15 @@ Then, in the app, signed in as yourself:
 - [ ] Add one real machine, print its QR label, scan it with a phone that is not signed in, then sign in: you should land on that machine.
 - [ ] **Loggar > Granskningslogg > Verifiera kedjan** says the chain is whole.
 
+### Before you invite the others
+
+Tell them, in person:
+
+- The invitation comes from the app's Gmail address. Say so beforehand, so nobody learns to click unexpected password links.
+- Log in from the app on your home screen and scan machines with **Skanna** inside it. Never type your password on a page a sticker led you to.
+- On a shared tablet, do not tick *Kom ihåg mig*, and use *Byt användare* when you hand it over. Your name goes on what you sign.
+- What is recorded about you: your name and e-mail on what you sign, change and log in to, in a log that cannot be edited.
+
 ## 7. Backup to a second provider
 
 1. Create a free [Nhost](https://nhost.io) project (or any other Postgres database) and copy its connection string.
@@ -114,6 +123,12 @@ Then, in the app, signed in as yourself:
 - Check the 120 service tasks against the manual pages and tap **Verifiera** on each (they are an unverified AI extract).
 - Upload the real manuals: **Admin > Modeller > Ladda upp manual (PDF)**.
 - Shared AI key: **Admin > AI** (a free Groq key). The offline model is separate: see `ml/README.md`.
+
+## Keep it healthy
+
+- [ ] Add a second person who watches the repository (**Watch > All activity**), so the alarm issues do not depend on you alone.
+- [ ] Twice a year: restore the backup into a spare database and look at it. There is no restore script yet, so book time the first time.
+- [ ] Once a year, and when someone with access leaves: change the Gmail app password, the Groq key and the backup role's password.
 
 ## If something goes wrong
 

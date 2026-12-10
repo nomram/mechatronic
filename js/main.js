@@ -1,6 +1,7 @@
 // Boot, shell (top bar, navigation) and hash router. Pages are loaded on demand and each exports
 //   render(ctx) -> html`` | { html, mount(root) }      (async allowed)
 // ctx = { api, user, parts (route segments), query, go(hash), refresh(), toast }.
+import { watchIdle } from './idle-lock.js';
 import { html, raw, asHtml, delegate, esc, $ } from './util.js';
 import { icon, toast, openDialog, closeAllDialogs, dialogsSettled } from './ui.js';
 import { looseMachineNumber, compactNumber } from '../modules/machine-number.js';
@@ -213,6 +214,13 @@ async function boot() {
     logger.warn('Land inte tillåtet:', geo.country);
     return;
   }
+  // a shared tablet: signed out after 10 idle minutes (js/idle-lock.js); a reload also closes anything left open
+  const expired = watchIdle(async () => {
+    sessionStorage.setItem('mp_return', location.hash); sessionStorage.setItem('mp_idled', '1');
+    try { await api.auth.logout(); } catch (e) { logger.warn('Utloggningen misslyckades:', e && e.message); }
+    history.replaceState(null, '', '#/login'); location.reload();
+  });
+  if (expired) return;
   window.addEventListener('hashchange', route);
   // installable + offline-capable (https or localhost only); a failed registration just means no offline copy
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {

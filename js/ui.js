@@ -69,11 +69,18 @@ export const icon = (name, size = 24) => {
 
 // ---------- toasts ----------
 let toastHost;
-export function toast(msg, { error = false, ms = 3800 } = {}) {
+export function toast(msg, { error = false, ms = 3800, action = '', onAction = null } = {}) {
   if (!toastHost) { toastHost = document.createElement('div'); toastHost.className = 'toasts'; toastHost.setAttribute('role', 'status'); toastHost.setAttribute('aria-live', 'polite'); document.body.appendChild(toastHost); }
   const el = document.createElement('div');
   el.className = 'toast' + (error ? ' err' : '');
   el.textContent = msg;                                 // textContent: a message is never parsed as HTML
+  if (action) {
+    toastHost.querySelectorAll('.toast.undo').forEach((t) => t.remove());     // only the latest thing can be undone from here
+    el.classList.add('undo');
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = action;
+    b.addEventListener('click', () => { el.remove(); onAction(); });
+    el.appendChild(b);
+  }
   toastHost.appendChild(el);
   setTimeout(() => el.remove(), ms);
 }

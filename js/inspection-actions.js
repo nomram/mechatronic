@@ -186,9 +186,11 @@ export async function openPartRequest(ctx, { machine, inspectionId = null, hint 
 export async function openOrderDialog(ctx) {
   const { api } = ctx; let changed = false;
   let list = []; let info = { order_email: '', order_company: '' }; let preview = null;
+  const leaving = new Map();   // removed a moment ago: id -> timer. Nothing is sent until the "Ångra" time is over.
+  let box = null;
   const load = async () => { [list, info] = await Promise.all([api.parts.list({ status: ['requested', 'ordered'] }), api.settings.orderInfo().catch(() => info)]); };
   await load();
-  const row = (r) => html`<div><div class="grow"><b>${r.qty} ×</b> ${r.part_number ? html`<b>${r.part_number}</b> ` : ''}${r.name} <span class="muted">· ${r.machine_number}</span>
+  const row = (r) => leaving.has(r.id) ? html`<div><div class="grow muted">Tar bort ${r.qty} × ${r.name}</div><button class="btn" data-act="undo" data-id="${r.id}">Ångra</button></div>` : html`<div><div class="grow"><b>${r.qty} ×</b> ${r.part_number ? html`<b>${r.part_number}</b> ` : ''}${r.name} <span class="muted">· ${r.machine_number}</span>
       <div class="muted" style="font-size:12px">${r.requested_by_name || ''} ${fmtDateTime(r.created_at)}${r.note ? ' · ' + r.note : ''}</div></div>
     ${r.status === 'requested' ? html`<button class="btn" data-act="st" data-id="${r.id}" data-s="ordered">Beställd</button>` : html`<button class="btn" data-act="st" data-id="${r.id}" data-s="received">Mottagen</button>`}
     <button class="icon-btn" data-act="st" data-id="${r.id}" data-s="cancelled" aria-label="Ta bort ${r.name}" title="Ta bort">${icon('close', 18)}</button></div>`;
@@ -209,17 +211,27 @@ export async function openOrderDialog(ctx) {
         ${want.length ? html`<div class="row" style="margin-top:8px"><button class="btn primary big" data-act="order">${icon('cart', 20)} Skicka beställning (${want.length})</button></div>` : ''}</div>
       ${ord.length ? html`<div><h3>Beställda - väntar på leverans <span class="muted">${ord.length}</span></h3><div class="list">${ord.map(row)}</div></div>` : ''}</div>`;
   };
-  const draw = (dlg) => { dlg.querySelector('#ol').innerHTML = view().__raw; };
+  const draw = (dlg) => { box = dlg; dlg.querySelector('#ol').innerHTML = view().__raw; };
+  const remove = async (id) => {
+    if (!leaving.has(id)) return;
+    clearTimeout(leaving.get(id));
+    try { await api.parts.setStatus(id, 'cancelled'); changed = true; await load(); } catch (err) { toast(err.message, { error: true }); }
+    leaving.delete(id);
+    if (box && box.isConnected) draw(box);
+  };
+  const removeAll = async () => { for (const id of [...leaving.keys()]) await remove(id); };
   await openDialog({
     wide: true,
     body: html`<div class="row"><h2 class="grow">${icon('cart', 22)} Beställningar</h2><button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div><div id="ol"></div>`,
     on: {
       st: async (el, e, c) => {
-        const { id, s } = el.dataset; const r = list.find((x) => x.id === id);
-        if (s === 'cancelled' && !await confirmDialog({ title: 'Ta bort från listan?', text: r ? `${r.qty} × ${r.name} till ${r.machine_number}${r.requested_by_name ? ', tillagd av ' + r.requested_by_name : ''}.` : '', ok: 'Ta bort', cancel: 'Behåll', danger: true })) return;
+        const { id, s } = el.dataset;
+        if (s === 'cancelled') { leaving.set(id, setTimeout(() => remove(id), 8000)); return draw(c.dlg); }
         try { await api.parts.setStatus(id, s); changed = true; await load(); draw(c.dlg); } catch (err) { toast(err.message, { error: true }); }
       },
-      order: (el, e, c) => {
+      undo: (el, e, c) => { clearTimeout(leaving.get(el.dataset.id)); leaving.delete(el.dataset.id); draw(c.dlg); },
+      order: async (el, e, c) => {
+        await removeAll();
         const want = list.filter((r) => r.status === 'requested');
         preview = buildOrder({ company: info.order_company, requests: want, signer: (ctx.user && ctx.user.display_name) || '' }); draw(c.dlg);
       },
@@ -233,6 +245,7 @@ export async function openOrderDialog(ctx) {
     },
     onOpen: (dlg) => draw(dlg),
   });
+  await removeAll();               // closing the list does not bring a removed part back
   return changed;
 }
 export { REQ_STATUS, validEmail };

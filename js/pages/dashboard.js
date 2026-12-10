@@ -76,8 +76,8 @@ export async function render(ctx) {
       <a class="grow plain" href="${link(i)}"><div><b>${num(i.machine_id)}</b> ${mm ? mm.name || mm.model_name || '' : ''} <span class="badge ${i.status === 'paused' ? 'service' : ''}">${INSP_STATUS[i.status]}</span>${i.faults ? html` <span class="badge danger">${i.faults} fel</span>` : ''}</div>
         <div class="muted small">Mottagen ${fmtDateTime(i.created_at)}${i.started_by_name ? ' av ' + i.started_by_name : ''} · ${i.done}/${i.total} signerade${i.notes ? ' · ' + i.notes + ' anteckn.' : ''}</div>
         <div class="progress"><i style="width:${pct}%"></i></div></a>
-      <div class="actions">${i.status === 'paused' ? html`<button class="icon-btn" data-act="bd-resume" data-id="${i.id}" aria-label="Återuppta" title="Återuppta">${icon('play', 18)}</button>` : html`<button class="icon-btn" data-act="bd-pause" data-id="${i.id}" aria-label="Pausa" title="Pausa">${icon('pause', 18)}</button>`}
-        <button class="icon-btn" data-act="bd-svc" data-id="${i.id}" aria-label="Starta service" title="Starta service">${icon('wrench', 18)}</button></div></div>`;
+      <div class="actions">${i.status === 'paused' ? html`<button class="btn text sm bd-act" data-act="bd-resume" data-id="${i.id}" aria-label="Återuppta" title="Återuppta">${icon('play', 18)}<span>Återuppta</span></button>` : html`<button class="btn text sm bd-act" data-act="bd-pause" data-id="${i.id}" aria-label="Pausa" title="Pausa">${icon('pause', 18)}<span>Pausa</span></button>`}
+        <button class="btn text sm bd-act" data-act="bd-svc" data-id="${i.id}" aria-label="Starta service" title="Starta service">${icon('wrench', 18)}<span>Service</span></button></div></div>`;
   };
 
   const queue = html`<section class="panel">

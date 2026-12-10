@@ -636,3 +636,22 @@ body.pdf-focus .nav, body.pdf-focus .topbar, body.pdf-focus .fab, body.pdf-focus
 .bd-row .progress { height: 4px; margin-top: 6px; max-width: 280px; }
 .bd-row .actions { display: flex; flex: none; }
 @media (max-width: 600px) { .bd-row .actions { flex-direction: column; } }
+
+/* undo in a toast */
+.toast.undo button { margin: -6px -8px -6px 6px; padding: 8px 12px; min-height: 40px; border: 0; border-radius: 8px; background: rgba(255,255,255,.14); color: #fff; font: inherit; font-weight: 650; cursor: pointer; white-space: nowrap; }
+.toast.undo { width: auto; }
+/* reserved is striped as well as coloured: blue and purple look alike to many */
+.month .ev.reserved, .ev.reserved { background-image: repeating-linear-gradient(135deg, transparent 0 4px, rgba(128,128,128,.42) 4px 7px); }
+.legend i.striped { background: repeating-linear-gradient(135deg, var(--reserved) 0 3px, transparent 3px 5px); border: 1px solid var(--reserved); box-sizing: border-box; }
+/* the tapped day's bookings */
+.selbar { flex-wrap: wrap; }
+.selbar .daylist { flex-basis: 100%; display: flex; flex-direction: column; max-height: 34dvh; overflow-y: auto; border-bottom: 1px solid var(--border); margin-bottom: 4px; }
+.selbar .daylist button { display: block; text-align: left; background: none; border: 0; padding: 9px 4px; min-height: 44px; font: inherit; color: var(--text); cursor: pointer; }
+.selbar .daylist button span { display: block; font-size: 12.5px; }
+/* incoming queue actions */
+.bd-row .actions { gap: 2px; }
+.bd-act { min-height: 40px; justify-content: flex-start; }
+@media (max-width: 600px) { .bd-act { width: 44px; padding: 0; justify-content: center; } .bd-act span { display: none; } }
+/* the address under the QR code, printed too */
+.label-url { margin-top: 10px; max-width: 420px; word-break: break-all; text-align: center; font-size: 14px; color: var(--muted); }
+@media print { .label-url { color: #000; font-size: 11pt; } }
