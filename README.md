@@ -20,7 +20,7 @@ With `js/config.js` left empty the app runs in **demo mode**: everything is stor
 | **Public QR page** (`#/m/IC325-1`, no login) | Name, model, free / rented + **days remaining**, manual link, **Förläng hyran** (prefilled mail, SMS or call), call/SMS/mail the contact, share, subscribe to updates. Never shows repair history, notes, serial or order numbers. |
 | **Mechanic view** (QR scan while logged in) | Name, type, serial, order number, notes, assigned mechanic (default: everyone), availability tab, history, service-due list from the manual, inspections. |
 | **Machine numbers** | Model code + running number (`IC325-1`, `IC325-2`, `IC650-710-3`). Never reused, even for archived machines. |
-| **Inspections** | Two seeded templates (*Inkommande besiktning*, *Före utlämning*), circular tick-boxes, notes, "Klar / nästa punkt". Editable for **24 h, then locked** (enforced by the database). |
+| **Inspections** | Two seeded templates (*Inkommande besiktning*, *Före utlämning*), a finding per point (OK / Fel / Ej aktuell), notes. A signed point locks after **24 h**, a finished inspection for good (enforced by the database). |
 | **Calendar** | Month and week view, drag to select days/hours, exact date+time dialog, Swedish red days and eves computed offline, cancel instead of delete. |
 | **Catalogue** | CSV import from the stock app (admins), exact search first (`714.842` = `714 842` = `714842`), similar next, **Menade du…?** |
 | **Admin** | Invite users, set roles, disable, send password-reset links, models (+ manual URL), workshops, contact / country list / SMS gateways, mail to subscribers. |
@@ -33,19 +33,16 @@ With `js/config.js` left empty the app runs in **demo mode**: everything is stor
 
 Roles: **customer** = no account (public page only) · **mechanic** = reads the fleet, writes service records, inspections, calendar, notes · **admin** = + machines, models, products, users, settings, reads the audit log. **Nobody** can edit or delete audit rows or service records.
 
-## Going live (once, in this order)
+## Going live
 
-1. **Create the Supabase project** (new, separate from any other app). In *Authentication*: turn **off** "Allow new users to sign up" (accounts come only from Admin > Bjud in); set the Site URL to your page's address.
-2. **SQL Editor:** run `supabase/schema.sql`, then `supabase/seed.sql`. Create your own user (Authentication > Users > Add user), then run `select public.bootstrap_first_admin('you@example.com');` (works exactly once). Run `supabase/schema_audit.sql` – every row should say `ok` (#14 stays a TODO until the manual-extract tasks are verified).
-3. **Gmail for outgoing mail:** a dedicated Google account with 2-step verification and an **app password**. Set the function secrets:
-   `supabase secrets set GMAIL_USER=… GMAIL_APP_PASSWORD=… MAIL_FROM_NAME=Maskinpark ALLOWED_ORIGINS=https://<your-pages-origin> SITE_URL=https://<your-pages-url> FUNCTION_URL=https://<ref>.supabase.co/functions/v1/fleet-mail THROTTLE_SALT=<random> CHALLENGE_SECRET=<random>`
-   then `supabase functions deploy login-gate admin-users fleet-mail` (config in `supabase/config.toml`).
-4. **Connect the app:** put the project URL and the **anon** key (public) in `js/config.js`. Never the service_role key.
-5. **GitHub Pages (deployed by Actions):** Settings > Pages > Source: **GitHub Actions**. Add repository **variables** `SUPABASE_URL` and `SUPABASE_ANON_KEY` (public values; the build refuses a service_role key and writes them into the published `js/config.js`, so nothing needs committing). The `pages` workflow publishes only what the browser needs. The site is then at `https://<user>.github.io/<repo>/` - set `ALLOWED_ORIGINS` to `https://<user>.github.io` and `SITE_URL` to the full address. (A project site cannot serve its own `robots.txt` - search engines read that only at the domain root - so non-indexing relies on the `noindex` meta tags and on the manuals being encrypted.)
-6. **Check the country filter once:** after deploy, open the site from your own network and confirm login works; if a login says "Åtkomst nekad" for you, Supabase's edge did not send a country header – tell the developer, the filter then needs another source (it fails *closed* for logins by design).
-7. **Backups (second vendor):** create an Nhost (or any Postgres) project; run `supabase/mirror_reader.sql` on Supabase (choose a password); add GitHub secrets `SOURCE_DATABASE_URL` (Supabase *pooler* string for `mirror_reader`) and `TARGET_DATABASE_URL`. The `mirror` workflow then copies nightly.
-8. **Anchoring:** nothing to configure beyond step 5 – the `anchor` workflow stamps the audit log's head on Bitcoin daily (OpenTimestamps; free; no coins).
-9. **Manuals → service tasks:** the 120 seeded service tasks are an **AI extract** of the HÄNY manuals (via Google's notebook tool) and are all *unverified*. A mechanic checks each against the page shown and taps *Verifiera*.
+**Follow [docs/SETUP.md](docs/SETUP.md)**: Supabase project, database, Gmail, the four server functions, GitHub Pages, backup. Two helpers do the fiddly parts:
+
+```
+npm run setup:files    # writes private/setup/: one-paste SQL, random server secrets, the backup role (never committed)
+npm run setup:check -- https://<ref>.supabase.co <publishable key>   # checks the finished setup from the outside
+```
+
+Notes: the app uses Supabase's **publishable** key (the older anon key works too) and the build refuses a secret or service_role key. The functions check their callers themselves (`supabase/config.toml`). A GitHub project site cannot serve its own `robots.txt` (search engines read it only at the domain root), so non-indexing relies on the `noindex` tags and on the manuals being encrypted.
 
 ## Manuals and the assistant
 
@@ -59,7 +56,7 @@ Roles: **customer** = no account (public page only) · **mechanic** = reads the 
 
 **The offline assistant (own model, optional).** `ml/` holds the pipeline that turns Qwen2.5-3B-Instruct into a WebLLM/MLC `q4f16_1` model (about 1.9 GB), uploads it to Cloudflare R2 (+ Hugging Face as fallback) and prints the `LLM_CONFIG` JSON; put that in a repository **variable** `LLM_CONFIG` and the Pages build wires it in (and adds the model hosts to the page's `connect-src`). On a device with WebGPU the assistant then downloads the model once (with progress), runs it in a Web Worker, and answers in Swedish from the retrieved manual passages with JSON tool calls (search manuals, search articles, machine status, open a page). It is the **default** engine; Groq is the backup (personal or shared key), and plain manual search is the floor. See `ml/README.md`. The scripts there have **not been run yet** (no Python/GPU on the development machine): run them in Colab or on a Linux box, and check the model's licence before publishing it.
 
-**Inspections, incoming machines and parts.** *Ta in maskin* (overview) starts the incoming inspection and records who took the machine in. Every point is **signed** by whoever ticks it - the database writes who and when, the client cannot forge it - and a signed point is set like concrete 24 hours after *its* signature (an unsigned point stays open for as long as the inspection runs, so tick what you have done and leave the rest). An inspection can be **paused** and resumed (nothing can be ticked while it is paused), and it can only be finished when every point is signed; a finished inspection never changes. The overview shows the **incoming machines like an order queue** (latest on top, tick them off when done), the **notes** written on inspection points (staff only - the public QR page never loads them) and the **parts to order**. From an inspection you can *Starta service* (a service booking starting today; the machine shows *På service* until you end it) and *Beställ del*: search the catalogue, set a number, tap. *Skicka beställning* builds one order e-mail from everything wanted (same part twice = one line) and opens it in your own mail program (supplier address: Admin > Inställningar) - the app sends nothing itself; mark the parts *Beställd* / *Mottagen* as they move on. This changes the old "locked 24 h after the inspection started" rule, because pausing made that unworkable - tell me if you want it back.
+**Inspections, incoming machines and parts.** *Ta in maskin* (overview) starts the incoming inspection and records who took the machine in; if the machine is booked as rented it asks whether to end the rental, and it shows as *Besiktas* (not free) until the inspection is finished. Each point gets a finding - **OK**, **Fel** (with a note saying what) or **Ej aktuell** - **signed** with who and when by the database, so the client cannot forge it. Only the signer or an administrator can change or undo it, and 24 hours after the signature it is set like concrete. The screen shows whom you are signing as, with *Byt användare* for a shared tablet. A machine has one running inspection of each type; one started by mistake is **cancelled with a reason** (kept in the history, not counted). It can be paused, is finished only when every point is signed, asks first, and offers to start a repair when something failed. Nothing is deleted: a wrong service entry is **corrected** by a new one that points at it, and an hour reading that looks wrong is questioned before it is saved. The overview shows the **incoming machines like an order queue**, the **notes** with who wrote them (staff only - the public QR page never loads them) and the **parts to order**. *Starta service* books service from today; *Beställ del* searches the catalogue; *Skicka beställning* opens one order e-mail in your own mail program. Booking a machine that is already booked, removing a part and finishing an inspection all ask first.
 
 ## Security design (layers, cheapest first)
 
@@ -85,8 +82,8 @@ Each audit row stores `hash = sha256(previous hash + row text)`. Change, remove 
 ## Development
 
 ```
-npm test              # modules, retrieval, manual crypto, shared server logic, mirror, site build (100+ tests)
-npm run test:schema   # the whole schema in an embedded Postgres: RLS, escalation, audit log, 24 h lock, secrets (94 checks)
+npm test              # modules, retrieval, manual crypto, shared server logic, mirror, site build (150+ tests)
+npm run test:schema   # the whole schema in an embedded Postgres: RLS, escalation, audit log, 24 h lock, secrets (124 checks)
 npm run test:audit    # supabase/schema_audit.sql on a fresh install
 node scripts/gen-seed.mjs   # regenerate supabase/seed.sql from modules/seed-service.js + modules/checklist.js
 ```

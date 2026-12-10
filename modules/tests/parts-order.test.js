@@ -33,7 +33,7 @@ test('a signed point locks 24 h after ITS signature; an open one never locks; on
   assert.equal(itemEditable({ status: 'open' }, signed(2), now), true); assert.equal(itemEditable({ status: 'paused' }, { done: false }, now), false);
   assert.equal(itemEditable({ status: 'done' }, { done: false }, now), false); assert.equal(itemEditable({ status: 'open' }, signed(30), now), false);
   assert.equal(signatureText({ done: true, done_by_name: 'Anna', done_at: '2026-12-10T08:05:00Z' }, () => '09:05'), 'Anna 09:05'); assert.equal(signatureText({ done: false }), '');
-  assert.deepEqual(STATUS_LABEL, { open: 'Pågår', paused: 'Pausad', done: 'Klar' }); assert.equal(REQ_STATUS.requested, 'Att beställa');
+  assert.deepEqual(STATUS_LABEL, { open: 'Pågår', paused: 'Pausad', done: 'Klar', cancelled: 'Avbruten' }); assert.equal(REQ_STATUS.requested, 'Att beställa');
 });
 
 test('the incoming board has the latest on top; an inspection can only be finished when every point is signed', () => {

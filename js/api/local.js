@@ -12,7 +12,7 @@ import { uid, clone, sleep } from '../util.js';
 import { cleanText } from '../../modules/sanitize.js';
 import { parseMachineNumber, nextMachineNumber, normalizeModelCode, isValidModelCode } from '../../modules/machine-number.js';
 import { availability, toApiShape } from '../../modules/availability.js';
-import { isLocked, itemLocked, DEFAULT_TEMPLATES } from '../../modules/checklist.js';
+import { isLocked, itemLocked, isLive, maySign, resultOf, DEFAULT_TEMPLATES } from '../../modules/checklist.js';
 import { nextLink, verifyChain, GENESIS } from '../../modules/hash-chain.js';
 import { searchProducts } from '../../modules/search.js';
 import { SERVICE_TEMPLATES, SEED_MODELS } from '../../modules/seed-service.js';
@@ -89,7 +89,8 @@ const nameOf = (id) => { const u = db.users.find((x) => x.id === id); return id 
 const pub = (u) => (u ? { id: u.id, email: u.email, display_name: u.display_name, role: u.role, active: u.active } : null);
 const eventsOf = (machineId) => db.events.filter((e) => e.machine_id === machineId && !e.cancelled_at);
 function avail(machineId) {
-  return toApiShape(availability(eventsOf(machineId), new Date()));
+  const inspecting = db.inspections.some((i) => i.machine_id === machineId && i.kind === 'incoming' && isLive(i));
+  return toApiShape(availability(eventsOf(machineId), new Date(), { inspecting }));
 }
 const contact = () => ({ name: db.settings.contact_name, phone: db.settings.contact_phone, email: db.settings.contact_email });
 
@@ -293,7 +294,11 @@ export function createLocalApi() {
       async addRecord(p) {
         needStaff();
         const task = cleanText(p.task, { max: 400 }); if (!task) throw new ApiError('invalid', 'Beskriv vad som gjordes.');
-        const r = { id: uid(), machine_id: p.machine_id, task_id: p.task_id || null, task, done_at: p.done_at || new Date().toISOString(), done_by: me.id, operating_hours: p.operating_hours ?? null, note: cleanText(p.note, { max: 2000, multiline: true }), corrects_id: null, created_at: new Date().toISOString() };
+        if (p.corrects_id) {
+          if (!db.records.some((x) => x.id === p.corrects_id && x.machine_id === p.machine_id)) throw new ApiError('invalid', 'En rättelse måste gälla en post på samma maskin.');
+          if (db.records.some((x) => x.corrects_id === p.corrects_id)) throw new ApiError('conflict', 'Posten är redan rättad.');
+        }
+        const r = { id: uid(), machine_id: p.machine_id, task_id: p.task_id || null, task, done_at: p.done_at || new Date().toISOString(), done_by: me.id, operating_hours: p.operating_hours ?? null, note: cleanText(p.note, { max: 2000, multiline: true }), corrects_id: p.corrects_id || null, created_at: new Date().toISOString() };
         db.records.push(r); await audit('insert', 'service_records', r.id, { new: r }); return clone(r);
       },
       async verify(id, on = true) { needStaff(); const t = db.tasks.find((x) => x.id === id); if (t) { t.verified = !!on; await audit('update', 'service_tasks', id, { changes: { verified: { to: !!on } } }); } },
@@ -319,14 +324,16 @@ export function createLocalApi() {
       async get(id) {
         needStaff();
         const i = db.inspections.find((x) => x.id === id); if (!i) return null;
-        return { ...clone(i), started_by_name: nameOf(i.started_by), items: clone(db.items.filter((x) => x.inspection_id === id).sort((a, b) => a.position - b.position)).map((x) => ({ ...x, done_by_name: nameOf(x.done_by) })) };
+        return { ...clone(i), started_by_name: nameOf(i.started_by), cancelled_by_name: nameOf(i.cancelled_by), items: clone(db.items.filter((x) => x.inspection_id === id).sort((a, b) => a.position - b.position)).map((x) => ({ ...x, done_by_name: nameOf(x.done_by), note_by_name: nameOf(x.note_by) })) };
       },
       async start(machineId, templateId) {
         needStaff();
         const t = db.templates.find((x) => x.id === templateId && !x.archived_at); if (!t) throw new ApiError('notfound', 'Mallen finns inte.');
+        const running = db.inspections.find((x) => x.machine_id === machineId && x.kind === t.kind && isLive(x));
+        if (running) return running.id;                        // already running: open that one instead of a duplicate
         const i = { id: uid(), machine_id: machineId, template_id: t.id, kind: t.kind, name: t.name, status: 'open', started_by: me.id, notes: '', created_at: new Date().toISOString(), completed_at: null, paused_at: null };
         db.inspections.push(i);
-        t.items.forEach((label, position) => db.items.push({ id: uid(), inspection_id: i.id, position, label, done: false, note: '', done_by: null, done_at: null }));
+        t.items.forEach((label, position) => db.items.push({ id: uid(), inspection_id: i.id, position, label, done: false, note: '', done_by: null, done_at: null, result: null, note_by: null, note_at: null }));
         await audit('insert', 'inspections', i.id, { new: i }); return i.id;
       },
       // the same rules as the database triggers in supabase/schema.sql: work only while the inspection runs; a signed point is concrete after 24 h
@@ -335,24 +342,43 @@ export function createLocalApi() {
         const it = db.items.find((x) => x.id === id); if (!it) throw new ApiError('notfound', 'Punkten finns inte.');
         const insp = db.inspections.find((x) => x.id === it.inspection_id);
         if (insp.status === 'done') throw new ApiError('locked_edit', 'Besiktningen är avslutad och kan inte ändras.');
+        if (insp.status === 'cancelled') throw new ApiError('locked_edit', 'Besiktningen är avbruten.');
         if (insp.status === 'paused') throw new ApiError('locked_edit', 'Besiktningen är pausad: återuppta den först.');
         if (itemLocked(it)) throw new ApiError('locked_edit', 'Punkten signerades för mer än 24 timmar sedan och är låst.');
-        if ('done' in patch) { const on = !!patch.done; if (on && !it.done) { it.done_by = me.id; it.done_at = new Date().toISOString(); } if (!on) { it.done_by = null; it.done_at = null; } it.done = on; }
-        if ('note' in patch) it.note = cleanText(patch.note, { max: 1000, multiline: true });
-        await audit('update', 'inspection_items', id, { changes: { done: { to: it.done }, note: { to: it.note } } });
+        const done = 'done' in patch ? !!patch.done : it.done;
+        const result = done ? patch.result || resultOf(it) || 'ok' : null;
+        if (done && !['ok', 'fault', 'na'].includes(result)) throw new ApiError('invalid', 'Okänt resultat.');
+        const resign = done !== it.done || result !== resultOf(it);
+        if (resign && !maySign(it, me)) throw new ApiError('locked_edit', 'Punkten är signerad av någon annan. Bara den personen eller en administratör kan ändra den.');
+        if (resign) { it.done = done; it.result = result; it.done_by = done ? me.id : null; it.done_at = done ? new Date().toISOString() : null; }
+        if ('note' in patch) {
+          const note = cleanText(patch.note, { max: 1000, multiline: true });
+          if (note !== it.note) { it.note = note; it.note_by = note ? me.id : null; it.note_at = note ? new Date().toISOString() : null; }
+        }
+        await audit('update', 'inspection_items', id, { changes: { done: { to: it.done }, result: { to: it.result }, note: { to: it.note } } });
       },
       async setStatus(id, status) {
         needStaff();
         const i = db.inspections.find((x) => x.id === id); if (!i) throw new ApiError('notfound', 'Besiktningen finns inte.');
-        if (i.status === 'done') throw new ApiError('locked_edit', 'Besiktningen är avslutad.');
+        if (!isLive(i)) throw new ApiError('locked_edit', i.status === 'done' ? 'Besiktningen är avslutad.' : 'Besiktningen är avbruten.');
         if (!['open', 'paused'].includes(status)) throw new ApiError('invalid', 'Okänd status.');
         i.status = status; i.paused_at = status === 'paused' ? (i.paused_at || new Date().toISOString()) : null;
         await audit('update', 'inspections', id, { changes: { status: { to: status } } });
       },
+      /** started by mistake: stays in the history with who and why, and no longer counts */
+      async cancel(id, reason) {
+        needStaff();
+        const i = db.inspections.find((x) => x.id === id); if (!i) throw new ApiError('notfound', 'Besiktningen finns inte.');
+        if (!isLive(i)) throw new ApiError('locked_edit', 'Bara en pågående besiktning kan avbrytas.');
+        const why = cleanText(reason, { max: 300 });
+        if (!why) throw new ApiError('invalid', 'Skriv varför besiktningen avbryts.');
+        Object.assign(i, { status: 'cancelled', cancel_reason: why, cancelled_by: me.id, cancelled_at: new Date().toISOString(), paused_at: null });
+        await audit('update', 'inspections', id, { changes: { status: { to: 'cancelled' }, cancel_reason: { to: why } } });
+      },
       async complete(id) {
         needStaff();
         const i = db.inspections.find((x) => x.id === id); if (!i) return;
-        if (i.status === 'done') throw new ApiError('locked_edit', 'Besiktningen är redan avslutad.');
+        if (!isLive(i)) throw new ApiError('locked_edit', i.status === 'done' ? 'Besiktningen är redan avslutad.' : 'Besiktningen är avbruten.');
         if (db.items.some((x) => x.inspection_id === id && !x.done)) throw new ApiError('locked_edit', 'Alla punkter måste vara signerade innan besiktningen avslutas.');
         i.status = 'done'; i.completed_at = new Date().toISOString(); i.paused_at = null; await audit('update', 'inspections', id, { changes: { status: { to: 'done' } } });
       },
@@ -360,14 +386,14 @@ export function createLocalApi() {
       async board() {
         needStaff();
         const day = new Date(); day.setHours(0, 0, 0, 0);
-        const rows = db.inspections.filter((i) => i.status !== 'done' || new Date(i.completed_at) >= day);
-        return clone(rows).map((i) => { const items = db.items.filter((x) => x.inspection_id === i.id); return { ...i, started_by_name: nameOf(i.started_by), total: items.length, done: items.filter((x) => x.done).length, notes: items.filter((x) => x.note).length }; });
+        const rows = db.inspections.filter((i) => isLive(i) || (i.status === 'done' && new Date(i.completed_at) >= day));
+        return clone(rows).map((i) => { const items = db.items.filter((x) => x.inspection_id === i.id); return { ...i, started_by_name: nameOf(i.started_by), total: items.length, done: items.filter((x) => x.done).length, notes: items.filter((x) => x.note).length, faults: items.filter((x) => resultOf(x) === 'fault').length }; });
       },
       /** notes written on points of running / paused inspections - they show on the overview, for staff only */
       async notes() {
         needStaff();
-        const live = new Map(db.inspections.filter((i) => i.status !== 'done').map((i) => [i.id, i]));
-        return clone(db.items.filter((x) => x.note && live.has(x.inspection_id))).map((x) => ({ id: x.id, inspection_id: x.inspection_id, machine_id: live.get(x.inspection_id).machine_id, label: x.label, note: x.note, by_name: nameOf(x.done_by || live.get(x.inspection_id).started_by), at: x.done_at || live.get(x.inspection_id).created_at }));
+        const live = new Map(db.inspections.filter(isLive).map((i) => [i.id, i]));
+        return clone(db.items.filter((x) => x.note && live.has(x.inspection_id))).map((x) => ({ id: x.id, inspection_id: x.inspection_id, machine_id: live.get(x.inspection_id).machine_id, label: x.label, note: x.note, by_name: nameOf(x.note_by), at: x.note_at, fault: resultOf(x) === 'fault' }));
       },
     },
 

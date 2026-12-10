@@ -2,7 +2,8 @@
 //   render(ctx) -> html`` | { html, mount(root) }      (async allowed)
 // ctx = { api, user, parts (route segments), query, go(hash), refresh(), toast }.
 import { html, raw, asHtml, delegate, esc, $ } from './util.js';
-import { icon, toast, openDialog, closeAllDialogs } from './ui.js';
+import { icon, toast, openDialog, closeAllDialogs, dialogsSettled } from './ui.js';
+import { looseMachineNumber, compactNumber } from '../modules/machine-number.js';
 import { applyTheme, watchSystemTheme, cycleTheme, getTheme } from './theme.js';
 import * as logger from './logger.js';
 import { createApi } from './api/index.js';
@@ -24,7 +25,7 @@ let navToken = 0;
 let currentCleanup = null;      // a page's mount() may return a function that stops its timers/listeners/workers
 let shownHash = null;           // the address on screen: a redraw of the same page keeps the scroll position and does not fade in again
 
-export const go = (hash) => { if (location.hash === hash) refresh(); else location.hash = hash; };
+export const go = (hash) => { dialogsSettled().then(() => { if (location.hash === hash) refresh(); else location.hash = hash; }); };
 export const refresh = () => route();
 
 function parseHash() {
@@ -50,8 +51,8 @@ async function route() {
   try {
     if (first === 'login') { page = await import('./pages/login.js'); shell = 'bare'; }
     else if (first === 'm' && parts[1]) {
-      if (isStaff()) page = await import('./pages/machine.js'); else { page = await import('./pages/public.js'); ctx.view = 'machine'; shell = 'public'; }
-    } else if (first === '' && !isStaff()) { page = await import('./pages/public.js'); ctx.view = 'landing'; shell = 'public'; }
+      if (isStaff()) page = await import('./pages/machine.js'); else { sessionStorage.setItem('mp_return', location.hash); page = await import('./pages/public.js'); ctx.view = 'machine'; shell = 'public'; }
+    } else if (first === '' && !isStaff()) { sessionStorage.removeItem('mp_return'); page = await import('./pages/public.js'); ctx.view = 'landing'; shell = 'public'; }
     else if (first === '' && isStaff()) { page = await import('./pages/dashboard.js'); }
     else if (first === 'manual' && parts[1]) { page = await import('./pages/manual.js'); shell = isStaff() ? 'staff' : 'public'; }
     else if (first === 'flotta') { page = await import('./pages/public.js'); ctx.view = 'fleet'; shell = 'public'; }
@@ -184,13 +185,20 @@ function wireShell() {
     const q = input.value.trim();
     if (!q) return close();
     if (!machines) { try { machines = await api.machines.list(); } catch { machines = []; } }
-    const ql = q.toLowerCase();
-    const hits = machines.filter((m) => `${m.number} ${m.name} ${m.serial} ${m.order_number}`.toLowerCase().includes(ql)).slice(0, 6);
+    const ql = q.toLowerCase(); const qn = compactNumber(q);
+    const hits = machines.filter((m) => `${m.number} ${m.name} ${m.serial} ${m.order_number}`.toLowerCase().includes(ql) || (qn.length > 2 && compactNumber(m.number).includes(qn))).slice(0, 6);
     box.innerHTML = asHtml(html`${hits.map((m) => html`<a href="#/m/${encodeURIComponent(m.number)}" data-close>${icon('machine', 20)}<span><b>${m.number}</b> <span class="muted">${m.name}</span></span></a>`)}
       <a href="#/katalog?q=${encodeURIComponent(q)}" data-close>${icon('search', 20)}<span>Sök artikel: <b>${q}</b></span></a>`);
     box.classList.remove('hidden');
   });
-  input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && input.value.trim()) { close(); go(`#/katalog?q=${encodeURIComponent(input.value.trim())}`); } if (e.key === 'Escape') close(); });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && input.value.trim()) {
+      close();
+      const n = looseMachineNumber(input.value); const hit = n && (machines || []).find((x) => x.number === n);      // a whole machine number opens the machine
+      go(hit ? `#/m/${encodeURIComponent(hit.number)}` : `#/katalog?q=${encodeURIComponent(input.value.trim())}`);
+    }
+    if (e.key === 'Escape') close();
+  });
   box.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) { close(); input.value = ''; } });
 }
 

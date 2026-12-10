@@ -2,7 +2,7 @@ name: pages
 
 # Publishes the site to GitHub Pages (Settings > Pages > Source: "GitHub Actions"). Only the files the browser needs are published
 # (scripts/build-site.mjs): never tests, SQL, scripts or secrets. The public Supabase values come from repository VARIABLES
-# (Settings > Secrets and variables > Actions > Variables): SUPABASE_URL and SUPABASE_ANON_KEY - the build refuses a service_role key.
+# (Settings > Secrets and variables > Actions > Variables): SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY - the build refuses a service_role key.
 # The daily anchor commits (anchors/) do not trigger a redeploy.
 
 on:
@@ -36,7 +36,7 @@ jobs:
       - name: Build the site
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY || vars.SUPABASE_ANON_KEY }}
           LLM_CONFIG: ${{ vars.LLM_CONFIG }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: node scripts/build-site.mjs _site

@@ -4,8 +4,10 @@
 //   * ask for parts (search the catalogue, tap, done) and send the order to the supplier.
 // Parts and orders: nothing is sent from the app itself - "Öppna e-post" opens the person's own mail program with the order filled in,
 // or the text is copied. The list of what is wanted / ordered / received lives in the database (parts_requests).
-import { html, delegate, debounce, fmtDateTime } from './util.js';
-import { icon, openDialog, toast } from './ui.js';
+import { html, debounce, fmtDate, fmtDateTime } from './util.js';
+import { icon, openDialog, confirmDialog, toast } from './ui.js';
+import { isLive, countResults, resultOf } from '../modules/checklist.js';
+import { compactNumber } from '../modules/machine-number.js';
 import { buildEventRange, todayStockholm, stockholmToIso } from '../modules/calendar-range.js';
 import { addDays } from '../modules/holidays-se.js';
 import { buildOrder, mailtoUrl, validEmail, REQ_STATUS } from '../modules/parts-order.js';
@@ -19,7 +21,7 @@ export async function takeInMachine(ctx) {
   const [machines, templates] = await Promise.all([api.machines.list(), api.inspections.templates()]);
   const template = templates.find((t) => t.kind === 'incoming') || templates[0];
   if (!template) { toast('Det finns ingen besiktningsmall.', { error: true }); return null; }
-  const live = new Set((await api.inspections.board().catch(() => [])).filter((i) => i.status !== 'done').map((i) => i.machine_id));
+  const live = new Set((await api.inspections.board().catch(() => [])).filter(isLive).map((i) => i.machine_id));
   const picked = await openDialog({
     body: html`<div class="row"><h2 class="grow">Ta in maskin</h2><button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div>
       <p class="muted" style="margin:0">Välj maskinen som kommit in. Besiktningen startas direkt och du står som den som tog in den.</p>
@@ -29,41 +31,86 @@ export async function takeInMachine(ctx) {
     onOpen: (dlg) => {
       const draw = () => {
         const q = dlg.querySelector('#mq').value.trim().toLowerCase();
-        const rows = machines.filter((m) => !m.archived_at && (!q || `${m.number} ${m.name} ${m.serial} ${m.model_name}`.toLowerCase().includes(q)));
+        const qn = compactNumber(q);
+        const rows = machines.filter((m) => !m.archived_at && (!q || `${m.number} ${m.name} ${m.serial} ${m.model_name}`.toLowerCase().includes(q) || (qn && compactNumber(m.number).includes(qn))));
         dlg.querySelector('#ml').innerHTML = rows.length ? rows.map((m) => `<button class="btn block" style="justify-content:flex-start;height:auto;min-height:48px;text-align:left" data-act="pick" data-id="${m.id}"><b>${esc(m.number)}</b>&nbsp;${esc(m.name || m.model_name || '')}${live.has(m.id) ? ' <span class="badge">besiktning pågår</span>' : ''}</button>`).join('') : '<div class="empty">Ingen maskin matchar.</div>';
       };
       dlg.querySelector('#mq').addEventListener('input', debounce(draw, 120)); draw();
     },
   });
   if (!picked) return null;
-  const m = machines.find((x) => x.id === picked);
-  const id = await api.inspections.start(m.id, template.id);
-  toast(`${m.number}: besiktning startad`);
-  await new Promise((r) => setTimeout(r, 120));          // let the closing dialog finish its history.back() first, or it would undo this navigation
-  ctx.go(`#/m/${enc(m.number)}/besiktning/${id}`);
+  return startInspection(ctx, machines.find((x) => x.id === picked), template);
+}
+
+/** Start an inspection (or open the one already running) and go to it. */
+export async function startInspection(ctx, machine, template) {
+  const { api } = ctx;
+  const running = (await api.inspections.list(machine.id)).find((i) => i.kind === template.kind && isLive(i));
+  const id = running ? running.id : await api.inspections.start(machine.id, template.id);
+  toast(running ? `${machine.number}: besiktningen pågår redan, öppnar den` : `${machine.number}: besiktning startad`);
+  if (!running && template.kind === 'incoming') {
+    const rental = await activeEvent(api, machine.id, 'rental');
+    if (rental && await confirmDialog({ title: `Är ${machine.number} återlämnad?`, text: `Den står som uthyrd till ${fmtDate(rental.ends_at)}. Avslutar du hyran visas den som under besiktning.`, ok: 'Ja, avsluta hyran', cancel: 'Nej, behåll' })) {
+      await api.events.update(rental.id, { ends_at: new Date().toISOString(), all_day: false });
+    }
+  }
+  ctx.go(`#/m/${enc(machine.number)}/besiktning/${id}`);
   return id;
+}
+
+/** Finish an inspection: say what was found, ask once, and offer service when something is broken. */
+export async function finishInspection(ctx, { machine, id }) {
+  const { api } = ctx;
+  const insp = await api.inspections.get(id);
+  const n = countResults(insp.items);
+  const found = [`${n.ok} OK`, n.fault ? `${n.fault} med fel` : '', n.na ? `${n.na} ej aktuella` : ''].filter(Boolean).join(', ');
+  if (!await confirmDialog({ title: `Avsluta besiktningen av ${machine.number}?`, text: `${found}. En avslutad besiktning kan inte ändras.`, ok: 'Avsluta', cancel: 'Inte än' })) return false;
+  await api.inspections.complete(id);
+  toast('Besiktningen är klar');
+  if (n.fault && !await activeEvent(api, machine.id, 'service')) {
+    await openStartService(ctx, { machine, title: 'Reparation', intro: 'Besiktningen hittade fel. Starta service så att maskinen inte visas som ledig.',
+      note: insp.items.filter((x) => resultOf(x) === 'fault').map((x) => (x.note ? `${x.label}: ${x.note}` : x.label)).join('\n') });
+  }
+  return true;
+}
+
+/** Cancel an inspection that should never have been started. @returns {Promise<boolean>} */
+export async function cancelInspection(ctx, { machine, inspection }) {
+  let cancelled = false;
+  await openDialog({
+    body: html`<h2>Avbryt besiktningen av ${machine.number}?</h2><p class="muted" style="margin:0">Den finns kvar i historiken med ditt namn och skälet, men räknas inte.</p>
+      <form id="cf" class="stack" style="gap:12px;margin-top:8px">
+        <div class="row wrap">${['Fel maskin', 'Startad av misstag', 'Startad två gånger'].map((t) => html`<button type="button" class="chip" data-act="why" data-t="${t}">${t}</button>`)}</div>
+        <label class="field"><span>Varför?</span><input type="text" name="reason" maxlength="300" required></label>
+        <div class="actions"><button type="button" class="btn text" data-act="close">Behåll den</button><button class="btn danger" type="submit">Avbryt besiktningen</button></div></form>`,
+    on: { why: (el, e, c) => { c.dlg.querySelector('[name=reason]').value = el.dataset.t; } },
+    onSubmit: async (form, c) => { await ctx.api.inspections.cancel(inspection.id, form.elements.reason.value); cancelled = true; toast('Besiktningen är avbruten'); c.close(); },
+  });
+  return cancelled;
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"'`]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c]));
 
 // ---------------------------------------------------------------------------------------------------------------------
-/** the service that is running on a machine right now, or null */
-export async function activeService(api, machineId, now = new Date()) {
+/** the booking of one kind that covers this moment on a machine, or null */
+export async function activeEvent(api, machineId, kind, now = new Date()) {
   const list = await api.events.list({ from: new Date(now.getTime() - 2 * 86400000).toISOString(), to: new Date(now.getTime() + 2 * 86400000).toISOString() }).catch(() => []);
-  return list.find((e) => e.machine_id === machineId && e.kind === 'service' && !e.cancelled_at && new Date(e.starts_at) <= now && new Date(e.ends_at) > now) || null;
+  return list.find((e) => e.machine_id === machineId && e.kind === kind && !e.cancelled_at && new Date(e.starts_at) <= now && new Date(e.ends_at) > now) || null;
 }
+export const activeService = (api, machineId) => activeEvent(api, machineId, 'service');
 
 /** @returns {Promise<boolean>} true when the service was started */
-export async function openStartService(ctx, { machine, inspection = null }) {
+export async function openStartService(ctx, { machine, inspection = null, title = 'Service', note = '', intro = '' }) {
   const { api } = ctx; let started = false; const today = todayStockholm();
   const canPause = !!inspection && inspection.status === 'open';
   await openDialog({
     body: html`<div class="row"><h2 class="grow">Starta service - ${machine.number}</h2><button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div>
+      ${intro ? html`<div class="banner">${intro}</div>` : ''}
       <p class="muted" style="margin:0">Maskinen står som <b>På service</b> i kalendern och på översikten tills servicen avslutas.</p>
       <form id="sv" class="stack" style="gap:12px;margin-top:8px">
-        <label class="field"><span>Rubrik</span><input type="text" name="title" maxlength="120" value="Service"></label>
+        <label class="field"><span>Rubrik</span><input type="text" name="title" maxlength="120" value="${title}"></label>
         <div class="row wrap">${[['Idag', 0], ['I morgon', 1], ['2 dagar', 2], ['1 vecka', 6]].map(([l, d]) => html`<button type="button" class="chip" data-act="q" data-d="${d}">${l}</button>`)}</div>
         <label class="field"><span>Beräknat klart (sista dagen)</span><input type="date" name="end" value="${today}" min="${today}" required></label>
-        <label class="field"><span>Anteckning</span><textarea name="note" maxlength="2000" rows="2"></textarea></label>
+        <label class="field"><span>Anteckning</span><textarea name="note" maxlength="2000" rows="2">${note}</textarea></label>
         ${canPause ? html`<label class="check"><input type="checkbox" name="pause" checked> Pausa besiktningen medan servicen pågår</label>` : ''}
         <div class="actions"><button type="button" class="btn text" data-act="close">Avbryt</button><button class="btn primary" type="submit">${icon('wrench', 18)} Starta service</button></div></form>`,
     on: { q: (el, e, c) => { c.dlg.querySelector('[name=end]').value = addDays(today, Number(el.dataset.d)); } },
@@ -167,7 +214,11 @@ export async function openOrderDialog(ctx) {
     wide: true,
     body: html`<div class="row"><h2 class="grow">${icon('cart', 22)} Beställningar</h2><button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div><div id="ol"></div>`,
     on: {
-      st: async (el, e, c) => { try { await api.parts.setStatus(el.dataset.id, el.dataset.s); changed = true; await load(); draw(c.dlg); } catch (err) { toast(err.message, { error: true }); } },
+      st: async (el, e, c) => {
+        const { id, s } = el.dataset; const r = list.find((x) => x.id === id);
+        if (s === 'cancelled' && !await confirmDialog({ title: 'Ta bort från listan?', text: r ? `${r.qty} × ${r.name} till ${r.machine_number}${r.requested_by_name ? ', tillagd av ' + r.requested_by_name : ''}.` : '', ok: 'Ta bort', cancel: 'Behåll', danger: true })) return;
+        try { await api.parts.setStatus(id, s); changed = true; await load(); draw(c.dlg); } catch (err) { toast(err.message, { error: true }); }
+      },
       order: (el, e, c) => {
         const want = list.filter((r) => r.status === 'requested');
         preview = buildOrder({ company: info.order_company, requests: want, signer: (ctx.user && ctx.user.display_name) || '' }); draw(c.dlg);

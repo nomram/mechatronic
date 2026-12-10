@@ -8,7 +8,9 @@
     "test": "node --test \"modules/tests/*.test.js\" \"supabase/functions/_shared/*.test.js\" \"scripts/tests/*.test.mjs\"",
     "serve": "node scripts/serve.mjs",
     "test:schema": "node scripts/test-schema.mjs",
-    "test:audit": "node scripts/audit-check.mjs"
+    "test:audit": "node scripts/audit-check.mjs",
+    "setup:files": "node scripts/setup-files.mjs",
+    "setup:check": "node scripts/check-setup.mjs"
   },
   "engines": {
     "node": ">=24"

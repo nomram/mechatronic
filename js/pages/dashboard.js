@@ -1,12 +1,12 @@
 // Maskiner: the fleet at a glance - filter by state, search, add a machine (admin).
 import { html, delegate, $, formField, downloadText, fmtDateTime } from '../util.js';
 import { icon, openDialog, toast } from '../ui.js';
-import { STATE_LABEL, daysRemainingLabel } from '../../modules/availability.js';
-import { nextMachineNumber } from '../../modules/machine-number.js';
+import { stateLabel, daysRemainingLabel } from '../../modules/availability.js';
+import { nextMachineNumber, compactNumber } from '../../modules/machine-number.js';
 import { dueTasks } from '../../modules/service-due.js';
-import { boardOrder, canFinish, STATUS_LABEL as INSP_STATUS } from '../../modules/checklist.js';
+import { boardOrder, isLive, STATUS_LABEL as INSP_STATUS } from '../../modules/checklist.js';
 import { REQ_STATUS } from '../../modules/parts-order.js';
-import { takeInMachine, openOrderDialog, openStartService, openPartRequest } from '../inspection-actions.js';
+import { takeInMachine, finishInspection, openOrderDialog, openStartService } from '../inspection-actions.js';
 import { toCsv, safeFileName } from '../../modules/csv.js';
 import { todayStockholm } from '../../modules/calendar-range.js';
 import { isoWeek } from '../../modules/holidays-se.js';
@@ -37,7 +37,7 @@ export async function render(ctx) {
   try { [board, notes, parts] = await Promise.all([api.inspections.board(), api.inspections.notes(), api.parts.list({ status: ['requested', 'ordered'] })]); } catch { /* the rest of the page works without them */ }
   const mById = new Map(machines.map((x) => [x.id, x]));
   const link = (i) => { const mm = mById.get(i.machine_id); return mm ? '#/m/' + encodeURIComponent(mm.number) + '/besiktning/' + (i.inspection_id || i.id) : '#/'; };
-  const live = boardOrder(board.filter((i) => i.status !== 'done')); const doneToday = boardOrder(board.filter((i) => i.status === 'done'));
+  const live = boardOrder(board.filter(isLive)); const doneToday = boardOrder(board.filter((i) => i.status === 'done'));
 
   let filter = 'alla'; let q = '';
   const stateOf = (m) => (m.availability || { state: 'ledig' }).state;
@@ -47,7 +47,7 @@ export async function render(ctx) {
     const a = m.availability || { state: 'ledig' };
     return html`<a class="card click fleet-card plain" href="#/m/${encodeURIComponent(m.number)}">
       <div class="row" style="align-items:flex-start"><div class="grow"><div class="no">${m.number}</div><div class="muted">${m.name || m.model_name}</div></div>
-        <span class="badge ${stateClass(a.state)}"><span class="dot"></span>${STATE_LABEL[a.state]}</span></div>
+        <span class="badge ${stateClass(a.state)}"><span class="dot"></span>${stateLabel(a)}</span></div>
       ${a.state !== 'ledig' && a.days_remaining ? html`<div class="small">${daysRemainingLabel(a.days_remaining)}</div>` : ''}
       <div class="meta"><span class="grow">${m.model_name}${m.serial ? ` · ${m.serial}` : ''}</span>${(m.accessories || []).map((x) => html`<span class="badge">${x}</span>`)}</div>
     </a>`;
@@ -56,7 +56,7 @@ export async function render(ctx) {
   const list = () => {
     const ql = q.toLowerCase();
     const rows = machines.filter((m) => (filter === 'alla' || stateOf(m) === filter)
-      && (!ql || `${m.number} ${m.name} ${m.serial} ${m.order_number} ${m.model_name}`.toLowerCase().includes(ql)));
+      && (!ql || `${m.number} ${m.name} ${m.serial} ${m.order_number} ${m.model_name}`.toLowerCase().includes(ql) || (compactNumber(ql) && compactNumber(m.number).includes(compactNumber(ql)))));
     return rows.length ? html`<div class="grid">${rows.map(card)}</div>` : html`<div class="empty">${machines.length ? 'Inga maskiner matchar.' : 'Inga maskiner än.'}${ctx.isAdmin && !machines.length ? html`<br>Lägg till den första med knappen <b>Ny maskin</b>.` : ''}</div>`;
   };
 
@@ -73,7 +73,7 @@ export async function render(ctx) {
   const queueRow = (i) => {
     const mm = mById.get(i.machine_id); const pct = i.total ? Math.round((i.done / i.total) * 100) : 0;
     return html`<div class="item bd-row ${i.status}"><button class="circle" data-act="bd-done" data-id="${i.id}" aria-label="Bocka av ${mm ? mm.number : ''}" title="${i.total && i.done === i.total ? 'Bocka av: besiktningen klar' : 'Signera alla punkter först'}">${icon('check', 18)}</button>
-      <a class="grow plain" href="${link(i)}"><div><b>${num(i.machine_id)}</b> ${mm ? mm.name || mm.model_name || '' : ''} <span class="badge ${i.status === 'paused' ? 'service' : ''}">${INSP_STATUS[i.status]}</span></div>
+      <a class="grow plain" href="${link(i)}"><div><b>${num(i.machine_id)}</b> ${mm ? mm.name || mm.model_name || '' : ''} <span class="badge ${i.status === 'paused' ? 'service' : ''}">${INSP_STATUS[i.status]}</span>${i.faults ? html` <span class="badge danger">${i.faults} fel</span>` : ''}</div>
         <div class="muted small">Mottagen ${fmtDateTime(i.created_at)}${i.started_by_name ? ' av ' + i.started_by_name : ''} · ${i.done}/${i.total} signerade${i.notes ? ' · ' + i.notes + ' anteckn.' : ''}</div>
         <div class="progress"><i style="width:${pct}%"></i></div></a>
       <div class="actions">${i.status === 'paused' ? html`<button class="icon-btn" data-act="bd-resume" data-id="${i.id}" aria-label="Återuppta" title="Återuppta">${icon('play', 18)}</button>` : html`<button class="icon-btn" data-act="bd-pause" data-id="${i.id}" aria-label="Pausa" title="Pausa">${icon('pause', 18)}</button>`}
@@ -99,7 +99,7 @@ export async function render(ctx) {
 
   const notesPanel = notes.length ? html`<section class="panel">
     <div class="panel-head">${icon('note', 20)}<h2>Anteckningar</h2><span class="count">${notes.length}</span><span class="grow"></span><span class="muted small">Syns bara för mekaniker</span></div>
-    ${notes.slice(0, 8).map((n) => html`<a class="item top" href="${link(n)}"><span class="tag">${num(n.machine_id)}</span><span class="grow"><div class="title">${n.note}</div><div class="muted small">${n.label}</div><div class="muted small">${n.by_name || ''} ${fmtDateTime(n.at)}</div></span>${icon('next', 16)}</a>`)}
+    ${notes.slice(0, 8).map((n) => html`<a class="item top" href="${link(n)}"><span class="tag">${num(n.machine_id)}</span><span class="grow"><div class="title">${n.fault ? html`<span class="badge danger">Fel</span> ` : ''}${n.note}</div><div class="muted small">${n.label}</div><div class="muted small">${n.by_name || ''} ${n.at ? fmtDateTime(n.at) : ''}</div></span>${icon('next', 16)}</a>`)}
     ${notes.length > 8 ? html`<div class="panel-foot">+ ${notes.length - 8} till</div>` : ''}</section>` : '';
 
   const hasSide = todo.length || parts.length || notes.length;
@@ -136,7 +136,7 @@ export async function render(ctx) {
           const i = insp(el.dataset.id); if (!i) return;
           if (i.status === 'paused') return toast('Återuppta besiktningen först.', { error: true });
           if (!i.total || i.done < i.total) { toast('Signera alla punkter först - öppnar besiktningen.'); return ctx.go(link(i)); }
-          guard(async () => { await api.inspections.complete(i.id); toast('Avbockad - besiktningen är klar'); });
+          guard(() => finishInspection(ctx, { machine: mById.get(i.machine_id), id: i.id }));
         },
         'bd-svc': async (el) => { const i = insp(el.dataset.id); const mm = i && mById.get(i.machine_id); if (mm && await openStartService(ctx, { machine: mm, inspection: i })) ctx.refresh(); },
         tile: (el) => { filter = el.dataset.k; redraw(); $('#fleet', root).scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); },

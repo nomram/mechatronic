@@ -281,6 +281,10 @@ begin
   select starts_at, kind into nxt from public.calendar_events
    where machine_id = p_machine and cancelled_at is null and kind in ('rental', 'service') and starts_at > t order by starts_at limit 1;
   if e is null then
+    -- taken in but not checked yet: it is standing in the workshop, so it must not read as free
+    if exists (select 1 from public.inspections where machine_id = p_machine and kind = 'incoming' and status in ('open', 'paused')) then
+      return jsonb_build_object('state', 'service', 'until', null, 'days_remaining', null, 'next_start', nxt.starts_at, 'next_kind', nxt.kind, 'inspecting', true);
+    end if;
     return jsonb_build_object('state', 'ledig', 'until', null, 'days_remaining', null, 'next_start', nxt.starts_at, 'next_kind', nxt.kind);
   end if;
   loop
@@ -337,6 +341,19 @@ end $$;
 drop trigger if exists service_records_immutable on public.service_records;
 create trigger service_records_immutable before update or delete on public.service_records for each row execute function public.block_row_change();
 
+-- a correction replaces exactly one earlier record of the SAME machine; the old row stays and is shown struck through
+create unique index if not exists service_records_corrects_idx on public.service_records (corrects_id) where corrects_id is not null;
+create or replace function public.check_service_correction() returns trigger
+language plpgsql set search_path = public, pg_temp as $$
+begin
+  if new.corrects_id is not null and not exists (select 1 from public.service_records where id = new.corrects_id and machine_id = new.machine_id) then
+    raise exception 'not allowed: a correction must point at a record of the same machine' using errcode = '42501';
+  end if;
+  return new;
+end $$;
+drop trigger if exists service_records_correction on public.service_records;
+create trigger service_records_correction before insert on public.service_records for each row execute function public.check_service_correction();
+
 -- ---------------------------------------------------------------------------------------------------------------------
 -- inspections and their templates - editable for 24 hours, then "set like concrete" (enforced here, not only in the UI)
 -- ---------------------------------------------------------------------------------------------------------------------
@@ -356,14 +373,19 @@ create table if not exists public.inspections (
   template_id uuid references public.inspection_templates (id),
   kind text not null check (kind in ('incoming', 'predelivery', 'other')),
   name text not null check (char_length(name) between 1 and 80),
-  status text not null default 'open' check (status in ('open', 'paused', 'done')),
+  status text not null default 'open' check (status in ('open', 'paused', 'done', 'cancelled')),
   paused_at timestamptz,
   started_by uuid not null default auth.uid() references public.profiles (id),
   notes text not null default '' check (char_length(notes) <= 4000),
   created_at timestamptz not null default now(),
-  completed_at timestamptz
+  completed_at timestamptz,
+  cancel_reason text not null default '' check (char_length(cancel_reason) <= 300),
+  cancelled_by uuid references public.profiles (id),
+  cancelled_at timestamptz
 );
 create index if not exists inspections_machine_idx on public.inspections (machine_id, created_at desc);
+-- one running (or paused) inspection of each type per machine: a second "take in" opens the first one instead
+create unique index if not exists inspections_one_live_idx on public.inspections (machine_id, kind) where status in ('open', 'paused');
 
 create table if not exists public.inspection_items (
   id uuid primary key default gen_random_uuid(),
@@ -374,6 +396,9 @@ create table if not exists public.inspection_items (
   note text not null default '' check (char_length(note) <= 1000),
   done_by uuid references public.profiles (id),
   done_at timestamptz,
+  result text check (result is null or result in ('ok', 'fault', 'na')),     -- what the signer found; null while unsigned
+  note_by uuid references public.profiles (id),                              -- who wrote the note (not necessarily who signed)
+  note_at timestamptz,
   unique (inspection_id, position)
 );
 
@@ -399,6 +424,14 @@ language plpgsql set search_path = public, pg_temp as $$
 begin
   if tg_op = 'DELETE' then raise exception 'inspections are never deleted' using errcode = '42501'; end if;
   if old.status = 'done' then raise exception 'this inspection is finished and locked' using errcode = '42501'; end if;
+  if old.status = 'cancelled' then raise exception 'this inspection is cancelled and locked' using errcode = '42501'; end if;
+  -- cancelled = started by mistake: it stays in the history with who and why, and no longer counts
+  if new.status = 'cancelled' then
+    if trim(new.cancel_reason) = '' then raise exception 'not allowed: say why the inspection is cancelled' using errcode = '42501'; end if;
+    new.cancelled_by := auth.uid(); new.cancelled_at := now(); new.completed_at := null; new.paused_at := null;
+    return new;
+  end if;
+  new.cancel_reason := ''; new.cancelled_by := null; new.cancelled_at := null;
   if new.status = 'done' then
     if exists (select 1 from public.inspection_items where inspection_id = old.id and not done) then
       raise exception 'every point must be signed before the inspection is finished' using errcode = '42501';
@@ -425,6 +458,7 @@ begin
     return new;
   end if;
   if insp.status = 'done' then raise exception 'this inspection is finished and locked' using errcode = '42501'; end if;
+  if insp.status = 'cancelled' then raise exception 'this inspection is cancelled and locked' using errcode = '42501'; end if;
   if insp.status = 'paused' then raise exception 'this inspection is paused: resume it first' using errcode = '42501'; end if;
   if new.inspection_id <> old.inspection_id or new.position <> old.position or new.label <> old.label then
     raise exception 'only done / note may change on an inspection item' using errcode = '42501';
@@ -432,9 +466,18 @@ begin
   if old.done and now() >= old.done_at + interval '24 hours' then
     raise exception 'this point was signed more than 24 hours ago and is locked' using errcode = '42501';
   end if;
-  if new.done and not old.done then new.done_by := auth.uid(); new.done_at := now();
-  elsif not new.done then new.done_by := null; new.done_at := null;
+  -- a signature belongs to its signer: only that person (or an admin) may take it away or change what was found
+  if old.done and (new.done is distinct from old.done or new.result is distinct from old.result)
+     and auth.uid() is not null and old.done_by is distinct from auth.uid() and not public.is_admin() then
+    raise exception 'not allowed: this point was signed by someone else' using errcode = '42501';
+  end if;
+  if not new.done then new.done_by := null; new.done_at := null; new.result := null;
+  elsif not old.done or new.result is distinct from old.result then          -- signing, or signing again with another finding
+    new.result := coalesce(new.result, old.result, 'ok'); new.done_by := auth.uid(); new.done_at := now();
   else new.done_by := old.done_by; new.done_at := old.done_at; end if;
+  if new.note is distinct from old.note then
+    if new.note = '' then new.note_by := null; new.note_at := null; else new.note_by := auth.uid(); new.note_at := now(); end if;
+  else new.note_by := old.note_by; new.note_at := old.note_at; end if;
   return new;
 end $$;
 drop trigger if exists inspection_items_lock on public.inspection_items;
@@ -448,6 +491,8 @@ begin
   if not public.is_staff() then raise exception 'not allowed' using errcode = '42501'; end if;
   select * into t from public.inspection_templates where id = p_template and archived_at is null;
   if not found then raise exception 'unknown template'; end if;
+  select id into i from public.inspections where machine_id = p_machine and kind = t.kind and status in ('open', 'paused') limit 1;
+  if found then return i; end if;            -- already running: open that one instead of a duplicate
   insert into public.inspections (machine_id, template_id, kind, name, started_by) values (p_machine, t.id, t.kind, t.name, auth.uid()) returning id into i;
   for x in select * from jsonb_array_elements(t.items) loop
     insert into public.inspection_items (inspection_id, position, label) values (i, n, left(x #>> '{}', 200));
@@ -882,9 +927,9 @@ create policy staff_insert on public.service_records for insert to authenticated
 grant insert, update on public.inspection_templates to authenticated;
 create policy staff_insert on public.inspection_templates for insert to authenticated with check (public.is_staff() and created_by = auth.uid());
 create policy staff_update on public.inspection_templates for update to authenticated using (public.is_staff()) with check (public.is_staff());
-grant update (status, notes, completed_at) on public.inspections to authenticated;
+grant update (status, notes, completed_at, cancel_reason) on public.inspections to authenticated;
 create policy staff_update on public.inspections for update to authenticated using (public.is_staff()) with check (public.is_staff());
-grant update (done, note) on public.inspection_items to authenticated;
+grant update (done, note, result) on public.inspection_items to authenticated;
 -- parts requests: staff ask (the columns below only: who/when are set by the database), and move them on: requested -> ordered -> received
 grant insert (machine_id, inspection_id, product_id, part_number, name, qty, note) on public.parts_requests to authenticated;
 create policy staff_insert on public.parts_requests for insert to authenticated with check (public.is_staff() and requested_by = auth.uid());

@@ -3,7 +3,7 @@ name: anchor
 # Once a day: take the audit log's newest hash (public, harmless), timestamp it on the BITCOIN chain with OpenTimestamps (free,
 # no coins, no wallet, no mining), and commit the proof to anchors/. Anyone can later prove that the log looked like this on that
 # day: even a perfectly consistent rewrite of the database AND its mirror cannot back-date history.
-# Needs the repository variables SUPABASE_URL and SUPABASE_ANON_KEY (public values). The proof becomes complete about a day
+# Needs the repository variables SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY (public values). The proof becomes complete about a day
 # after stamping (Bitcoin confirmation), which the next run upgrades.
 
 on:
@@ -34,7 +34,7 @@ jobs:
       - name: Anchor today's head
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY || vars.SUPABASE_ANON_KEY }}
         run: |
           node scripts/anchor.mjs
           day=$(date -u +%F)

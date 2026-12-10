@@ -3,11 +3,12 @@
 // It never shows repair history, notes, serial or order numbers: the database's public_machine() does not return them.
 import { html, raw, delegate, $, machineUrl, fmtDate, formField } from '../util.js';
 import { icon, openDialog, toast } from '../ui.js';
-import { STATE_LABEL, daysRemainingLabel } from '../../modules/availability.js';
+import { stateLabel, daysRemainingLabel } from '../../modules/availability.js';
+import { looseMachineNumber } from '../../modules/machine-number.js';
 import { prolongMessage, mailtoLink, smsLink, telLink, shareLinks, normalizePhone } from '../../modules/contact-links.js';
 import { cleanText, cleanUrl } from '../../modules/sanitize.js';
 
-const stateBadge = (a) => html`<span class="state ${a.state}"><span class="dot"></span>${STATE_LABEL[a.state]}${a.state !== 'ledig' && a.days_remaining ? html` · ${daysRemainingLabel(a.days_remaining)}` : ''}</span>`;
+const stateBadge = (a) => html`<span class="state ${a.state}"><span class="dot"></span>${stateLabel(a)}${a.state !== 'ledig' && a.days_remaining ? html` · ${daysRemainingLabel(a.days_remaining)}` : ''}</span>`;
 
 export async function render(ctx) {
   const { api } = ctx;
@@ -26,7 +27,7 @@ export async function render(ctx) {
         <div class="row wrap" style="justify-content:center"><a class="btn" href="#/flotta">Alla maskiner</a><a class="btn primary" href="#/login">Logga in</a></div>
         <p class="muted">Skanna QR-koden på maskinen för att se status och manual.</p></div></div>`,
     mount(root) {
-      $('#f', root).addEventListener('submit', (e) => { e.preventDefault(); const n = cleanText(formField(e.target).n, { max: 40 }).toUpperCase(); if (n) ctx.go(`#/m/${encodeURIComponent(n)}`); });
+      $('#f', root).addEventListener('submit', (e) => { e.preventDefault(); const typed = cleanText(formField(e.target).n, { max: 40 }); const n = looseMachineNumber(typed) || typed.toUpperCase(); if (n) ctx.go(`#/m/${encodeURIComponent(n)}`); });
     },
   };
 }
@@ -70,11 +71,12 @@ async function machinePage(ctx) {
         ${m.name ? html`<div class="muted">${m.name}</div>` : ''}
         <div class="spacer"></div>${stateBadge(a)}
         ${a.state !== 'ledig' && a.until ? html`<p class="muted" style="margin-top:12px">Ledig igen ${fmtDate(a.until)}</p>` : ''}
+        ${a.inspecting ? html`<p class="muted" style="margin-top:12px">Kontrolleras efter återlämning</p>` : ''}
         ${a.next_start && a.state === 'ledig' ? html`<p class="muted" style="margin-top:12px">Nästa bokning börjar ${fmtDate(a.next_start)}</p>` : ''}
       </div>
 
       <div class="actions-big">
-        ${a.state !== 'ledig' ? html`<button class="btn primary big" data-act="prolong">${icon('calendar', 20)} Förläng hyran</button>` : ''}
+        ${a.state !== 'ledig' && !a.inspecting ? html`<button class="btn primary big" data-act="prolong">${icon('calendar', 20)} Förläng hyran</button>` : ''}
         ${phone ? html`<a class="btn big" href="${telLink(phone)}" data-native="1">${icon('phone', 20)} Ring ${c.name || ''}</a>` : ''}
         ${m.manual_model ? html`<a class="btn big" href="#/manual/${encodeURIComponent(m.manual_model)}">${icon('book', 20)} Manual</a>` : manual ? html`<a class="btn big" href="${manual}" target="_blank" rel="noopener noreferrer" data-native="1">${icon('book', 20)} Manual</a>` : ''}
         <button class="btn big" data-act="share">${icon('share', 20)} Dela</button>

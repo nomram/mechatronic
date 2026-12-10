@@ -6,6 +6,7 @@
 // A machine is "busy" while any rental or service event covers "now"; the busy period runs to the END of the LATEST
 // event that is chained to it (events that start before the previous one ends), so back-to-back bookings read as one
 // period. daysRemaining counts whole days up to that end, rounding up, so "1 dag kvar" lasts until the minute it is free.
+// A machine with an unfinished INCOMING inspection is standing in the workshop: it reads as service ("Besiktas"), never as free.
 
 const DAY = 86400000;
 
@@ -14,9 +15,10 @@ const ts = (v) => (v instanceof Date ? v.getTime() : new Date(v).getTime());
 /**
  * @param {{kind:string, starts_at:string|Date, ends_at:string|Date}[]} events
  * @param {Date} [now]
+ * @param {{inspecting?:boolean}} [o] inspecting: an incoming inspection is running or paused
  * @returns {{state:'ledig'|'uthyrd'|'service', until:Date|null, daysRemaining:number|null, nextStart:Date|null, nextKind:string|null}}
  */
-export function availability(events = [], now = new Date()) {
+export function availability(events = [], now = new Date(), { inspecting = false } = {}) {
   const t = now.getTime();
   const blocking = events
     .filter((e) => (e.kind === 'rental' || e.kind === 'service') && Number.isFinite(ts(e.starts_at)) && Number.isFinite(ts(e.ends_at)) && ts(e.ends_at) > ts(e.starts_at))
@@ -29,7 +31,7 @@ export function availability(events = [], now = new Date()) {
     nextStart: upcoming ? new Date(upcoming.s) : null,
     nextKind: upcoming ? upcoming.kind : null,
   };
-  if (!current) return { state: 'ledig', until: null, daysRemaining: null, ...base };
+  if (!current) return inspecting ? { state: 'service', until: null, daysRemaining: null, inspecting: true, ...base } : { state: 'ledig', until: null, daysRemaining: null, ...base };
 
   // follow a chain of overlapping / touching events so the end shown is when the machine is really free
   let end = current.e;
@@ -46,8 +48,10 @@ export function daysRemainingLabel(n) {
 }
 
 export const STATE_LABEL = { ledig: 'Ledig', uthyrd: 'Uthyrd', service: 'På service' };
+/** the words for a summary in the API shape */
+export const stateLabel = (a) => (a.inspecting ? 'Besiktas' : STATE_LABEL[a.state]);
 
 /** The same summary in the shape the database and the API use (snake_case, ISO strings). */
 export function toApiShape(a) {
-  return { state: a.state, until: a.until ? a.until.toISOString() : null, days_remaining: a.daysRemaining, next_start: a.nextStart ? a.nextStart.toISOString() : null, next_kind: a.nextKind };
+  return { state: a.state, until: a.until ? a.until.toISOString() : null, days_remaining: a.daysRemaining, next_start: a.nextStart ? a.nextStart.toISOString() : null, next_kind: a.nextKind, ...(a.inspecting ? { inspecting: true } : {}) };
 }

@@ -1,0 +1,125 @@
+# Setup, step by step
+
+Do these in order. About an hour for steps 1-6; the backup (step 7) can wait a day. Until then the app keeps working in demo mode.
+
+**Rules that keep it safe**
+- Passwords and keys go only into the Supabase and GitHub forms and the files in `private/setup/`. Never into a chat, an e-mail or a file you commit.
+- Only the **publishable** key is public. You never need the **secret** key. Type the database password only if the `link` command in step 4 asks for it.
+
+## 0. Prepare the files (2 minutes)
+
+In the project folder:
+
+```
+npm install
+npm run setup:files
+```
+
+This makes `private/setup/` (never committed, never published):
+
+| File | For |
+|---|---|
+| `1-database.sql` | the whole database, one paste |
+| `2-first-admin.sql` | makes your own account the first administrator |
+| `3-check-database.sql` | checks that the database is locked down |
+| `4-backup-role.sql` | the read-only account for backups, password already filled in |
+| `secrets.env` | the server settings; random values filled in, **you type the two Gmail lines** |
+| `mirror-password.txt` | the backup account's password (needed once, in step 7) |
+
+## 1. Create the Supabase project
+
+1. [supabase.com](https://supabase.com) > New project, free plan, region in the EU (Stockholm if offered). Save the database password in a password manager.
+2. **Authentication > Sign In / Providers:** turn **off** "Allow new users to sign up".
+3. **Authentication > URL Configuration:** *Site URL* = the `SITE_URL` line in `secrets.env`. Under *Redirect URLs* add that same address followed by `/reset.html`.
+4. Note two public values: the **Project URL** (`https://<ref>.supabase.co`) and, under **Settings > API Keys**, the **publishable key** (`sb_publishable_...`).
+5. Run `npm run setup:files -- <ref>` so `secrets.env` gets your project's address (what you typed is kept).
+
+## 2. Database
+
+In **SQL Editor**, paste and run, one at a time:
+
+1. `1-database.sql` (once).
+2. **Authentication > Users > Add user:** your own e-mail and a strong password.
+3. `2-first-admin.sql`, after putting that e-mail between the quotes. It works exactly once.
+4. `3-check-database.sql`: every row should say `ok`. Row 14 stays a TODO until the service tasks have been checked against the manuals (step 8).
+
+## 3. Gmail for outgoing mail
+
+1. Create a **new** Gmail account used only for this app.
+2. Turn on **2-Step Verification**, then create an **app password** ([myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords)).
+3. Open `private/setup/secrets.env` in a text editor and fill in `GMAIL_USER` and `GMAIL_APP_PASSWORD` (the 16 letters without spaces). Save.
+
+## 4. Server functions
+
+Needs Node.js 20 or later. In the project folder:
+
+```
+npx supabase@latest login
+```
+```
+npx supabase@latest link --project-ref <ref>
+```
+```
+npx supabase@latest secrets set --env-file private/setup/secrets.env
+```
+```
+npx supabase@latest functions deploy login-gate
+```
+```
+npx supabase@latest functions deploy admin-users
+```
+```
+npx supabase@latest functions deploy fleet-mail
+```
+```
+npx supabase@latest functions deploy assistant
+```
+
+- If a deploy asks for Docker, add `--use-api` to the command.
+- If `npx` will not run the tool, install it with [Scoop](https://scoop.sh) instead: `scoop bucket add supabase https://github.com/supabase/scoop-bucket.git`, then `scoop install supabase`, and write `supabase` instead of `npx supabase@latest`.
+
+## 5. Publish the app connected to your project
+
+On GitHub, in the repository:
+
+1. **Settings > Pages > Source:** GitHub Actions.
+2. **Settings > Secrets and variables > Actions > Variables** (the *Variables* tab, not *Secrets*): add `SUPABASE_URL` (the Project URL) and `SUPABASE_PUBLISHABLE_KEY`. The build refuses a secret key.
+3. **Actions > pages > Run workflow.**
+
+## 6. Check it
+
+```
+npm run setup:check -- https://<ref>.supabase.co <publishable key>
+```
+
+It looks from the outside, as a visitor would: database there, tables closed, sign-up off, all four functions answering your address, your country allowed, site connected. Every `FIX` line says what to do.
+
+Then, in the app, signed in as yourself:
+
+- [ ] **Admin > Inställningar:** contact name, phone and e-mail for the public QR page; the parts supplier's address; allowed countries.
+- [ ] **Admin > Användare > Bjud in:** invite one mechanic and check that the mail arrives (look in spam the first time).
+- [ ] Add one real machine, print its QR label, scan it with a phone that is not signed in, then sign in: you should land on that machine.
+- [ ] **Loggar > Granskningslogg > Verifiera kedjan** says the chain is whole.
+
+## 7. Backup to a second provider
+
+1. Create a free [Nhost](https://nhost.io) project (or any other Postgres database) and copy its connection string.
+2. In Supabase's **SQL Editor** run `4-backup-role.sql`.
+3. In Supabase, copy the **session pooler** connection string (the *Connect* button). Change the user to `mirror_reader.<ref>` and the password to the one in `mirror-password.txt`.
+4. GitHub **Settings > Secrets and variables > Actions > Secrets**: `SOURCE_DATABASE_URL` (from point 3) and `TARGET_DATABASE_URL` (from point 1).
+5. **Actions > mirror > Run workflow** and see that it turns green. Run **keepalive** and **anchor** once the same way.
+
+## 8. Later, when you like
+
+- Check the 120 service tasks against the manual pages and tap **Verifiera** on each (they are an unverified AI extract).
+- Upload the real manuals: **Admin > Modeller > Ladda upp manual (PDF)**.
+- Shared AI key: **Admin > AI** (a free Groq key). The offline model is separate: see `ml/README.md`.
+
+## If something goes wrong
+
+| You see | Usually means |
+|---|---|
+| Login says "Åtkomst nekad från den här platsen" | the country filter; run the check in step 6 |
+| No mail arrives | the two Gmail lines; set the secrets again after fixing them |
+| The site still says *Demoläge* | the two variables are missing, or the `pages` workflow has not run since you added them |
+| "Keep-alive is failing" issue on GitHub | the free project is paused: press *Restore* in Supabase |

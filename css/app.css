@@ -297,11 +297,32 @@ details.panel-foot summary { cursor: pointer; }
 /* ---------- checklist ---------- */
 .cl-item { display: flex; align-items: flex-start; gap: 14px; padding: 14px 4px; border-bottom: 1px solid var(--border); }
 .cl-item:last-child { border-bottom: 0; }
-.cl-item .circle { flex: none; width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--border-strong); background: var(--bg); cursor: pointer; display: grid; place-items: center; color: transparent; padding: 0; transition: background .18s var(--ease), border-color .18s, color .18s; }
+.cl-item .circle { flex: none; width: 44px; height: 44px; border-radius: 50%; border: 2px solid var(--border-strong); background: var(--bg); cursor: pointer; display: grid; place-items: center; color: transparent; padding: 0; transition: background .18s var(--ease), border-color .18s, color .18s; }
 .cl-item .circle:not([disabled]):hover { border-color: var(--ok); color: var(--ok); }
 .cl-item.done .circle, .cl-item.done .circle:hover { background: var(--ok); border-color: var(--ok); color: var(--bg); }
+.cl-item.r-fault .circle, .cl-item.r-fault .circle:hover { background: var(--danger); border-color: var(--danger); color: var(--bg); }
+.cl-item.r-na .circle, .cl-item.r-na .circle:hover { background: var(--surface-2); border-color: var(--border-strong); color: var(--muted); }
+.cl-item > .grow { min-width: 0; }
+.cl-item .sig { font-size: 13px; }
+.note-row { gap: 6px; margin-top: 8px; }
+.note-row .note { min-height: 44px; padding: 8px 12px; min-width: 0; }
+.finds { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.finds .chip { min-height: 40px; }
+.finds .find-fault[aria-pressed="true"] { background: var(--danger-soft); color: var(--danger); }
+.finds .find-na[aria-pressed="true"] { background: var(--surface-2); color: var(--text); }
+.unsaved { display: flex; align-items: center; gap: 8px; margin-top: 6px; padding: 6px 10px; border-radius: var(--radius-s); background: var(--warn-soft); color: var(--warn); font-size: 13px; }
+.signer { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
+.btn.next-btn { height: auto; min-height: 56px; padding-top: 8px; padding-bottom: 8px; text-align: center; white-space: normal; }
+.next-btn small { display: block; font-size: 12px; font-weight: 450; opacity: .85; line-height: 16px; }
+.btn.danger-text, .btn.text.danger-text:hover { color: var(--danger); }
+.btn.text.danger-text { height: auto; min-height: 40px; white-space: normal; text-align: left; }
+.btn.text.danger-text:hover { background: var(--danger-soft); }
+/* history rows that no longer count */
+.replaced .what { text-decoration: line-through; color: var(--muted); }
 .cl-item .label { font-weight: 540; }
-.cl-item.done .label { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--border-strong); }
+.cl-item.r-ok .label { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--border-strong); }
+.cl-item.r-na .label { color: var(--muted); }
+.cl-item.r-fault .label, .cl-item.r-fault .sig { color: var(--danger); }
 .cl-item.current { background: var(--primary-soft); border-radius: 12px; padding-left: 12px; padding-right: 12px; border-bottom-color: transparent; }
 .progress { height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
 .progress > i { display: block; height: 100%; border-radius: 3px; background: var(--ok); transition: width .3s var(--ease); }
@@ -456,7 +477,7 @@ h1, h2, .card, .kv dd { overflow-wrap: anywhere; }
 
 @media (max-width: 860px) {
   .nav { height: calc(64px + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom); top: auto; }
-  .nav a { height: 64px; font-size: 10.5px; }
+  .nav a { height: 64px; font-size: 11.5px; letter-spacing: -.01em; }
   .main { padding: 14px 14px calc(92px + env(safe-area-inset-bottom)); }
   .fab { bottom: calc(76px + env(safe-area-inset-bottom)); right: 14px; }
   .toasts { bottom: calc(80px + env(safe-area-inset-bottom)); }
@@ -486,17 +507,17 @@ h1, h2, .card, .kv dd { overflow-wrap: anywhere; }
   .row.wrap > .btn.primary.big { flex-basis: 100%; }
   /* month calendar: compact cells, short chips */
   .mhead, .mweek { grid-template-columns: 26px repeat(7, minmax(0, 1fr)); }
-  .mweek { grid-template-rows: 20px repeat(var(--lanes, 0), 16px) var(--moreh, 0px) minmax(2px, 1fr); min-height: 46px; }
+  .mweek { grid-template-rows: 20px repeat(var(--lanes, 0), 19px) var(--moreh, 0px) minmax(2px, 1fr); min-height: 46px; }
   .month .day { padding: 0 1px; }
   .month .dh { height: 20px; }
   .month .dow { padding: 5px 0; font-size: 11px; }
-  .month .wk { font-size: 9px; padding-top: 4px; }
+  .month .wk { font-size: 11px; padding-top: 4px; }
   .dn { min-width: 20px; height: 20px; font-size: 11px; }
   .day .hol { display: none; }
-  .month .ev, .month .ev.rental, .month .ev.service, .month .ev.reserved { height: 15px; line-height: 11px; font-size: 9px; padding: 0 3px; border-width: 1.5px; margin: 0 1px; border-radius: 4px; }
+  .month .ev, .month .ev.rental, .month .ev.service, .month .ev.reserved { height: 18px; line-height: 14px; font-size: 11px; padding: 0 2px; border-width: 1.5px; margin: 0 1px; border-radius: 4px; }
   .month .ev.cl, .month .ev.service.cl, .month .ev.reserved.cl { margin-left: 0; border-left-width: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
   .month .ev.cr, .month .ev.service.cr, .month .ev.reserved.cr { margin-right: 0; border-right-width: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
-  .ev { margin: 1px 1px; padding: 0 3px; height: 14px; line-height: 14px; font-size: 9px; border-radius: 3px; }
+  .ev { margin: 1px 1px; padding: 0 3px; height: 17px; line-height: 17px; font-size: 11px; border-radius: 3px; }
   .week { grid-template-columns: 40px repeat(7, minmax(78px, 1fr)); min-width: 620px; }
   .cal-head h2 { min-width: 0; font-size: 16px; flex-basis: 100%; order: 5; }
   .legend { font-size: 11px; gap: 8px; }
@@ -610,7 +631,7 @@ body.pdf-focus .nav, body.pdf-focus .topbar, body.pdf-focus .fab, body.pdf-focus
 .cl-item .sig { font-size: 12px; color: var(--ok); display: flex; align-items: center; gap: 4px; margin-top: 2px; }
 .cl-item .sig .muted { margin-left: 6px; }
 .banner.service { background: color-mix(in srgb, var(--service) 14%, var(--bg)); color: var(--text); }
-.bd-row .circle { flex: none; width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--border-strong); background: var(--bg); cursor: pointer; display: grid; place-items: center; color: transparent; padding: 0; transition: border-color .15s, color .15s; }
+.bd-row .circle { flex: none; width: 44px; height: 44px; border-radius: 50%; border: 2px solid var(--border-strong); background: var(--bg); cursor: pointer; display: grid; place-items: center; color: transparent; padding: 0; transition: border-color .15s, color .15s; }
 .bd-row .circle:hover { border-color: var(--ok); color: var(--ok); }
 .bd-row .progress { height: 4px; margin-top: 6px; max-width: 280px; }
 .bd-row .actions { display: flex; flex: none; }

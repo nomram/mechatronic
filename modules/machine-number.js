@@ -26,6 +26,20 @@ export function parseMachineNumber(value) {
   return { model: m[1], seq };
 }
 
+/**
+ * What a person types when the sticker is damaged: "ic325 1", "IC 325-1", "IC325–1", "IC325_1", "IC325-01" -> "IC325-1".
+ * Returns '' when no machine number can be made of it.
+ */
+export function looseMachineNumber(value) {
+  let s = String(value ?? '').trim().toUpperCase().replace(/[\u2010-\u2015\u2212_]/g, '-').replace(/\s*-\s*/g, '-');
+  if (!/-\d{1,4}$/.test(s)) s = s.replace(/\s+(\d{1,4})$/, '-$1');
+  const p = parseMachineNumber(s.replace(/\s+/g, ''));
+  return p ? `${p.model}-${p.seq}` : '';
+}
+
+/** letters and digits only, for "does what I typed match this number?" in search fields */
+export const compactNumber = (value) => String(value ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
 export function isValidMachineNumber(value) {
   return parseMachineNumber(value) !== null;
 }

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildSite, checkClosure, renderConfig, jwtRole, parseLlmConfig, parseRepository, addConnectSources } from '../build-site.mjs';
+import { publicKeyHeaders } from '../../modules/keys.js';
 
 const jwt = (role) => `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify({ role, iss: 'supabase' })).toString('base64url')}.sig`;
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'mp-site-'));
@@ -76,4 +77,20 @@ test('a bad LLM_CONFIG or repository name fails the build instead of being publi
   const meta = `<meta content="connect-src 'self'; img-src">`;
   assert.equal(addConnectSources(meta, null), meta);
   assert.equal(addConnectSources(meta, parseLlmConfig(JSON.stringify(LLM))), `<meta content="connect-src 'self' https://models.example.org https://huggingface.co https://raw.githubusercontent.com; img-src">`);
+});
+
+test('the new publishable key is accepted, the new secret key is refused, and both variable names work', () => {
+  const url = 'https://abcdefghijklmnop.supabase.co';
+  for (const name of ['SUPABASE_PUBLISHABLE_KEY', 'SUPABASE_ANON_KEY']) {
+    const out = tmp(); const r = buildSite({ out, env: { SUPABASE_URL: url, [name]: 'sb_publishable_abcdefghij1234567890' } });
+    assert.ok(r.configured);
+    assert.ok(fs.readFileSync(path.join(out, 'js', 'config.js'), 'utf8').includes('sb_publishable_abcdefghij1234567890'));
+  }
+  for (const bad of ['sb_secret_abcdefghij1234567890', 'sb_publishable_', 'hello'])
+    assert.throws(() => buildSite({ out: tmp(), env: { SUPABASE_URL: url, SUPABASE_PUBLISHABLE_KEY: bad } }), /refused/);
+});
+
+test('a publishable key is sent as apikey only; the old anon key also as a bearer token', () => {
+  assert.deepEqual(publicKeyHeaders('sb_publishable_x'), { apikey: 'sb_publishable_x' });
+  assert.deepEqual(publicKeyHeaders('eyJ.a.b'), { apikey: 'eyJ.a.b', Authorization: 'Bearer eyJ.a.b' });
 });

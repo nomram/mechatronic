@@ -6,6 +6,7 @@ import { looksHuman, makeChallenge, checkChallenge, CHALLENGE_TTL_MS } from './d
 import { countryFrom, isCountryAllowed, normalizeCountries, clientIp, hashIp } from './geo.js';
 import { gatewayAddress, smsText, toParts } from './sms-gateway.js';
 import { corsHeaders } from './cors.js';
+import { projectKeys } from './keys.js';
 
 const NOW = 1_800_000_000_000;
 const fail = (ago) => ({ at: NOW - ago, ok: false });
@@ -118,4 +119,13 @@ test('assistant: replies and key shapes', () => {
   assert.equal(replyFrom({ choices: [{ message: { content: ' hej ' } }] }), 'hej');
   assert.equal(replyFrom({}), ''); assert.equal(replyFrom(null), ''); assert.equal(replyFrom({ choices: [{ message: { content: 5 } }] }), '');
   assert.equal(looksLikeGroqKey('gsk_' + 'a'.repeat(40)), true); assert.equal(looksLikeGroqKey('sk-123'), false); assert.equal(looksLikeGroqKey('gsk_short'), false);
+});
+
+test('functions use the new keys when Supabase provides them and the old ones otherwise', () => {
+  const from = (o) => projectKeys((k) => o[k] ?? '');
+  const old = { SUPABASE_SERVICE_ROLE_KEY: 'old-secret', SUPABASE_ANON_KEY: 'old-public' };
+  assert.deepEqual(from(old), { secret: 'old-secret', publishable: 'old-public' });
+  assert.deepEqual(from({ ...old, SUPABASE_SECRET_KEYS: '{"default":"sb_secret_x"}', SUPABASE_PUBLISHABLE_KEYS: '{"other":"b","default":"sb_publishable_x"}' }), { secret: 'sb_secret_x', publishable: 'sb_publishable_x' });
+  assert.deepEqual(from({ ...old, SUPABASE_SECRET_KEYS: 'not json', SUPABASE_PUBLISHABLE_KEYS: '{}' }), { secret: 'old-secret', publishable: 'old-public' });
+  assert.deepEqual(from({}), { secret: '', publishable: '' });
 });

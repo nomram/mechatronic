@@ -5,7 +5,7 @@ name: keepalive
 # day: it reads the real tables and writes one heartbeat row - the same kind of activity a user causes. Nothing here is a guarantee
 # (Supabase does not document exactly what counts); only a paid plan cannot be paused. A failed run opens a GitHub issue (you get an
 # email) and the issue closes itself when a later run succeeds.
-# Needs two repository VARIABLES (Settings > Secrets and variables > Actions > Variables): SUPABASE_URL and SUPABASE_ANON_KEY - both public values.
+# Needs two repository VARIABLES (Settings > Secrets and variables > Actions > Variables): SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY - both public values.
 # GitHub disables scheduled workflows after 60 days without a commit on a public repo: open the Actions tab now and then.
 
 on:
@@ -27,15 +27,17 @@ jobs:
     timeout-minutes: 10
     env:
       SUPABASE_URL: ${{ vars.SUPABASE_URL }}
-      SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+      SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY || vars.SUPABASE_ANON_KEY }}
     steps:
       - name: Ping
         id: ping
         run: |
           set +e
-          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then echo "state=config" >> "$GITHUB_OUTPUT"; echo "::error::Set the repository variables SUPABASE_URL and SUPABASE_ANON_KEY."; exit 1; fi
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_PUBLISHABLE_KEY" ]; then echo "state=config" >> "$GITHUB_OUTPUT"; echo "::error::Set the repository variables SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY."; exit 1; fi
+          # the new publishable keys are not tokens: they go in the apikey header only
+          bearer=(); case "$SUPABASE_PUBLISHABLE_KEY" in sb_*) ;; *) bearer=(-H "Authorization: Bearer $SUPABASE_PUBLISHABLE_KEY") ;; esac
           code=$(curl -sS -m 30 --retry 3 --retry-all-errors --retry-delay 10 -o /tmp/body -w '%{http_code}' -X POST "$SUPABASE_URL/rest/v1/rpc/keepalive_ping" \
-            -H "apikey: $SUPABASE_ANON_KEY" -H "Authorization: Bearer $SUPABASE_ANON_KEY" -H 'Content-Type: application/json' -d '{}' 2>/tmp/err)
+            -H "apikey: $SUPABASE_PUBLISHABLE_KEY" "${bearer[@]}" -H 'Content-Type: application/json' -d '{}' 2>/tmp/err)
           rc=$?
           if [ "$rc" = 0 ] && [ "$code" -ge 200 ] && [ "$code" -lt 300 ]; then echo "OK: $(head -c 200 /tmp/body)"; echo "state=ok" >> "$GITHUB_OUTPUT"; exit 0; fi
           echo "Ping failed: HTTP $code, curl exit $rc, $(head -c 300 /tmp/err) $(head -c 300 /tmp/body)"
@@ -55,7 +57,7 @@ jobs:
           case "${STATE:-}" in
             paused) what="The project looks **paused** (its address does not resolve). Press Restore project in the Supabase dashboard - a paused project can only be restored for 90 days." ;;
             error)  what="The database is reachable but answered with an error. Has schema.sql been run? Is the project healthy?" ;;
-            config) what="The repository variables SUPABASE_URL and SUPABASE_ANON_KEY are not set." ;;
+            config) what="The repository variables SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY are not set." ;;
             *)      what="The keep-alive could not complete. Open the run for details." ;;
           esac
           body="$what"$'\n\n'"Run: $RUN_URL"$'\n\n'"This issue closes itself when a later run succeeds."

@@ -12,11 +12,13 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.117.3';
 import { corsHeaders, json } from '../_shared/cors.js';
+import { projectKeys } from '../_shared/keys.js';
 import { countryFrom, isCountryAllowed, normalizeCountries, DEFAULT_ALLOWED } from '../_shared/geo.js';
 import { sendMail, isPlainEmail } from '../_shared/mail.js';
 
 const env = (k: string) => Deno.env.get(k) ?? '';
-const service = createClient(env('SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KEY'), { auth: { persistSession: false } });
+const keys = projectKeys(env);
+const service = createClient(env('SUPABASE_URL'), keys.secret, { auth: { persistSession: false } });
 const ROLES = ['pending', 'mechanic', 'admin'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -27,7 +29,7 @@ Deno.serve(async (req) => {
 
   const token = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '');
   if (!token) return json(401, { error: 'sign in first' }, cors);
-  const asUser = createClient(env('SUPABASE_URL'), env('SUPABASE_ANON_KEY'), { global: { headers: { Authorization: `Bearer ${token}` } }, auth: { persistSession: false } });
+  const asUser = createClient(env('SUPABASE_URL'), keys.publishable, { global: { headers: { Authorization: `Bearer ${token}` } }, auth: { persistSession: false } });
   const { data: who } = await asUser.auth.getUser(token);
   if (!who?.user) return json(401, { error: 'sign in first' }, cors);
   const { data: me } = await service.from('profiles').select('role, active').eq('id', who.user.id).maybeSingle();

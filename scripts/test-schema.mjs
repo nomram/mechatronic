@@ -211,7 +211,9 @@ await ok('every point carries the signature of whoever ticked it, and the client
   await denied('  ...set done_by by hand', () => as('authenticated', M, `update public.inspection_items set done_by=$2 where id=$1`, [items[0].id, M2]));
   await as('authenticated', M2, `update public.inspection_items set note='fler anm' where id=$1`, [items[0].id]);           // a note does not change who signed
   assert.equal((await db.query(`select done_by from public.inspection_items where id=$1`, [items[0].id])).rows[0].done_by, M);
-  await as('authenticated', M, `update public.inspection_items set done=false where id=$1`, [items[1].id]);                // not yet finished: one point is open again
+  await denied('  ...untick a colleague', () => as('authenticated', M, `update public.inspection_items set done=false where id=$1`, [items[1].id]));
+  await denied('  ...change what a colleague found', () => as('authenticated', M, `update public.inspection_items set result='fault' where id=$1`, [items[1].id]));
+  await as('authenticated', M2, `update public.inspection_items set done=false where id=$1`, [items[1].id]);               // the signer may: one point is open again
   const names = (await as('authenticated', M, `select * from public.staff_directory()`)).rows;
   assert.ok(names.length >= 2 && names.every((n) => n.id && n.name && !String(n.name).includes('@')));
 });
@@ -351,6 +353,49 @@ await denied('a malformed manual key is refused', () => as('authenticated', M2, 
 await ok('the manual key never reaches the audit log', async () => {
   assert.equal(Number((await db.query(`select count(*) n from public.audit_log where canon like '%' || $1 || '%'`, [MKEY])).rows[0].n), 0);
   assert.ok((await db.query(`select count(*) n from public.audit_log where action = 'manual.set'`)).rows[0].n >= 2);
+});
+
+// honest records: findings, authors, cancelling, corrections (since the role swap above M2 is the admin; M and A are mechanics)
+const m3id = (await db.query(`select id from public.machines where number='IC325-3'`)).rows[0].id;
+const t4 = (await as('authenticated', A, `insert into public.inspection_templates (kind,name,items,created_by) values ('incoming','In','["a","b"]'::jsonb,$1) returning id`, [A])).rows[0].id;
+const state = async () => (await as('anon', '', `select public.public_machine('IC325-3') as m`)).rows[0].m.availability;
+const itemsOf = async (i) => (await db.query(`select * from public.inspection_items where inspection_id=$1 order by position`, [i])).rows;
+let live;
+await ok('a machine that is taken in does not read as free, and a second take-in opens the same inspection', async () => {
+  assert.equal((await state()).state, 'ledig');
+  live = (await as('authenticated', M, `select public.start_inspection($1,$2) as i`, [m3id, t4])).rows[0].i;
+  const a = await state(); assert.equal(a.state, 'service'); assert.equal(a.inspecting, true);
+  assert.equal((await as('authenticated', A, `select public.start_inspection($1,$2) as i`, [m3id, t4])).rows[0].i, live);
+});
+await denied('a duplicate cannot be forced in either', () => db.query(`insert into public.inspections (machine_id,kind,name,started_by) values ($1,'incoming','x',$2)`, [m3id, M]));
+await ok('findings and note authors are recorded by the database', async () => {
+  const [p0, p1] = await itemsOf(live);
+  await as('authenticated', M, `update public.inspection_items set done=true where id=$1`, [p0.id]);
+  await as('authenticated', A, `update public.inspection_items set done=true, result='fault', note='sliten' where id=$1`, [p1.id]);
+  await as('authenticated', A, `update public.inspection_items set note='lagt till' where id=$1`, [p0.id]);
+  const r = await itemsOf(live);
+  assert.deepEqual([r[0].result, r[0].done_by, r[0].note_by], ['ok', M, A]); assert.deepEqual([r[1].result, r[1].done_by], ['fault', A]);
+  await as('authenticated', M2, `update public.inspection_items set result='na' where id=$1`, [p1.id]);       // an admin may change it - and then signs for it
+  assert.equal((await itemsOf(live))[1].done_by, M2);
+  await denied('  ...forge the note author', () => as('authenticated', M, `update public.inspection_items set note_by=$2 where id=$1`, [p0.id, A]));
+  await denied('  ...an unknown finding', () => as('authenticated', M, `update public.inspection_items set result='maybe' where id=$1`, [p0.id]));
+});
+await ok('cancelling needs a reason, records who, frees the machine and locks the inspection', async () => {
+  await denied('  ...without a reason', () => as('authenticated', M, `update public.inspections set status='cancelled' where id=$1`, [live]));
+  await as('authenticated', A, `update public.inspections set status='cancelled', cancel_reason='Fel maskin' where id=$1`, [live]);
+  const r = (await db.query(`select cancelled_by, cancelled_at, completed_at from public.inspections where id=$1`, [live])).rows[0];
+  assert.equal(r.cancelled_by, A); assert.ok(r.cancelled_at); assert.equal(r.completed_at, null);
+  assert.equal((await state()).state, 'ledig');
+  await denied('  ...reopen it', () => as('authenticated', M2, `update public.inspections set status='open' where id=$1`, [live]));
+  await denied('  ...tick a point', async () => as('authenticated', M, `update public.inspection_items set note='x' where id=$1`, [(await itemsOf(live))[0].id]));
+  assert.notEqual((await as('authenticated', M, `select public.start_inspection($1,$2) as i`, [m3id, t4])).rows[0].i, live);
+});
+await ok('a wrong service entry is corrected by a new one, once, on the same machine', async () => {
+  const add = (task, corrects, machine = m3id) => as('authenticated', M, `insert into public.service_records (machine_id,task,done_by,operating_hours,corrects_id) values ($1,$2,$3,4500,$4) returning id`, [machine, task, M, corrects]);
+  const wrong = (await add('Oljebyte', null)).rows[0].id;
+  await denied('  ...from another machine', () => add('x', wrong, m1.id));
+  await add('Oljebyte', wrong);
+  await denied('  ...a second correction of the same row', () => add('y', wrong));
 });
 
 // mirror_reader: the read-only role for the backup job

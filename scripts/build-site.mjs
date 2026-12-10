@@ -3,9 +3,9 @@
 //
 //   LLM_CONFIG (JSON, repository VARIABLE, printed by ml/upload.py) names the offline assistant model; GITHUB_REPOSITORY (set by Actions) tells
 //   the admin upload where to publish manuals. The origins in LLM_CONFIG are added to the page's connect-src (and nothing else is).
-//   SUPABASE_URL, SUPABASE_ANON_KEY   (public values, repository VARIABLES) are written into the published js/config.js, so the keys
-//   never need to be committed. Without them the committed config (demo mode) is published. A service_role key is REFUSED:
-//   the token's role claim is checked, so pasting the wrong key into the variable fails the build instead of leaking it.
+//   SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY   (public values, repository VARIABLES) are written into the published js/config.js, so the keys
+//   never need to be committed. Without them the committed config (demo mode) is published. The older name SUPABASE_ANON_KEY works too.
+//   A secret or service_role key is REFUSED, so pasting the wrong key into the variable fails the build instead of leaking it.
 //
 // The build also proves the site is complete: every import in the shipped JS must resolve to a shipped file, and every file the
 // service worker precaches must exist.
@@ -30,6 +30,11 @@ function walk(dir, base, out) {
 /** the JWT's role claim ('anon' | 'service_role' | ...), or '' when it is not a JWT */
 export function jwtRole(token) {
   try { return JSON.parse(Buffer.from(String(token).split('.')[1], 'base64url').toString('utf8')).role || ''; } catch { return ''; }
+}
+
+/** true only for a key that may be published: a new "publishable" key, or the older anon token */
+export function isPublicKey(key) {
+  return /^sb_publishable_[A-Za-z0-9_-]{10,200}$/.test(String(key)) || jwtRole(key) === 'anon';
 }
 
 const HTTPS_URL = /^https:\/\/[a-z0-9.-]+(:\d+)?\/[\x21-\x7e]*$/i;
@@ -60,7 +65,7 @@ export function parseRepository(text) {
 export function renderConfigFull({ supabase = null, llm = null, github = null } = {}) {
   if (supabase) {
     if (!/^https:\/\/[a-z0-9-]{10,40}\.supabase\.co$/.test(supabase.url)) throw new Error('SUPABASE_URL must look like https://<project-ref>.supabase.co');
-    if (jwtRole(supabase.key) !== 'anon') throw new Error('SUPABASE_ANON_KEY must be the public "anon" key - a service_role key (or anything else) is refused');
+    if (!isPublicKey(supabase.key)) throw new Error('SUPABASE_PUBLISHABLE_KEY must be the public key (sb_publishable_... or the old "anon" key) - a secret or service_role key (or anything else) is refused');
   }
   const cfg = {
     supabaseUrl: supabase ? supabase.url : '', supabaseAnonKey: supabase ? supabase.key : '', appName: 'Maskinpark',
@@ -91,7 +96,8 @@ export function buildSite({ out = path.join(root, '_site'), env = process.env } 
     if (fs.statSync(abs).isDirectory()) walk(item, item, files); else files.push(item);
   }
   files.push(...EXTRA);
-  const configured = !!(env.SUPABASE_URL && env.SUPABASE_ANON_KEY);
+  const key = env.SUPABASE_PUBLISHABLE_KEY || env.SUPABASE_ANON_KEY;
+  const configured = !!(env.SUPABASE_URL && key);
   const llm = env.LLM_CONFIG ? parseLlmConfig(env.LLM_CONFIG) : null;
   const github = env.GITHUB_REPOSITORY ? parseRepository(env.GITHUB_REPOSITORY) : null;
   const shipped = new Set();
@@ -100,7 +106,7 @@ export function buildSite({ out = path.join(root, '_site'), env = process.env } 
     const dst = path.join(out, rel); fs.mkdirSync(path.dirname(dst), { recursive: true });
     fs.copyFileSync(path.join(root, rel), dst); shipped.add(rel);
   }
-  if (configured || llm || github) fs.writeFileSync(path.join(out, 'js', 'config.js'), renderConfigFull({ supabase: configured ? { url: env.SUPABASE_URL, key: env.SUPABASE_ANON_KEY } : null, llm, github }));
+  if (configured || llm || github) fs.writeFileSync(path.join(out, 'js', 'config.js'), renderConfigFull({ supabase: configured ? { url: env.SUPABASE_URL, key } : null, llm, github }));
   if (llm) { const p = path.join(out, 'index.html'); fs.writeFileSync(p, addConnectSources(fs.readFileSync(p, 'utf8'), llm)); }
   return { out, files: [...shipped], configured, llm: !!llm, github: !!github };
 }

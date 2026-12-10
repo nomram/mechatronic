@@ -66,7 +66,18 @@ export function nextOpenIndex(items = [], from = -1) {
 // Each point is signed by whoever ticks it (the database records who and when) and is set like concrete 24 hours after ITS signature; an
 // unsigned point stays open for as long as the inspection runs, so a pause of days is fine. A finished inspection never changes.
 
-export const STATUS_LABEL = { open: 'Pågår', paused: 'Pausad', done: 'Klar' };
+export const STATUS_LABEL = { open: 'Pågår', paused: 'Pausad', done: 'Klar', cancelled: 'Avbruten' };
+
+/** running or paused: the machine is still being checked */
+export const isLive = (insp) => !!insp && (insp.status === 'open' || insp.status === 'paused');
+
+export const RESULT_LABEL = { ok: 'OK', fault: 'Fel', na: 'Ej aktuell' };
+/** what the signer found: 'ok' | 'fault' | 'na', or null while unsigned (rows signed before findings existed count as ok) */
+export const resultOf = (item) => (item && item.done ? item.result || 'ok' : null);
+export const countResults = (items = []) => items.reduce((n, i) => { const r = resultOf(i); n[r || 'open']++; return n; }, { ok: 0, fault: 0, na: 0, open: 0 });
+
+/** a signature belongs to its signer: only that person, or an admin, may take it away or change the finding (the database says the same) */
+export const maySign = (item, user) => !item.done || !item.done_by || (!!user && (item.done_by === user.id || user.role === 'admin'));
 
 /** a signed point is locked 24 h after its signature (fail closed when the time is unusable) */
 export function itemLocked(item, now = new Date()) {

@@ -13,17 +13,19 @@
 //   4. A disabled user (profiles.active = false) is refused even with the right password.
 //
 // Secrets (supabase secrets set ...):  ALLOWED_ORIGINS, THROTTLE_SALT, CHALLENGE_SECRET, SITE_URL, plus the mail secrets (see _shared/mail.js).
-// SUPABASE_URL, SUPABASE_ANON_KEY and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase to every function automatically.
+// SUPABASE_URL and the project keys are provided by Supabase to every function automatically (_shared/keys.js picks them).
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.117.3';
 import { corsHeaders, json } from '../_shared/cors.js';
+import { projectKeys } from '../_shared/keys.js';
 import { decide, POLICY } from '../_shared/lockout.js';
 import { looksHuman, makeChallenge, checkChallenge } from '../_shared/drag-verify.js';
 import { countryFrom, clientIp, hashIp, isCountryAllowed, normalizeCountries, DEFAULT_ALLOWED } from '../_shared/geo.js';
 import { sendMail, isPlainEmail } from '../_shared/mail.js';
 
 const env = (k: string) => Deno.env.get(k) ?? '';
-const admin = createClient(env('SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KEY'), { auth: { persistSession: false } });
+const keys = projectKeys(env);
+const admin = createClient(env('SUPABASE_URL'), keys.secret, { auth: { persistSession: false } });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function allowedCountries(): Promise<string[]> {
@@ -129,7 +131,7 @@ Deno.serve(async (req) => {
   await sleep(d.delayMs);                                     // the slowdown: before the password is even looked at
 
   const res = await fetch(`${env('SUPABASE_URL')}/auth/v1/token?grant_type=password`, {
-    method: 'POST', headers: { apikey: env('SUPABASE_ANON_KEY'), 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }),
+    method: 'POST', headers: { apikey: keys.publishable, 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }),
   });
   const session = await res.json().catch(() => ({}));
   if (!res.ok || !session.access_token) {

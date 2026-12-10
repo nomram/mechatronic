@@ -39,6 +39,7 @@ const P = {
   logout: 'M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4M16 8l4 4-4 4M20 12H9',
   camera: 'M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1zM12 17a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z',
   edit: 'M4 20l1-4.5L16 4.5a2.1 2.1 0 0 1 3 3L8 18.5zM14 6.5l3 3',
+  minus: 'M6 12h12',
   warn: 'M12 4L2.5 20h19zM12 10v4M12 17h.01',
   print: 'M7 9V3h10v6M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2M7 14h10v7H7z',
   upload: 'M12 16V4M7 9l5-5 5 5M4 20h16',
@@ -82,9 +83,23 @@ export function toast(msg, { error = false, ms = 3800 } = {}) {
 // hardware Back button closes the dialog instead of leaving the page: each open dialog pushes one history entry, and Back pops it.
 const openStack = [];
 let popping = false;
+let settling = null;      // closing a dialog moves history back one step, which takes the browser a moment
+let settled = null;
+
+/** resolves once that step is done: navigate or open the next dialog only after it, or the step would undo them */
+export const dialogsSettled = () => settling || Promise.resolve();
+function stepBack() {
+  popping = true;
+  settling = new Promise((resolve) => {
+    settled = () => { settled = null; settling = null; resolve(); };
+    setTimeout(() => settled && settled(), 500);                 // a browser that never reports it must not hang the app
+  });
+  history.back();
+  return settling;
+}
 
 window.addEventListener('popstate', () => {
-  if (popping) { popping = false; return; }
+  if (popping) { popping = false; if (settled) settled(); return; }
   const top = openStack[openStack.length - 1];
   if (top) top.dismiss();                       // Back = close the topmost dialog
 });
@@ -112,8 +127,8 @@ export function openDialog({ body, wide = false, on = {}, onSubmit = null, onOpe
       try { if (native) dlg.close(); else dlg.removeAttribute('open'); } catch { /* already closed */ }
       dlg.remove(); if (backdrop) backdrop.remove();
       // we pushed one history entry when opening; take it back unless Back itself closed us
-      if (history.state && history.state.mpDialog && !entry.viaBack) { popping = true; history.back(); }
-      resolve(value === undefined ? null : value);
+      const done = () => resolve(value === undefined ? null : value);
+      if (history.state && history.state.mpDialog && !entry.viaBack) stepBack().then(done); else done();
     }
 
     history.pushState({ mpDialog: true }, '');
@@ -146,10 +161,10 @@ export function openDialog({ body, wide = false, on = {}, onSubmit = null, onOpe
   });
 }
 
-export async function confirmDialog({ title, text = '', ok = 'OK', danger = false }) {
+export async function confirmDialog({ title, text = '', ok = 'OK', cancel = 'Avbryt', danger = false }) {
   const r = await openDialog({
     body: html`<h2>${title}</h2>${text ? html`<p class="muted">${text}</p>` : ''}
-      <div class="actions"><button class="btn text" data-act="close">Avbryt</button><button class="btn ${danger ? 'danger' : 'primary'}" data-act="yes">${ok}</button></div>`,
+      <div class="actions"><button class="btn text" data-act="close">${cancel}</button><button class="btn ${danger ? 'danger' : 'primary'}" data-act="yes">${ok}</button></div>`,
     on: { yes: (el, e, c) => c.close('yes') },
   });
   return r === 'yes';

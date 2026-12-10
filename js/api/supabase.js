@@ -6,6 +6,7 @@
 // handed to supabase-js. "Remember me" picks where that session lives: localStorage (kept) or sessionStorage (until
 // the tab closes). The password itself is never stored by the app.
 
+import { publicKeyHeaders } from '../../modules/keys.js';
 import { ApiError, fromSupabase } from './errors.js';
 import { cleanText } from '../../modules/sanitize.js';
 import { verifyChain } from '../../modules/hash-chain.js';
@@ -20,6 +21,7 @@ export function createSupabaseApi(cfg) {
     setItem: (k, v) => { try { (remember() ? localStorage : sessionStorage).setItem(k, v); } catch { /* not persisted */ } },
     removeItem: (k) => { try { localStorage.removeItem(k); sessionStorage.removeItem(k); } catch { /* nothing */ } },
   };
+  const keyHeaders = publicKeyHeaders(cfg.supabaseAnonKey);
   const sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, {
     auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storage: store, storageKey: 'mp_auth' },
   });
@@ -67,7 +69,7 @@ export function createSupabaseApi(cfg) {
   async function gate(body) {
     let res;
     try {
-      res = await fetch(fnUrl('login-gate'), { signal: AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined, method: 'POST', headers: { 'Content-Type': 'application/json', apikey: cfg.supabaseAnonKey, Authorization: `Bearer ${cfg.supabaseAnonKey}` }, body: JSON.stringify(body) });
+      res = await fetch(fnUrl('login-gate'), { signal: AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined, method: 'POST', headers: { 'Content-Type': 'application/json', ...keyHeaders }, body: JSON.stringify(body) });
     } catch { throw new ApiError('network', 'Det går inte att nå servern just nu.'); }
     const data = await res.json().catch(() => ({}));
     return { status: res.status, data };
@@ -122,7 +124,8 @@ export function createSupabaseApi(cfg) {
         const evs = unwrap(await sb.from('calendar_events').select('machine_id, kind, starts_at, ends_at').is('cancelled_at', null).gt('ends_at', new Date().toISOString()));
         const by = new Map();
         for (const e of evs) { if (!by.has(e.machine_id)) by.set(e.machine_id, []); by.get(e.machine_id).push(e); }
-        return rows.map((m) => ({ ...m, availability: toApiShape(availability(by.get(m.id) || [])), model_name: m.machine_models?.name || m.model_code, workshop_name: m.workshops?.name || '' }));
+        const checking = new Set(unwrap(await sb.from('inspections').select('machine_id').eq('kind', 'incoming').in('status', ['open', 'paused'])).map((i) => i.machine_id));
+        return rows.map((m) => ({ ...m, availability: toApiShape(availability(by.get(m.id) || [], new Date(), { inspecting: checking.has(m.id) })), model_name: m.machine_models?.name || m.model_code, workshop_name: m.workshops?.name || '' }));
       },
       async get(number) {
         const m = unwrap(await sb.from('machines').select('*, machine_models(*), workshops(name), profiles!machines_assigned_to_fkey(display_name)').eq('number', String(number).toUpperCase()).maybeSingle());
@@ -205,7 +208,7 @@ export function createSupabaseApi(cfg) {
 
     service: {
       async tasksAll() { return unwrap(await sb.from('service_tasks').select('*').is('archived_at', null)); },
-      async recordsAll() { return unwrap(await sb.from('service_records').select('id, machine_id, task_id, task, done_at, operating_hours').order('done_at', { ascending: false }).limit(5000)); },
+      async recordsAll() { return unwrap(await sb.from('service_records').select('id, machine_id, task_id, task, done_at, operating_hours, corrects_id').order('done_at', { ascending: false }).limit(5000)); },
       async tasks(modelCode) { return unwrap(await sb.from('service_tasks').select('*').eq('model_code', modelCode).is('archived_at', null).order('created_at')); },
       async records(machineId) {
         const names = await staffNames();                       // a mechanic cannot read other people's profile rows, but may see who signed
@@ -214,7 +217,7 @@ export function createSupabaseApi(cfg) {
       },
       async addRecord(p) {
         const { data: s } = await sb.auth.getSession();
-        return unwrap(await sb.from('service_records').insert({ machine_id: p.machine_id, task_id: p.task_id || null, task: cleanText(p.task, { max: 400 }), done_at: p.done_at || new Date().toISOString(), done_by: s.session.user.id, operating_hours: p.operating_hours ?? null, note: cleanText(p.note, { max: 2000, multiline: true }) }).select().single());
+        return unwrap(await sb.from('service_records').insert({ machine_id: p.machine_id, task_id: p.task_id || null, task: cleanText(p.task, { max: 400 }), done_at: p.done_at || new Date().toISOString(), done_by: s.session.user.id, operating_hours: p.operating_hours ?? null, note: cleanText(p.note, { max: 2000, multiline: true }), corrects_id: p.corrects_id || null }).select().single());
       },
       async verify(id, on = true) { unwrap(await sb.rpc('verify_service_task', { p_id: id, p_verified: on })); },
     },
@@ -236,30 +239,36 @@ export function createSupabaseApi(cfg) {
         if (!i) return null;
         const items = unwrap(await sb.from('inspection_items').select('*').eq('inspection_id', id).order('position'));
         const names = await staffNames();
-        return { ...i, started_by_name: names.get(i.started_by) || '', items: items.map((x) => ({ ...x, done_by_name: names.get(x.done_by) || '' })) };
+        return { ...i, started_by_name: names.get(i.started_by) || '', cancelled_by_name: names.get(i.cancelled_by) || '', items: items.map((x) => ({ ...x, done_by_name: names.get(x.done_by) || '', note_by_name: names.get(x.note_by) || '' })) };
       },
       async setStatus(id, status) { unwrap(await sb.from('inspections').update({ status }).eq('id', id)); },
+      async cancel(id, reason) {
+        const why = cleanText(reason, { max: 300 });
+        if (!why) throw new ApiError('invalid', 'Skriv varför besiktningen avbryts.');
+        unwrap(await sb.from('inspections').update({ status: 'cancelled', cancel_reason: why }).eq('id', id));
+      },
       async board() {
         const day = new Date(); day.setHours(0, 0, 0, 0);
         const live = unwrap(await sb.from('inspections').select('*').in('status', ['open', 'paused']).order('created_at', { ascending: false }).limit(100));
         const done = unwrap(await sb.from('inspections').select('*').eq('status', 'done').gte('completed_at', day.toISOString()).order('completed_at', { ascending: false }).limit(50));
         const rows = [...live, ...done]; if (!rows.length) return [];
-        const items = unwrap(await sb.from('inspection_items').select('inspection_id, done, note').in('inspection_id', rows.map((r) => r.id)).limit(5000));
+        const items = unwrap(await sb.from('inspection_items').select('inspection_id, done, note, result').in('inspection_id', rows.map((r) => r.id)).limit(5000));
         const names = await staffNames();
-        return rows.map((i) => { const its = items.filter((x) => x.inspection_id === i.id); return { ...i, started_by_name: names.get(i.started_by) || '', total: its.length, done: its.filter((x) => x.done).length, notes: its.filter((x) => x.note).length }; });
+        return rows.map((i) => { const its = items.filter((x) => x.inspection_id === i.id); return { ...i, started_by_name: names.get(i.started_by) || '', total: its.length, done: its.filter((x) => x.done).length, notes: its.filter((x) => x.note).length, faults: its.filter((x) => x.done && x.result === 'fault').length }; });
       },
       async notes() {
-        const live = unwrap(await sb.from('inspections').select('id, machine_id, started_by, created_at').in('status', ['open', 'paused']).limit(100));
+        const live = unwrap(await sb.from('inspections').select('id, machine_id').in('status', ['open', 'paused']).limit(100));
         if (!live.length) return [];
         const by = new Map(live.map((i) => [i.id, i]));
-        const items = unwrap(await sb.from('inspection_items').select('id, inspection_id, label, note, done_by, done_at').in('inspection_id', live.map((i) => i.id)).neq('note', '').limit(500));
+        const items = unwrap(await sb.from('inspection_items').select('id, inspection_id, label, note, note_by, note_at, done, result').in('inspection_id', live.map((i) => i.id)).neq('note', '').limit(500));
         const names = await staffNames();
-        return items.map((x) => ({ id: x.id, inspection_id: x.inspection_id, machine_id: by.get(x.inspection_id).machine_id, label: x.label, note: x.note, by_name: names.get(x.done_by || by.get(x.inspection_id).started_by) || '', at: x.done_at || by.get(x.inspection_id).created_at }));
+        return items.map((x) => ({ id: x.id, inspection_id: x.inspection_id, machine_id: by.get(x.inspection_id).machine_id, label: x.label, note: x.note, by_name: names.get(x.note_by) || '', at: x.note_at, fault: x.done && x.result === 'fault' }));
       },
       async start(machineId, templateId) { return unwrap(await sb.rpc('start_inspection', { p_machine: machineId, p_template: templateId })); },
       async setItem(id, patch) {
         const row = {};
         if ('done' in patch) row.done = !!patch.done;
+        if (patch.result) row.result = patch.result;
         if ('note' in patch) row.note = cleanText(patch.note, { max: 1000, multiline: true });
         unwrap(await sb.from('inspection_items').update(row).eq('id', id));
       },
@@ -334,7 +343,7 @@ export function createSupabaseApi(cfg) {
 
     mail: {
       async subscribe(email) {
-        const res = await fetch(fnUrl('fleet-mail'), { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: cfg.supabaseAnonKey, Authorization: `Bearer ${cfg.supabaseAnonKey}` }, body: JSON.stringify({ action: 'subscribe', email }) }).catch(() => null);
+        const res = await fetch(fnUrl('fleet-mail'), { method: 'POST', headers: { 'Content-Type': 'application/json', ...keyHeaders }, body: JSON.stringify({ action: 'subscribe', email }) }).catch(() => null);
         if (!res) throw new ApiError('network', 'Det går inte att nå servern just nu.');
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new ApiError(res.status === 429 ? 'locked' : 'invalid', data.error || 'Det gick inte.');

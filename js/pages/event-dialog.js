@@ -2,7 +2,7 @@
 // Mechanics and admins both use it. Nothing is deleted: "Avboka" marks the booking cancelled and it stays in the log.
 import { html } from '../util.js';
 import { openDialog, toast, confirmDialog, icon } from '../ui.js';
-import { buildEventRange, isoToStockholm, todayStockholm, stockholmToIso } from '../../modules/calendar-range.js';
+import { buildEventRange, formatRange, isoToStockholm, todayStockholm, stockholmToIso } from '../../modules/calendar-range.js';
 import { addDays, dayInfo } from '../../modules/holidays-se.js';
 import { createRangePicker } from '../range-picker.js';
 import { weekEnd, weekStart } from '../../modules/range-pick.js';
@@ -96,6 +96,10 @@ export async function openEventDialog({ api, machines, event = null, machineId =
       const r = buildEventRange({ startDate: el.startDate.value, startTime: el.startTime.value, endDate: el.endDate.value, endTime: el.endTime.value, allDay: el.allDay.checked });
       const machine_id = event ? event.machine_id : (el.machine_id.value || machineId);
       if (!machine_id) throw new Error('Välj en maskin.');
+      // already taken at that time: it can still be booked (a service visit during a rental is real), but only after a yes
+      const moved = !event || r.starts_at !== event.starts_at || r.ends_at !== event.ends_at;
+      const taken = moved ? (await api.events.list({ from: r.starts_at, to: r.ends_at })).filter((x) => x.machine_id === machine_id && !x.cancelled_at && (!event || x.id !== event.id)) : [];
+      if (taken.length && !await confirmDialog({ title: 'Maskinen är redan bokad', text: taken.slice(0, 3).map((x) => `${KINDS.find((k) => k[0] === x.kind)[1]}${x.title ? ' "' + x.title + '"' : ''}: ${formatRange(x)}`).join(' · '), ok: 'Boka ändå', cancel: 'Ändra datum', danger: true })) return;
       if (event) await api.events.update(event.id, { kind: v.kind, title: el.title.value, note: el.note.value, ...r });
       else await api.events.create({ machine_id, kind: v.kind, title: el.title.value, note: el.note.value, ...r });
       saved = true; toast('Bokningen är sparad'); c.close();

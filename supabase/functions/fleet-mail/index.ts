@@ -9,12 +9,14 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.117.3';
 import { corsHeaders, json } from '../_shared/cors.js';
+import { projectKeys } from '../_shared/keys.js';
 import { countryFrom, clientIp, hashIp, isCountryAllowed, normalizeCountries, DEFAULT_ALLOWED } from '../_shared/geo.js';
 import { sendMail, isPlainEmail } from '../_shared/mail.js';
 import { gatewayAddress, smsText } from '../_shared/sms-gateway.js';
 
 const env = (k: string) => Deno.env.get(k) ?? '';
-const service = createClient(env('SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KEY'), { auth: { persistSession: false } });
+const keys = projectKeys(env);
+const service = createClient(env('SUPABASE_URL'), keys.secret, { auth: { persistSession: false } });
 const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
 const sha256 = async (s: string) => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
 // Supabase serves HTML from functions as plain text, so the mail links answer with a redirect to a small page inside the app
@@ -78,7 +80,7 @@ Deno.serve(async (req) => {
 
   // --- staff only from here ---
   const token = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '');
-  const asUser = createClient(env('SUPABASE_URL'), env('SUPABASE_ANON_KEY'), { global: { headers: { Authorization: `Bearer ${token}` } }, auth: { persistSession: false } });
+  const asUser = createClient(env('SUPABASE_URL'), keys.publishable, { global: { headers: { Authorization: `Bearer ${token}` } }, auth: { persistSession: false } });
   const { data: who } = token ? await asUser.auth.getUser(token) : { data: null };
   const { data: me } = who?.user ? await service.from('profiles').select('role, active').eq('id', who.user.id).maybeSingle() : { data: null };
   if (!me || !me.active || !['mechanic', 'admin'].includes(me.role)) return json(403, { error: 'inte behörig' }, cors);

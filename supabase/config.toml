@@ -1,16 +1,19 @@
 # Supabase CLI configuration for the functions (the project itself is configured in the dashboard).
-# fleet-mail also answers plain GET links from emails (confirm / unsubscribe), which carry no login, so its JWT check is off;
-# it checks the staff token itself for every action that needs one. login-gate is called before anyone has logged in with only
-# the public anon key, so it keeps the default check.
+# The platform's own JWT check only understands the old anon / service_role style keys, not the new publishable / secret keys, so it is
+# off and every function decides for itself who may call it:
+#   admin-users   signed-in, active administrator only (the caller's token is verified)
+#   assistant     signed-in, active mechanic or administrator only, from the app's own address
+#   fleet-mail    public: subscribe and the confirm / unsubscribe links in mails; everything else needs a signed-in staff member
+#   login-gate    public by nature (nobody is signed in yet): protected by the attempt counter, the slider and the country check
 
 [functions.fleet-mail]
 verify_jwt = false
 
 [functions.login-gate]
-verify_jwt = true
+verify_jwt = false
 
 [functions.admin-users]
-verify_jwt = true
+verify_jwt = false
 
 [functions.assistant]
-verify_jwt = true
+verify_jwt = false

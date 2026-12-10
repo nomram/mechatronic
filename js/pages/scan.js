@@ -2,15 +2,15 @@
 // Staff can also just use the phone's own camera app - the QR holds an ordinary link - this page is for scanning from inside the app.
 import { html, delegate, $, formField } from '../util.js';
 import { icon, toast } from '../ui.js';
-import { parseMachineNumber } from '../../modules/machine-number.js';
+import { looseMachineNumber } from '../../modules/machine-number.js';
 import * as logger from '../logger.js';
 
 /** A scanned text -> a machine number, from either our link (#/m/IC325-1) or the bare number. */
 export function numberFromScan(text) {
   const t = String(text || '').trim();
   const m = /#\/m\/([^/?#\s]+)/.exec(t);
-  const cand = decodeURIComponent(m ? m[1] : t).toUpperCase();
-  return parseMachineNumber(cand) ? cand : '';
+  let cand = m ? m[1] : t; try { cand = decodeURIComponent(cand); } catch { /* typed text with a % in it */ }
+  return looseMachineNumber(cand);
 }
 
 export async function render(ctx) {

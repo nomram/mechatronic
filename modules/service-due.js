@@ -21,8 +21,30 @@ function addMonths(isoDate, n) {
   return `${ny}-${String(nm + 1).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}`;
 }
 
+/** the records that count: a corrected record is replaced by the one pointing at it (the old row stays in the history) */
+export function currentRecords(records = []) {
+  const replaced = new Set(records.map((r) => r.corrects_id).filter(Boolean));
+  return records.filter((r) => !replaced.has(r.id));
+}
+
+/** the highest hour-meter reading among the records that count, or null */
+export function latestHours(records = []) {
+  const all = currentRecords(records).map((r) => r.operating_hours).filter((h) => h != null);
+  return all.length ? Math.max(...all) : null;
+}
+
+/** an hour-meter reading worth asking about: lower than before, or more hours than the machine can have run since */
+export function oddHours(hours, records = [], now = new Date()) {
+  const prev = latestHours(records);
+  if (hours == null || prev == null) return null;
+  const last = Math.max(...currentRecords(records).filter((r) => r.operating_hours === prev).map((r) => new Date(r.done_at).getTime()));
+  const possible = Math.max(500, ((now.getTime() - last) / MS_DAY) * 24);
+  return hours < prev || hours - prev > possible ? prev : null;
+}
+
 export function dueTasks(tasks = [], records = [], { now = new Date(), hoursNow = null, soonDays = 14 } = {}) {
   const today = dateOf(now);
+  records = currentRecords(records);
   return tasks.filter((t) => !t.archived_at).map((t) => {
     const mine = records
       .filter((r) => r.task_id === t.id || (!r.task_id && r.task === t.task))

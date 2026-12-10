@@ -3,7 +3,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { holidaysSE, dayInfo, easterSunday, isRedDay, isoWeek, addDays } from '../holidays-se.js';
-import { parseMachineNumber, nextMachineNumber, formatMachineNumber, normalizeModelCode, isValidMachineNumber } from '../machine-number.js';
+import { parseMachineNumber, nextMachineNumber, formatMachineNumber, normalizeModelCode, isValidMachineNumber, looseMachineNumber } from '../machine-number.js';
+import { currentRecords, latestHours, oddHours } from '../service-due.js';
+import { countResults, maySign } from '../checklist.js';
 import { normalizePhone, smsLink, mailtoLink, telLink, prolongMessage, shareLinks } from '../contact-links.js';
 import { availability, daysRemainingLabel } from '../availability.js';
 import { isLocked, lockLabel, progress, nextOpenIndex, DEFAULT_TEMPLATES } from '../checklist.js';
@@ -241,4 +243,40 @@ test('service templates exist for every model, all unverified, with sources', ()
   assert.equal(describeInterval({ months: 12 }), 'Varje år');
   assert.equal(describeInterval({ kind: 'first', hours: 500 }), 'Efter de första 500 driftstimmarna');
   assert.equal(describeInterval({ kind: 'asneeded' }), 'Vid behov');
+});
+
+test('a machine that is taken in reads as being checked, not as free', () => {
+  const now = new Date('2026-12-03T12:00:00Z');
+  const a = availability([], now, { inspecting: true });
+  assert.equal(a.state, 'service'); assert.equal(a.inspecting, true); assert.equal(a.until, null);
+  const rented = availability([{ kind: 'rental', starts_at: '2026-12-01T00:00:00Z', ends_at: '2026-12-10T00:00:00Z' }], now, { inspecting: true });
+  assert.equal(rented.state, 'uthyrd');                                          // the booking still stands until someone ends it
+});
+
+test('loosely typed machine numbers', () => {
+  for (const t of ['IC325-1', 'ic325 1', 'IC 325-1', 'IC 325 1', 'IC325–1', 'IC325_1', 'IC325 - 1', 'IC325-01']) assert.equal(looseMachineNumber(t), 'IC325-1', t);
+  assert.equal(looseMachineNumber('ic650-710 3'), 'IC650-710-3');
+  for (const t of ['', 'IC325', 'kolvtätning', 'IC325-0', '1']) assert.equal(looseMachineNumber(t), '', t);
+});
+
+test('a corrected service record no longer counts, and an odd hour reading is noticed', () => {
+  const recs = [
+    { id: 'a', operating_hours: 4400, done_at: '2026-11-01T08:00:00Z' },
+    { id: 'b', operating_hours: 45000, done_at: '2026-12-01T08:00:00Z' },
+    { id: 'c', operating_hours: 4500, done_at: '2026-12-01T08:00:00Z', corrects_id: 'b' },
+  ];
+  assert.deepEqual(currentRecords(recs).map((r) => r.id), ['a', 'c']);
+  assert.equal(latestHours(recs), 4500);
+  const now = new Date('2026-12-02T08:00:00Z');
+  assert.equal(oddHours(45000, recs, now), 4500); assert.equal(oddHours(450, recs, now), 4500);
+  assert.equal(oddHours(4520, recs, now), null); assert.equal(oddHours(100, [], now), null);
+});
+
+test('findings: unsigned, signed and who may change them', () => {
+  const items = [{ done: true, result: 'fault', done_by: 'u1' }, { done: true }, { done: false }];
+  assert.deepEqual(countResults(items), { ok: 1, fault: 1, na: 0, open: 1 });
+  assert.equal(maySign(items[0], { id: 'u2', role: 'mechanic' }), false);
+  assert.equal(maySign(items[0], { id: 'u1', role: 'mechanic' }), true);
+  assert.equal(maySign(items[0], { id: 'u2', role: 'admin' }), true);
+  assert.equal(maySign(items[2], { id: 'u2', role: 'mechanic' }), true);
 });
