@@ -42,7 +42,7 @@ export async function render(ctx) {
     html: html`<div class="chat-shell" id="shell">
       <div class="pdf-bar"><div class="grow"><h1 style="font-size:20px">Assistent</h1><div class="muted" id="mode"></div><button class="btn text hidden" id="dl" data-act="dl" style="padding:0;height:auto;min-height:0">Ladda ner offline-assistenten</button></div>
         <button class="icon-btn" data-act="clear" aria-label="Rensa samtalet" title="Rensa samtalet">${icon('close')}</button>
-        <button class="icon-btn" data-act="settings" aria-label="Inställningar" title="Inställningar">${icon('machine')}</button></div>
+        <button class="icon-btn" data-act="settings" aria-label="Inställningar" title="Inställningar">${icon('settings')}</button></div>
       <div class="chat-scroll" id="chat" aria-live="polite"></div>
       <div class="chips" id="chips"></div>
       <form class="chat-input" id="f"><textarea name="q" id="q" rows="1" maxlength="1500" placeholder="Ställ en fråga…" aria-label="Din fråga"></textarea>

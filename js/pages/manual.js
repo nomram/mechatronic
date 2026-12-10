@@ -175,7 +175,7 @@ export async function render(ctx) {
               <div class="row wrap"><button class="btn grow" data-act="m-rot">${icon('rotate', 18)} Rotera sidan ${viewer ? viewer.current : ''}${rot ? ` (${rot}°)` : ''}</button><button class="btn grow" data-act="m-rotall">${icon('rotate', 18)} Rotera alla</button></div>
               <div class="row wrap"><button class="btn grow" data-act="m-fitw">Anpassa bredd</button><button class="btn grow" data-act="m-fitp">Anpassa sida</button></div>
               <div class="row wrap"><button class="btn grow" data-act="m-night">${icon('moon', 18)} Nattläge: ${viewer && viewer.isNight() ? 'på' : 'av'}</button><button class="btn grow" data-act="m-focus">${icon('expand', 18)} Fokusläge</button></div>
-              <button class="btn block" data-act="m-dl">${icon('upload', 18)} Ladda ner hela PDF-filen</button>
+              <button class="btn block" data-act="m-dl">${icon('download', 18)} Ladda ner hela PDF-filen</button>
               ${canAnnotate ? html`<a class="btn block" href="#/anteckningar">${icon('note', 18)} Mina anteckningar</a>` : ''}
               <p class="muted" style="margin:4px 0 0">Tangenter: ← → sida · Home/End · + − zoom · R rotera · N natt · F fokus · B tillbaka · / sök</p>
             </div>`,

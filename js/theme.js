@@ -10,7 +10,7 @@ export function applyTheme(mode = getTheme()) {
   if (mode === 'light' || mode === 'dark') root.setAttribute('data-theme', mode); else root.removeAttribute('data-theme');
   const dark = mode === 'dark' || (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', dark ? '#202124' : '#ffffff');
+  if (meta) meta.setAttribute('content', dark ? '#171a20' : '#ffffff');
 }
 
 export function setTheme(mode) {

@@ -22,9 +22,10 @@ export async function render(ctx) {
   const m = await api.machines.get(number);
   if (!m) return { title: 'Hittades inte', html: html`<div class="empty stack"><h1>Maskinen finns inte</h1><p>Numret ${number} hittades inte.</p><div><a class="btn" href="#/maskiner">Till maskinerna</a></div></div>` };
 
-  const header = html`<div class="stack" style="gap:8px">
-    <div class="row hdr"><a class="icon-btn" href="#/maskiner" aria-label="Tillbaka">${icon('back')}</a>
-      <div class="grow"><div class="muted">${m.model ? m.model.name : m.model_code}${m.model && m.model.manufacturer ? ' · ' + m.model.manufacturer : ''}</div><h1>${m.number}</h1>${m.name ? html`<div class="muted">${m.name}</div>` : ''}</div>
+  const header = html`<div class="stack" style="gap:14px">
+    <a class="back" href="#/maskiner">${icon('back', 16)} Maskiner</a>
+    <div class="page-head machine-head">
+      <div class="grow"><div class="sub">${m.model ? m.model.name : m.model_code}${m.model && m.model.manufacturer ? ' · ' + m.model.manufacturer : ''}</div><h1>${m.number}</h1>${m.name ? html`<div class="muted">${m.name}</div>` : ''}</div>
       ${m.archived_at ? html`<span class="badge danger">Arkiverad</span>` : ''}
       <span class="badge ${m.availability.state === 'ledig' ? 'ok' : m.availability.state === 'service' ? 'service' : 'rental'}"><span class="dot"></span>${STATE_LABEL[m.availability.state]}${m.availability.days_remaining ? ' · ' + daysRemainingLabel(m.availability.days_remaining) : ''}</span></div>
     <nav class="tabs" aria-label="Maskinflikar">${TABS.map(([k, l]) => html`<a href="#/m/${encodeURIComponent(m.number)}${k ? '/' + k : ''}" aria-current="${(tab || '') === k || (k === 'besiktning' && tab === 'besiktning') ? 'page' : 'false'}">${l}</a>`)}</nav></div>`;
@@ -59,10 +60,10 @@ async function overview(ctx, m) {
         <button class="btn big" data-act="share">${icon('share', 20)} Dela</button>
         <a class="btn big" href="#/m/${encodeURIComponent(m.number)}/etikett">${icon('qr', 20)} QR-etikett</a>
       </div>
-      ${running.length || notes.length || wanted.length ? html`<div class="card flat"><h3>Pågående arbete <span class="muted" style="font-size:12px">(syns bara för mekaniker)</span></h3>
-        ${running.map((i) => html`<a class="row" href="${inspUrl(i.id)}" style="color:inherit;text-decoration:none">${icon('checklist', 20)}<span class="grow">${i.name} <span class="badge ${i.status === 'paused' ? 'service' : ''}">${INSP_STATUS[i.status]}</span><br><span class="muted" style="font-size:12px">Mottagen ${fmtDateTime(i.created_at)}${i.started_by_name ? ' av ' + i.started_by_name : ''} · ${i.done}/${i.total} signerade</span></span>${icon('next', 18)}</a>`)}
-        ${notes.length ? html`<div class="list" style="margin-top:6px">${notes.map((n) => html`<a href="${inspUrl(n.inspection_id)}" style="color:inherit;text-decoration:none;align-items:flex-start">${icon('note', 18)}<span class="grow"><span class="muted">${n.label}</span><br>${n.note}<div class="muted" style="font-size:12px">${n.by_name || ''} ${fmtDateTime(n.at)}</div></span></a>`)}</div>` : ''}
-        ${wanted.length ? html`<div style="margin-top:8px"><b>Delar:</b> ${wanted.map((p) => html`<span class="badge ${p.status === 'ordered' ? 'service' : ''}">${p.qty} × ${p.part_number ? p.part_number : p.name} · ${PARTS_STATUS[p.status]}</span> `)}</div>` : ''}</div>` : ''}
+      ${running.length || notes.length || wanted.length ? html`<section class="panel"><div class="panel-head">${icon('wrench', 20)}<h2>Pågående arbete</h2><span class="grow"></span><span class="muted small">Syns bara för mekaniker</span></div>
+        ${running.map((i) => html`<a class="item" href="${inspUrl(i.id)}">${icon('checklist', 20)}<span class="grow"><span class="title">${i.name}</span> <span class="badge ${i.status === 'paused' ? 'service' : ''}">${INSP_STATUS[i.status]}</span><br><span class="muted small">Mottagen ${fmtDateTime(i.created_at)}${i.started_by_name ? ' av ' + i.started_by_name : ''} · ${i.done}/${i.total} signerade</span></span>${icon('next', 16)}</a>`)}
+        ${notes.map((n) => html`<a class="item top" href="${inspUrl(n.inspection_id)}">${icon('note', 20)}<span class="grow"><div class="title">${n.note}</div><div class="muted small">${n.label}</div><div class="muted small">${n.by_name || ''} ${fmtDateTime(n.at)}</div></span></a>`)}
+        ${wanted.length ? html`<div class="item">${icon('cart', 20)}<div class="grow row wrap" style="gap:6px">${wanted.map((p) => html`<span class="badge ${p.status === 'ordered' ? 'service' : ''}">${p.qty} × ${p.part_number ? p.part_number : p.name} · ${PARTS_STATUS[p.status]}</span>`)}</div></div>` : ''}</section>` : ''}
       <div class="row wrap" style="align-items:flex-start;gap:16px">
         <div class="card grow" style="min-width:280px">
           <h2 style="margin-bottom:12px">Uppgifter</h2>
@@ -152,7 +153,7 @@ async function historyTab(ctx, m) {
   return {
     html: html`<div class="stack">
       <div class="row"><div class="grow muted">Allt som gjorts på maskinen. Poster raderas aldrig - ett misstag rättas med en ny post.</div><button class="btn primary" data-act="add">${icon('add', 18)} Ny serviceanteckning</button></div>
-      ${items.length ? html`<div class="card"><div class="list">${items.map((x) => x.kind === 'service' ? html`<div>${icon('machine', 22)}<div class="grow"><div>${x.r.task}</div>
+      ${items.length ? html`<div class="card"><div class="list">${items.map((x) => x.kind === 'service' ? html`<div>${icon('wrench', 22)}<div class="grow"><div>${x.r.task}</div>
           <div class="muted">${fmtDateTime(x.r.done_at)}${x.r.done_by_name ? ' · ' + x.r.done_by_name : ''}${x.r.operating_hours != null ? ' · ' + x.r.operating_hours + ' h' : ''}</div>${x.r.note ? html`<div>${x.r.note}</div>` : ''}</div></div>`
         : html`<a href="#/m/${encodeURIComponent(m.number)}/besiktning/${x.i.id}" style="color:inherit;text-decoration:none">${icon('checklist', 22)}<div class="grow"><div>${x.i.name}</div><div class="muted">${fmtDateTime(x.i.created_at)} · ${INSP_STATUS[x.i.status] || x.i.status}</div></div></a>`)}</div></div>` : html`<div class="empty">Ingen historik än.</div>`}
     </div>`,

@@ -3,7 +3,7 @@
 // behind a stale cache); offline, the last good copy is served. Only this app's own files and its four pinned CDN libraries are
 // cached - never the database / Edge Function traffic (different origin, and it must always be live and permissioned).
 // Bump VERSION when this list changes; scripts/tests/sw.test.mjs fails if a file is missing from it.
-const VERSION = 'mp-v4';
+const VERSION = 'mp-v5';
 const SHELL = [
   './', 'index.html', 'reset.html', 'manifest.webmanifest', 'css/app.css',
   'js/main.js', 'js/config.js', 'js/util.js', 'js/ui.js', 'js/theme.js', 'js/logger.js', 'js/slider.js', 'js/reset.js', 'js/frame-guard.js',

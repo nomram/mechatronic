@@ -22,6 +22,7 @@ const STAFF_ROUTES = new Set(Object.keys(PAGE_FILE));
 let user = null;
 let navToken = 0;
 let currentCleanup = null;      // a page's mount() may return a function that stops its timers/listeners/workers
+let shownHash = null;           // the address on screen: a redraw of the same page keeps the scroll position and does not fade in again
 
 export const go = (hash) => { if (location.hash === hash) refresh(); else location.hash = hash; };
 export const refresh = () => route();
@@ -73,13 +74,16 @@ async function route() {
   }
   if (token !== navToken) return;           // a newer navigation started while this one was loading
 
+  const moved = location.hash !== shownHash;
+  shownHash = location.hash;
   const body = out && out.html !== undefined ? out.html : out;
   if (shell === 'bare') app.innerHTML = asHtml(body);
   else app.innerHTML = shellHtml(shell, asHtml(body), first, !!ctx.wide);
   const root = shell === 'bare' ? app : $('#page', app);
   if (shell !== 'bare') wireShell();
+  if (moved && shell !== 'bare' && root) root.classList.add('enter');
   if (out && typeof out.mount === 'function') { try { const c = out.mount(root, ctx); if (typeof c === 'function') currentCleanup = c; } catch (e) { logger.error('Fel i sidans funktioner:', e); } }
-  window.scrollTo({ top: 0 });
+  if (moved) window.scrollTo({ top: 0 });
   document.title = (out && out.title ? out.title + ' · ' : '') + config.appName;
 }
 
@@ -102,7 +106,7 @@ function topbar() {
   return html`<header class="topbar" role="banner">
     <a class="brand" href="#/"><span class="logo">M</span><span class="name">${config.appName}</span></a>
     ${isStaff() ? html`<div class="search"><span class="ico">${icon('search')}</span>
-      <input id="gsearch" type="search" placeholder="Sök maskin eller artikel" autocomplete="off" aria-label="Sök"><div id="gsuggest" class="suggest hidden"></div></div>` : html`<div class="grow"></div>`}
+      <input id="gsearch" type="search" placeholder="${matchMedia('(max-width: 520px)').matches ? 'Sök' : 'Sök maskin eller artikel'}" autocomplete="off" aria-label="Sök"><div id="gsuggest" class="suggest hidden"></div></div>` : html`<div class="grow"></div>`}
     <button class="icon-btn" data-act="theme" title="Tema (system / ljust / mörkt)" aria-label="Byt tema">${icon('theme')}</button>
     ${user ? html`<button class="icon-btn" data-act="usermenu" aria-label="Konto" title="${user.display_name || user.email}">${icon('user')}</button>`
       : html`<a class="btn" href="#/login">Logga in</a>`}

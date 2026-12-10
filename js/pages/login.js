@@ -16,8 +16,8 @@ export async function render(ctx) {
     </div></div>` : html`
     <div class="auth"><div class="box">
       <div class="stack">
-        <div style="text-align:center"><span class="brand" style="justify-content:center;font-size:24px"><span class="logo" style="width:36px;height:36px;font-size:20px">M</span>${ctx.config.appName}</span>
-        <h1 style="margin-top:20px;font-size:22px">Logga in</h1></div>
+        <div style="text-align:center"><span class="logo lg" aria-hidden="true">M</span>
+        <h1 style="margin-top:14px;font-size:22px">Logga in</h1><div class="muted">${ctx.config.appName}</div></div>
         ${api.mode === 'local' ? html`<div class="banner">${api.label}<br>Demokonton: <b>admin@demo.local</b> eller <b>mekaniker@demo.local</b>, lösenord <b>demo</b>.</div>` : ''}
         <div id="msg" class="banner err hidden" role="alert"></div>
         <form id="f" class="stack" style="gap:14px" autocomplete="on" novalidate>

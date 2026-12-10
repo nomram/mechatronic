@@ -9,6 +9,7 @@ import { REQ_STATUS } from '../../modules/parts-order.js';
 import { takeInMachine, openOrderDialog, openStartService, openPartRequest } from '../inspection-actions.js';
 import { toCsv, safeFileName } from '../../modules/csv.js';
 import { todayStockholm } from '../../modules/calendar-range.js';
+import { isoWeek } from '../../modules/holidays-se.js';
 
 export async function render(ctx) {
   const { api } = ctx;
@@ -39,52 +40,90 @@ export async function render(ctx) {
   const live = boardOrder(board.filter((i) => i.status !== 'done')); const doneToday = boardOrder(board.filter((i) => i.status === 'done'));
 
   let filter = 'alla'; let q = '';
+  const stateOf = (m) => (m.availability || { state: 'ledig' }).state;
+  const stateClass = (s) => (s === 'ledig' ? 'ok' : s === 'service' ? 'service' : 'rental');
 
   const card = (m) => {
     const a = m.availability || { state: 'ledig' };
-    return html`<a class="card click" href="#/m/${encodeURIComponent(m.number)}" style="color:inherit;text-decoration:none">
-      <div class="row"><div class="grow"><div style="font-size:20px;font-weight:500">${m.number}</div><div class="muted">${m.name || m.model_name}</div></div>
-        <span class="badge ${a.state === 'ledig' ? 'ok' : a.state === 'service' ? 'service' : 'rental'}"><span class="dot"></span>${STATE_LABEL[a.state]}</span></div>
-      <div class="muted" style="margin-top:10px">${m.model_name}${m.serial ? ` · ${m.serial}` : ''}</div>
-      ${a.state !== 'ledig' && a.days_remaining ? html`<div style="margin-top:4px">${daysRemainingLabel(a.days_remaining)}</div>` : ''}
-      ${m.accessories && m.accessories.length ? html`<div class="row wrap" style="margin-top:8px">${m.accessories.map((x) => html`<span class="badge">${x}</span>`)}</div>` : ''}
+    return html`<a class="card click fleet-card plain" href="#/m/${encodeURIComponent(m.number)}">
+      <div class="row" style="align-items:flex-start"><div class="grow"><div class="no">${m.number}</div><div class="muted">${m.name || m.model_name}</div></div>
+        <span class="badge ${stateClass(a.state)}"><span class="dot"></span>${STATE_LABEL[a.state]}</span></div>
+      ${a.state !== 'ledig' && a.days_remaining ? html`<div class="small">${daysRemainingLabel(a.days_remaining)}</div>` : ''}
+      <div class="meta"><span class="grow">${m.model_name}${m.serial ? ` · ${m.serial}` : ''}</span>${(m.accessories || []).map((x) => html`<span class="badge">${x}</span>`)}</div>
     </a>`;
   };
 
   const list = () => {
     const ql = q.toLowerCase();
-    const rows = machines.filter((m) => (filter === 'alla' || (m.availability || { state: 'ledig' }).state === filter)
+    const rows = machines.filter((m) => (filter === 'alla' || stateOf(m) === filter)
       && (!ql || `${m.number} ${m.name} ${m.serial} ${m.order_number} ${m.model_name}`.toLowerCase().includes(ql)));
-    return rows.length ? html`<div class="grid">${rows.map(card)}</div>` : html`<div class="empty">${machines.length ? 'Inga maskiner matchar.' : 'Inga maskiner än.'}${ctx.isAdmin && !machines.length ? html`<br>Lägg till den första med knappen nere till höger.` : ''}</div>`;
+    return rows.length ? html`<div class="grid">${rows.map(card)}</div>` : html`<div class="empty">${machines.length ? 'Inga maskiner matchar.' : 'Inga maskiner än.'}${ctx.isAdmin && !machines.length ? html`<br>Lägg till den första med knappen <b>Ny maskin</b>.` : ''}</div>`;
   };
 
   const counts = { alla: machines.length, ledig: 0, uthyrd: 0, service: 0 };
-  machines.forEach((m) => { counts[(m.availability || { state: 'ledig' }).state]++; });
+  machines.forEach((m) => { counts[stateOf(m)]++; });
+
+  // the four tiles are the fleet's state at a glance AND its filter
+  const TILES = [['alla', 'Alla', 'all'], ['ledig', 'Lediga', 'ok'], ['uthyrd', 'Uthyrda', 'rental'], ['service', 'Service', 'service']];
+  const HEADING = { alla: 'Maskinpark', ledig: 'Lediga maskiner', uthyrd: 'Uthyrda maskiner', service: 'På service' };
+  const today = todayStockholm();
+  const dateLine = `${new Intl.DateTimeFormat('sv-SE', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/Stockholm' }).format(new Date())} · vecka ${isoWeek(today)}`;
+  const num = (id) => { const mm = mById.get(id); return mm ? mm.number : '?'; };
+
+  const queueRow = (i) => {
+    const mm = mById.get(i.machine_id); const pct = i.total ? Math.round((i.done / i.total) * 100) : 0;
+    return html`<div class="item bd-row ${i.status}"><button class="circle" data-act="bd-done" data-id="${i.id}" aria-label="Bocka av ${mm ? mm.number : ''}" title="${i.total && i.done === i.total ? 'Bocka av: besiktningen klar' : 'Signera alla punkter först'}">${icon('check', 18)}</button>
+      <a class="grow plain" href="${link(i)}"><div><b>${num(i.machine_id)}</b> ${mm ? mm.name || mm.model_name || '' : ''} <span class="badge ${i.status === 'paused' ? 'service' : ''}">${INSP_STATUS[i.status]}</span></div>
+        <div class="muted small">Mottagen ${fmtDateTime(i.created_at)}${i.started_by_name ? ' av ' + i.started_by_name : ''} · ${i.done}/${i.total} signerade${i.notes ? ' · ' + i.notes + ' anteckn.' : ''}</div>
+        <div class="progress"><i style="width:${pct}%"></i></div></a>
+      <div class="actions">${i.status === 'paused' ? html`<button class="icon-btn" data-act="bd-resume" data-id="${i.id}" aria-label="Återuppta" title="Återuppta">${icon('play', 18)}</button>` : html`<button class="icon-btn" data-act="bd-pause" data-id="${i.id}" aria-label="Pausa" title="Pausa">${icon('pause', 18)}</button>`}
+        <button class="icon-btn" data-act="bd-svc" data-id="${i.id}" aria-label="Starta service" title="Starta service">${icon('wrench', 18)}</button></div></div>`;
+  };
+
+  const queue = html`<section class="panel">
+    <div class="panel-head">${icon('inbox', 20)}<h2>Inkommande<span class="not-mobile"> maskiner</span></h2><span class="count">${live.length}</span><span class="grow"></span><button class="btn primary sm" data-act="takein">${icon('add', 16)} Ta in maskin</button></div>
+    ${live.length ? live.map(queueRow) : html`<div class="panel-note">Inga maskiner väntar på besiktning. Tryck <b>Ta in maskin</b> när en kommer in - den senaste ligger överst.</div>`}
+    ${doneToday.length ? html`<details class="panel-foot"><summary>Avklarade idag (${doneToday.length})</summary><div class="list">${doneToday.map((i) => html`<a class="plain" href="${link(i)}"><span class="tag">${num(i.machine_id)}</span><span class="grow">klar ${fmtDateTime(i.completed_at)}</span></a>`)}</div></details>` : ''}
+  </section>`;
+
+  const todoPanel = todo.length ? html`<section class="panel">
+    <div class="panel-head">${icon('clock', 20)}<h2>Att göra</h2><span class="count">${todo.length}</span></div>
+    ${todo.slice(0, 8).map((x) => html`<a class="item" href="${x.href}"><span class="dot" style="color:var(${x.rank === 0 ? '--danger' : x.rank === 1 ? '--primary' : '--service'})"></span><span class="tag">${x.n}</span><span class="grow">${x.kind}: ${x.text}</span>${icon('next', 16)}</a>`)}
+    ${todo.length > 8 ? html`<div class="panel-foot">+ ${todo.length - 8} till</div>` : ''}</section>` : '';
+
+  const toOrder = parts.filter((p) => p.status === 'requested').length;
+  const partsPanel = parts.length ? html`<section class="panel">
+    <div class="panel-head">${icon('cart', 20)}<h2>Reservdelar</h2><span class="count" title="Att beställa">${toOrder}</span><span class="grow"></span><button class="btn sm ${toOrder ? 'primary' : ''}" data-act="orders">${toOrder ? 'Beställ' : 'Beställningslistan'}</button></div>
+    ${parts.slice(0, 6).map((p) => html`<div class="item"><div class="grow"><div class="title">${p.qty} × ${p.part_number ? p.part_number + ' ' : ''}${p.name}</div><div class="muted small">${p.machine_number}</div></div><span class="badge ${p.status === 'ordered' ? 'service' : ''}">${REQ_STATUS[p.status]}</span></div>`)}
+    ${parts.length > 6 ? html`<div class="panel-foot">+ ${parts.length - 6} till</div>` : ''}</section>` : '';
+
+  const notesPanel = notes.length ? html`<section class="panel">
+    <div class="panel-head">${icon('note', 20)}<h2>Anteckningar</h2><span class="count">${notes.length}</span><span class="grow"></span><span class="muted small">Syns bara för mekaniker</span></div>
+    ${notes.slice(0, 8).map((n) => html`<a class="item top" href="${link(n)}"><span class="tag">${num(n.machine_id)}</span><span class="grow"><div class="title">${n.note}</div><div class="muted small">${n.label}</div><div class="muted small">${n.by_name || ''} ${fmtDateTime(n.at)}</div></span>${icon('next', 16)}</a>`)}
+    ${notes.length > 8 ? html`<div class="panel-foot">+ ${notes.length - 8} till</div>` : ''}</section>` : '';
+
+  const hasSide = todo.length || parts.length || notes.length;
 
   return {
     title: 'Maskiner',
-    html: html`<div class="stack">
-      <div class="row wrap"><h1 class="grow">Maskiner</h1><button class="btn" data-act="export">Exportera CSV</button></div>
-      <div class="card bd"><div class="row"><h3 class="grow">Inkommande maskiner <span class="muted">${live.length}</span></h3><button class="btn primary" data-act="takein">${icon('add', 18)} Ta in maskin</button></div>
-        ${live.length ? html`<div class="list" style="margin-top:4px">${live.map((i) => { const mm = mById.get(i.machine_id); const pct = i.total ? Math.round((i.done / i.total) * 100) : 0;
-          return html`<div class="bd-row ${i.status}"><button class="circle" data-act="bd-done" data-id="${i.id}" aria-label="Bocka av ${mm ? mm.number : ''}" title="${i.total && i.done === i.total ? 'Bocka av: besiktningen klar' : 'Signera alla punkter först'}">${icon('check', 18)}</button>
-            <a class="grow" href="${link(i)}" style="color:inherit;text-decoration:none;min-width:0"><div><b>${mm ? mm.number : '?'}</b> ${mm ? mm.name || mm.model_name || '' : ''} <span class="badge ${i.status === 'paused' ? 'service' : ''}">${INSP_STATUS[i.status]}</span></div>
-              <div class="muted" style="font-size:12px">Mottagen ${fmtDateTime(i.created_at)}${i.started_by_name ? ' av ' + i.started_by_name : ''} · ${i.done}/${i.total} signerade${i.notes ? ' · ' + i.notes + ' anteckn.' : ''}</div>
-              <div class="progress" style="margin-top:4px;height:4px"><i style="width:${pct}%"></i></div></a>
-            ${i.status === 'paused' ? html`<button class="icon-btn" data-act="bd-resume" data-id="${i.id}" aria-label="Återuppta" title="Återuppta">${icon('play', 20)}</button>` : html`<button class="icon-btn" data-act="bd-pause" data-id="${i.id}" aria-label="Pausa" title="Pausa">${icon('pause', 20)}</button>`}
-            <button class="icon-btn" data-act="bd-svc" data-id="${i.id}" aria-label="Starta service" title="Starta service">${icon('wrench', 20)}</button></div>`; })}</div>` : html`<div class="muted" style="padding:8px 0">Inga maskiner väntar på besiktning. Tryck <b>Ta in maskin</b> när en kommer in - den senaste ligger överst.</div>`}
-        ${doneToday.length ? html`<details style="margin-top:8px"><summary class="muted" style="cursor:pointer">Avklarade idag (${doneToday.length})</summary><div class="list">${doneToday.map((i) => { const mm = mById.get(i.machine_id); return html`<a href="${link(i)}" style="color:inherit;text-decoration:none"><b>${mm ? mm.number : '?'}</b><span class="grow muted">klar ${fmtDateTime(i.completed_at)}</span></a>`; })}</div></details>` : ''}</div>
-      ${notes.length ? html`<div class="card flat"><h3>Anteckningar från besiktningar <span class="muted">${notes.length}</span></h3><p class="muted" style="margin:0;font-size:12px">Syns bara för mekaniker.</p><div class="list" style="margin-top:4px">${notes.slice(0, 8).map((n) => { const mm = mById.get(n.machine_id); return html`<a href="${link(n)}" style="color:inherit;text-decoration:none;align-items:flex-start"><b>${mm ? mm.number : '?'}</b><span class="grow"><span class="muted">${n.label}</span><br>${n.note}<div class="muted" style="font-size:12px">${n.by_name || ''} ${fmtDateTime(n.at)}</div></span>${icon('next', 18)}</a>`; })}</div>${notes.length > 8 ? html`<div class="muted">+ ${notes.length - 8} till</div>` : ''}</div>` : ''}
-      ${parts.length ? html`<div class="card flat"><div class="row"><h3 class="grow">${icon('cart', 20)} Delar att beställa <span class="muted">${parts.filter((p) => p.status === 'requested').length}</span></h3><button class="btn primary" data-act="orders">Beställ</button></div>
-        <div class="list" style="margin-top:4px">${parts.slice(0, 6).map((p) => html`<div><span class="grow"><b>${p.qty} ×</b> ${p.part_number ? p.part_number + ' ' : ''}${p.name} <span class="muted">· ${p.machine_number}</span></span><span class="badge ${p.status === 'ordered' ? 'service' : ''}">${REQ_STATUS[p.status]}</span></div>`)}</div>${parts.length > 6 ? html`<div class="muted">+ ${parts.length - 6} till</div>` : ''}</div>` : ''}
-      ${todo.length ? html`<div class="card flat"><h3>Att göra</h3><div class="list" style="margin-top:4px">${todo.slice(0, 8).map((x) => html`<a href="${x.href}" style="color:inherit;text-decoration:none"><b>${x.n}</b><span class="grow">${x.kind}: ${x.text}</span>${icon('next', 18)}</a>`)}</div>${todo.length > 8 ? html`<div class="muted">+ ${todo.length - 8} till</div>` : ''}</div>` : ''}
-      <div class="row wrap" id="chips">${[['alla', 'Alla'], ['ledig', 'Lediga'], ['uthyrd', 'Uthyrda'], ['service', 'På service']].map(([k, l]) => html`<button class="chip" data-act="f" data-k="${k}" aria-pressed="${k === filter}">${l} <span class="muted">${counts[k]}</span></button>`)}
-        <label class="field grow" style="min-width:200px;max-width:320px"><span class="sr">Filtrera</span><input type="search" id="q" placeholder="Filtrera maskiner"></label></div>
+    html: html`<div class="stack" style="gap:18px">
+      <div class="page-head"><div class="grow"><div class="sub">${dateLine}</div><h1>Maskiner</h1></div>
+        <button class="btn" data-act="export" aria-label="Exportera CSV" title="Exportera CSV">${icon('download', 18)}<span class="not-mobile">Exportera CSV</span></button>
+        ${ctx.isAdmin ? html`<button class="btn primary not-mobile" data-act="add">${icon('add', 18)} Ny maskin</button>` : ''}</div>
+      <div class="stats" id="tiles">${TILES.map(([k, l, c]) => html`<button class="stat" data-act="tile" data-k="${k}" aria-pressed="${k === filter}"><span><span class="dot ${c}"></span>${l}</span><b>${counts[k]}</b></button>`)}</div>
+      <div class="cols ${hasSide ? 'two' : ''}">${queue}${hasSide ? html`<div class="stack">${todoPanel}${partsPanel}${notesPanel}</div>` : ''}</div>
+      <div class="section-head" id="fleet"><h2 id="fleettitle">${HEADING[filter]}</h2><button class="chip on hidden" id="showall" data-act="showall">Visa alla ${icon('close', 14)}</button>
+        <label class="field filter"><span class="sr">Filtrera</span><input type="search" id="q" placeholder="Filtrera maskiner"></label></div>
       <div id="list">${list()}</div>
-      ${ctx.isAdmin ? html`<button class="fab" data-act="add">${icon('add')} Ny maskin</button>` : ''}
+      ${ctx.isAdmin ? html`<button class="fab only-mobile" data-act="add">${icon('add', 20)} Ny maskin</button>` : ''}
     </div>`,
     mount(root) {
-      const redraw = () => { $('#list', root).innerHTML = list().__raw; $('#chips', root).querySelectorAll('[data-k]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === filter))); };
+      const redraw = () => {
+        $('#list', root).innerHTML = list().__raw;
+        $('#fleettitle', root).textContent = HEADING[filter];
+        $('#showall', root).classList.toggle('hidden', filter === 'alla');
+        $('#tiles', root).querySelectorAll('[data-k]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === filter)));
+      };
       $('#q', root).addEventListener('input', (e) => { q = e.target.value.trim(); redraw(); });
       const guard = async (fn) => { try { await fn(); } catch (e) { toast(e.message, { error: true }); } finally { ctx.refresh(); } };
       const insp = (id) => board.find((i) => i.id === id);
@@ -100,7 +139,8 @@ export async function render(ctx) {
           guard(async () => { await api.inspections.complete(i.id); toast('Avbockad - besiktningen är klar'); });
         },
         'bd-svc': async (el) => { const i = insp(el.dataset.id); const mm = i && mById.get(i.machine_id); if (mm && await openStartService(ctx, { machine: mm, inspection: i })) ctx.refresh(); },
-        f: (el) => { filter = el.dataset.k; redraw(); },
+        tile: (el) => { filter = el.dataset.k; redraw(); $('#fleet', root).scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); },
+        showall: () => { filter = 'alla'; redraw(); },
         export: () => {
           const cols = [{ label: 'Nummer', key: 'number' }, { label: 'Namn', key: 'name' }, { label: 'Modell', key: 'model_name' }, { label: 'Serienummer', key: 'serial' },
             { label: 'Ordernummer', key: 'order_number' }, { label: 'Status', get: (m) => (m.availability ? m.availability.state : '') }, { label: 'Dagar kvar', get: (m) => (m.availability ? m.availability.days_remaining : '') },

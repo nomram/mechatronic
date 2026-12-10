@@ -19,6 +19,7 @@ export async function render(ctx) {
   // landing
   return {
     html: html`<div class="landing"><div class="box stack">
+        <div><span class="logo lg" aria-hidden="true">M</span></div>
         <h1>${ctx.config.appName}</h1>
         <form id="f" class="search" style="max-width:none" autocomplete="off"><span class="ico">${icon('search')}</span>
           <input type="search" name="n" placeholder="Maskinnummer, t.ex. IC325-1" aria-label="Maskinnummer" autocapitalize="characters" autofocus></form>
@@ -35,8 +36,8 @@ async function fleetPage(ctx) {
   return {
     title: 'Alla maskiner',
     html: html`<div class="stack"><div class="row"><a class="icon-btn" href="#/" aria-label="Tillbaka">${icon('back')}</a><h1>Alla maskiner</h1></div>
-      ${fleet.length ? html`<div class="list">${fleet.map((m) => html`<a href="#/m/${encodeURIComponent(m.number)}" style="color:inherit;text-decoration:none">
-        <div class="grow"><b>${m.number}</b><div class="muted">${m.name || m.model}</div></div>${stateBadge(m.availability)}</a>`)}</div>` : html`<div class="empty">Inga maskiner att visa.</div>`}</div>`,
+      ${fleet.length ? html`<div class="card"><div class="list">${fleet.map((m) => html`<a href="#/m/${encodeURIComponent(m.number)}" style="color:inherit;text-decoration:none">
+        <div class="grow"><b>${m.number}</b><div class="muted">${m.name || m.model}</div></div>${stateBadge(m.availability)}</a>`)}</div></div>` : html`<div class="empty">Inga maskiner att visa.</div>`}</div>`,
   };
 }
 
@@ -63,7 +64,7 @@ async function machinePage(ctx) {
   return {
     title: m.number,
     html: html`<div class="stack">
-      <div class="hero">
+      <div class="hero ${a.state}">
         <div class="muted">${m.manufacturer ? m.manufacturer + ' · ' : ''}${m.model}</div>
         <div class="num">${m.number}</div>
         ${m.name ? html`<div class="muted">${m.name}</div>` : ''}
