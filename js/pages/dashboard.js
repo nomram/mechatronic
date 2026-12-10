@@ -36,7 +36,7 @@ export async function render(ctx) {
   let board = []; let notes = []; let parts = [];
   try { [board, notes, parts] = await Promise.all([api.inspections.board(), api.inspections.notes(), api.parts.list({ status: ['requested', 'ordered'] })]); } catch { /* the rest of the page works without them */ }
   const mById = new Map(machines.map((x) => [x.id, x]));
-  const link = (i) => { const mm = mById.get(i.machine_id); return mm ? '#/m/' + encodeURIComponent(mm.number) + '/besiktning/' + (i.id || i.inspection_id) : '#/'; };
+  const link = (i) => { const mm = mById.get(i.machine_id); return mm ? '#/m/' + encodeURIComponent(mm.number) + '/besiktning/' + (i.inspection_id || i.id) : '#/'; };
   const live = boardOrder(board.filter((i) => i.status !== 'done')); const doneToday = boardOrder(board.filter((i) => i.status === 'done'));
 
   let filter = 'alla'; let q = '';
