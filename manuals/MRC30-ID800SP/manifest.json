@@ -1,0 +1,17 @@
+{
+ "v": 1,
+ "name": "ID 800 reservdelslista",
+ "bytes": 782139,
+ "blockSize": 65536,
+ "blocks": 12,
+ "fileId": "3165a093",
+ "sha256": "9a90695cb491ad8e72bee999e2e99c904c7eced8da6ab1f3f1ab679aa7dc13c6",
+ "created": "2026-12-17T09:15:35.773Z",
+ "volumes": [
+  {
+   "file": "vol-001.bin",
+   "blocks": 12,
+   "bytes": 782331
+  }
+ ]
+}

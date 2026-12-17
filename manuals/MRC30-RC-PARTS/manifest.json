@@ -1,0 +1,17 @@
+{
+ "v": 1,
+ "name": "Fjärrkontroll AUTEC - sprängskiss",
+ "bytes": 2838171,
+ "blockSize": 65536,
+ "blocks": 44,
+ "fileId": "a8a6fa57",
+ "sha256": "185d4b654f0ce1d336027293807b205f02823e2c8afb339c6dfa0bba752371d8",
+ "created": "2026-12-17T09:15:46.796Z",
+ "volumes": [
+  {
+   "file": "vol-001.bin",
+   "blocks": 44,
+   "bytes": 2838875
+  }
+ ]
+}

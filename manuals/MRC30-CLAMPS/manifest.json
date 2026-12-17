@@ -1,0 +1,17 @@
+{
+ "v": 1,
+ "name": "Klammer 70-310",
+ "bytes": 972356,
+ "blockSize": 65536,
+ "blocks": 15,
+ "fileId": "358c16b6",
+ "sha256": "417847c7984988c06bf08482297e3d5664e4f3ff2e20eed96eeb3e355e8d99b6",
+ "created": "2026-12-17T09:15:21.412Z",
+ "volumes": [
+  {
+   "file": "vol-001.bin",
+   "blocks": 15,
+   "bytes": 972596
+  }
+ ]
+}

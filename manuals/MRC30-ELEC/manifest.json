@@ -1,0 +1,17 @@
+{
+ "v": 1,
+ "name": "Elschema MR C 30",
+ "bytes": 2530653,
+ "blockSize": 65536,
+ "blocks": 39,
+ "fileId": "8546991c",
+ "sha256": "0029416cc41a53826670b8c9e5275a4ea617ba6922dfbacffd505c5cc765f139",
+ "created": "2026-12-17T09:15:09.028Z",
+ "volumes": [
+  {
+   "file": "vol-001.bin",
+   "blocks": 39,
+   "bytes": 2531277
+  }
+ ]
+}

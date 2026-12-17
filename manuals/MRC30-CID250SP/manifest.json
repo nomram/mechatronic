@@ -1,0 +1,17 @@
+{
+ "v": 1,
+ "name": "CID 250 reservdelslista",
+ "bytes": 1903902,
+ "blockSize": 65536,
+ "blocks": 30,
+ "fileId": "285c5825",
+ "sha256": "e1594190e522575d199b55cd4584472ad06e7411f27a93906e17595ff266c35e",
+ "created": "2026-12-17T09:15:41.745Z",
+ "volumes": [
+  {
+   "file": "vol-001.bin",
+   "blocks": 30,
+   "bytes": 1904382
+  }
+ ]
+}

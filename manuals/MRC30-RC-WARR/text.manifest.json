@@ -1,0 +1,17 @@
+{
+ "v": 1,
+ "name": "text",
+ "bytes": 93,
+ "blockSize": 65536,
+ "blocks": 1,
+ "fileId": "665e0179",
+ "sha256": "1422a806d079f4c0d87f6e45a89b6917478b9ef500720cd0ecc903409b3d0609",
+ "created": "2026-12-17T09:15:48.884Z",
+ "volumes": [
+  {
+   "file": "txt-001.bin",
+   "blocks": 1,
+   "bytes": 109
+  }
+ ]
+}

@@ -1,0 +1,17 @@
+{
+ "v": 1,
+ "name": "ID 800 manual",
+ "bytes": 6660963,
+ "blockSize": 65536,
+ "blocks": 102,
+ "fileId": "877b71d3",
+ "sha256": "69adb64a787b8e04b7e1848a18e7ce87677eb190100c502b6b7e006ea3dfc7eb",
+ "created": "2026-12-17T09:15:28.773Z",
+ "volumes": [
+  {
+   "file": "vol-001.bin",
+   "blocks": 102,
+   "bytes": 6662595
+  }
+ ]
+}

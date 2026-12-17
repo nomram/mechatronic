@@ -1,0 +1,17 @@
+{
+ "v": 1,
+ "name": "Fjärrkontroll AUTEC - CE",
+ "bytes": 78442,
+ "blockSize": 65536,
+ "blocks": 2,
+ "fileId": "55daea54",
+ "sha256": "c6be674c1be921f0750368dd7d5115e236124f417cac18f29fa7368819bb0afa",
+ "created": "2026-12-17T09:15:44.495Z",
+ "volumes": [
+  {
+   "file": "vol-001.bin",
+   "blocks": 2,
+   "bytes": 78474
+  }
+ ]
+}

@@ -1,0 +1,17 @@
+{
+ "v": 1,
+ "name": "Fjärrkontroll AUTEC - datablad",
+ "bytes": 462498,
+ "blockSize": 65536,
+ "blocks": 8,
+ "fileId": "8868a3a6",
+ "sha256": "42ea14f7951ed64b875f4de5b33e3fe701dd506ad181e53555bc864bf31c2ea9",
+ "created": "2026-12-17T09:15:45.678Z",
+ "volumes": [
+  {
+   "file": "vol-001.bin",
+   "blocks": 8,
+   "bytes": 462626
+  }
+ ]
+}

@@ -1,0 +1,17 @@
+{
+ "v": 1,
+ "name": "Fjärrkontroll AUTEC - garanti",
+ "bytes": 216687,
+ "blockSize": 65536,
+ "blocks": 4,
+ "fileId": "ae9607cd",
+ "sha256": "20d413b1fc83d00ecab080d1c8f21fdc5df8a4b090a5a0e9dbfe6572fde440e6",
+ "created": "2026-12-17T09:15:48.165Z",
+ "volumes": [
+  {
+   "file": "vol-001.bin",
+   "blocks": 4,
+   "bytes": 216751
+  }
+ ]
+}

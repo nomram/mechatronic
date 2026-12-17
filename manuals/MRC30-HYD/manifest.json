@@ -1,0 +1,17 @@
+{
+ "v": 1,
+ "name": "Hydraulikschema MR C 30",
+ "bytes": 642243,
+ "blockSize": 65536,
+ "blocks": 10,
+ "fileId": "4a8e2df5",
+ "sha256": "5dce7df45f8524db488a7e15b3a4498ded82070c52dde4584e6e2d6dd82deb32",
+ "created": "2026-12-17T09:14:53.251Z",
+ "volumes": [
+  {
+   "file": "vol-001.bin",
+   "blocks": 10,
+   "bytes": 642403
+  }
+ ]
+}
