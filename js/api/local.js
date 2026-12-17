@@ -8,7 +8,7 @@
 // Function, the same 24 h lock, the same hash-chained log (verifiable with modules/hash-chain.js).
 
 import { ApiError } from './errors.js';
-import { uid, clone, sleep } from '../util.js';
+import { uid, clone, sleep, newToken } from '../util.js';
 import { cleanText } from '../../modules/sanitize.js';
 import { parseMachineNumber, nextMachineNumber, normalizeModelCode, isValidModelCode } from '../../modules/machine-number.js';
 import { availability, toApiShape } from '../../modules/availability.js';
@@ -17,6 +17,7 @@ import { nextLink, verifyChain, GENESIS } from '../../modules/hash-chain.js';
 import { searchProducts } from '../../modules/search.js';
 import { SERVICE_TEMPLATES, SEED_MODELS } from '../../modules/seed-service.js';
 import { DEMO_MANUAL_KEY, DEMO_MANUAL_PATH } from '../../modules/demo-manual.js';
+import * as pics from '../../modules/machine-images.js';
 import { decide } from '../../supabase/functions/_shared/lockout.js';
 import { looksHuman } from '../../supabase/functions/_shared/drag-verify.js';
 
@@ -40,7 +41,7 @@ function seed() {
   const templates = DEFAULT_TEMPLATES.map((d) => ({ id: uid(), kind: d.kind, name: d.name, items: [...d.items], created_by: users[0].id, created_at: iso(t), archived_at: null }));
   const mk = (model, seq, name, serial, extra = {}) => ({
     id: uid(), workshop_id: W, model_code: model, seq, number: `${model}-${seq}`, name, serial, order_number: '', notes: '', accessories: [],
-    assigned_to: null, archived_at: null, created_at: iso(t), ...extra,
+    assigned_to: null, archived_at: null, created_at: iso(t), public_token: newToken(), ...extra,
   });
   const machines = [
     mk('IC325', 1, 'Demo-pump A', 'DEMO-0001', { accessories: ['Datalogger DPV-H'] }),
@@ -57,14 +58,14 @@ function seed() {
   ].map(([p, sv, en]) => ({ id: uid(), manufacturer: 'DEMO', part_number: p, btk: '', name_sv: sv, name_en: en, alt_numbers: '', comments: 'Demodata', link: '', archived_at: null }));
   return {
     v: 2, manualKeys: { IC325: DEMO_MANUAL_KEY }, users, workshops: [{ id: W, name: 'Verkstad 1', created_at: iso(t), archived_at: null }], models, machines, events, tasks, records: [], templates,
-    inspections: [], items: [], parts: [], products, audit: [], attempts: [], subs: [],
-    settings: { contact_name: 'Demokontakt', contact_phone: '070-000 00 00', contact_email: 'kontakt@example.com', allowed_countries: ['SE', 'NO'], sms_gateways: [], order_email: '', order_company: '' },
+    inspections: [], items: [], parts: [], images: [], products, audit: [], attempts: [], subs: [],
+    settings: { contact_name: 'Demokontakt', contact_phone: '070-000 00 00', contact_email: 'kontakt@example.com', allowed_countries: ['SE', 'NO', 'DK', 'FI'], sms_gateways: [], order_email: '', order_company: '' },
   };
 }
 
 let db;
 const load = () => {
-  try { const raw = localStorage.getItem(KEY); if (raw) { const d = JSON.parse(raw); if (d && d.v === 2) { d.parts = d.parts || []; d.settings = { order_email: '', order_company: '', ...d.settings }; return d; } } } catch { /* corrupt or blocked: start fresh */ }
+  try { const raw = localStorage.getItem(KEY); if (raw) { const d = JSON.parse(raw); if (d && d.v === 2) { d.parts = d.parts || []; d.images = d.images || []; for (const m of d.machines) if (!m.public_token) m.public_token = newToken(); d.settings = { order_email: '', order_company: '', ...d.settings }; return d; } } } catch { /* corrupt or blocked: start fresh */ }
   return seed();
 };
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { /* storage full or blocked: keep working in memory */ } };
@@ -144,17 +145,15 @@ export function createLocalApi() {
     async checkCountry() { return { allowed: true, country: 'SE' }; },
 
     public: {
-      async machine(number) {
-        const n = cleanText(number, { max: 40 }).toUpperCase();
-        const m = db.machines.find((x) => x.number === n && !x.archived_at);
+      // a customer's QR label holds a random token; the machine number alone opens nothing
+      async machine(token) {
+        const t = cleanText(token, { max: 40 });
+        const m = /^[0-9a-f]{24}$/.test(t) ? db.machines.find((x) => x.public_token === t && !x.archived_at) : null;
         if (!m) return null;
         const mo = db.models.find((x) => x.code === m.model_code);
+        const main = db.images.find((i) => i.machine_id === m.id && i.is_main);
         return { number: m.number, name: m.name, model: mo ? mo.name : m.model_code, manufacturer: mo ? mo.manufacturer : '', manual_url: mo ? mo.manual_url || null : null, manual_model: mo && mo.manual_public && mo.manual_path ? mo.code : null,
-          accessories: m.accessories, availability: avail(m.id), contact: contact() };
-      },
-      async fleet() {
-        return db.machines.filter((m) => !m.archived_at).sort((a, b) => a.model_code.localeCompare(b.model_code) || a.seq - b.seq)
-          .map((m) => ({ number: m.number, name: m.name, model: m.model_code, availability: avail(m.id) }));
+          accessories: m.accessories, image: main ? main.thumb : null, availability: avail(m.id), contact: contact() };
       },
       async contact() { return contact(); },
     },
@@ -173,6 +172,51 @@ export function createLocalApi() {
         return { ...clone(m), model: mo ? clone(mo) : null, availability: avail(m.id), workshop_name: (db.workshops.find((w) => w.id === m.workshop_id) || {}).name || '',
           assigned_name: (db.users.find((u) => u.id === m.assigned_to) || {}).display_name || '' };
       },
+      async byToken(token) {            // staff who scan a customer's label are sent on to the staff page
+        needStaff();
+        const m = db.machines.find((x) => x.public_token === String(token));
+        return m ? { id: m.id, number: m.number } : null;
+      },
+      async rotateToken(id) {
+        needAdmin();
+        const m = db.machines.find((x) => x.id === id); if (!m) throw new ApiError('notfound', 'Maskinen finns inte.');
+        m.public_token = newToken(); await audit('update', 'machines', id, { changes: { public_token: { to: 'new' } } }); save(); return m.public_token;
+      },
+      // pictures (1-5): the list holds small copies only; the full picture is fetched one at a time
+      async images(machineId) {
+        needStaff();
+        return pics.sorted(db.images.filter((i) => i.machine_id === machineId)).map(({ photo, ...rest }) => clone(rest));
+      },
+      async image(id) { needStaff(); const i = db.images.find((x) => x.id === id); return i ? { id: i.id, photo: i.photo } : null; },
+      async addImage(machineId, { photo, thumb }) {
+        needStaff();
+        if (!pics.isJpegDataUrl(photo) || !pics.isJpegDataUrl(thumb) || photo.length > pics.MAX_PHOTO_CHARS || thumb.length > pics.MAX_THUMB_CHARS) throw new ApiError('invalid', 'Bilden är för stor eller har fel format.');
+        const mine = db.images.filter((i) => i.machine_id === machineId);
+        const id = uid();
+        const next = pics.addImage(mine, { id, machine_id: machineId, photo, thumb, created_at: new Date().toISOString() });
+        db.images = db.images.filter((i) => i.machine_id !== machineId).concat(next);
+        await audit('machine.image_add', 'machines', machineId, { image: id }); save(); return id;
+      },
+      async setMainImage(id) {
+        needStaff();
+        const one = db.images.find((i) => i.id === id); if (!one) throw new ApiError('notfound', 'Bilden finns inte.');
+        const next = pics.setMain(db.images.filter((i) => i.machine_id === one.machine_id), id);
+        db.images = db.images.filter((i) => i.machine_id !== one.machine_id).concat(next);
+        await audit('machine.image_main', 'machines', one.machine_id, { image: id }); save();
+      },
+      async reorderImages(machineId, ids) {
+        needStaff();
+        const next = pics.reorder(db.images.filter((i) => i.machine_id === machineId), ids);
+        db.images = db.images.filter((i) => i.machine_id !== machineId).concat(next);
+        await audit('machine.image_order', 'machines', machineId, { order: ids }); save();
+      },
+      async removeImage(id) {
+        needStaff();
+        const one = db.images.find((i) => i.id === id); if (!one) throw new ApiError('notfound', 'Bilden finns inte.');
+        const next = pics.removeImage(db.images.filter((i) => i.machine_id === one.machine_id), id);
+        db.images = db.images.filter((i) => i.machine_id !== one.machine_id).concat(next);
+        await audit('machine.image_remove', 'machines', one.machine_id, { image: id }); save();
+      },
       async create(p) {
         needAdmin();
         const model = normalizeModelCode(p.model_code);
@@ -183,7 +227,7 @@ export function createLocalApi() {
         if (db.machines.some((m) => m.number === number)) throw new ApiError('conflict', 'Det numret finns redan.');
         const m = { id: uid(), workshop_id: p.workshop_id || db.workshops[0].id, model_code: model, seq: parsed.seq, number, name: cleanText(p.name, { max: 80 }), serial: cleanText(p.serial, { max: 80 }),
           order_number: cleanText(p.order_number, { max: 80 }), notes: cleanText(p.notes, { max: 4000, multiline: true }), accessories: (p.accessories || []).map((a) => cleanText(a, { max: 60 })).filter(Boolean).slice(0, 20),
-          assigned_to: null, archived_at: null, created_at: new Date().toISOString() };
+          assigned_to: null, archived_at: null, created_at: new Date().toISOString(), public_token: newToken() };
         db.machines.push(m); await audit('insert', 'machines', m.id, { new: m }); return clone(m);
       },
       async update(id, patch) {

@@ -52,11 +52,16 @@ async function route() {
   try {
     if (first === 'login') { page = await import('./pages/login.js'); shell = 'bare'; }
     else if (first === 'm' && parts[1]) {
-      if (isStaff()) page = await import('./pages/machine.js'); else { sessionStorage.setItem('mp_return', location.hash); page = await import('./pages/public.js'); ctx.view = 'machine'; shell = 'public'; }
+      // by machine number: staff only. Customers never get here - their label holds a random token (#/q/<token>)
+      if (!isStaff()) { sessionStorage.setItem('mp_return', location.hash); return go('#/login'); }
+      page = await import('./pages/machine.js');
+    } else if (first === 'q' && parts[1]) {
+      // a customer's label. Staff who scan it are taken on to the staff page of that machine.
+      if (isStaff()) { const hit = await api.machines.byToken(parts[1]).catch(() => null); if (hit) return go(`#/m/${encodeURIComponent(hit.number)}`); }
+      sessionStorage.setItem('mp_return', location.hash); page = await import('./pages/public.js'); ctx.view = 'machine'; shell = 'public';
     } else if (first === '' && !isStaff()) { sessionStorage.removeItem('mp_return'); page = await import('./pages/public.js'); ctx.view = 'landing'; shell = 'public'; }
     else if (first === '' && isStaff()) { page = await import('./pages/dashboard.js'); }
     else if (first === 'manual' && parts[1]) { page = await import('./pages/manual.js'); shell = isStaff() ? 'staff' : 'public'; }
-    else if (first === 'flotta') { page = await import('./pages/public.js'); ctx.view = 'fleet'; shell = 'public'; }
     else if (first === 'msg') { page = await import('./pages/public.js'); ctx.view = 'msg'; shell = 'public'; }
     else if (STAFF_ROUTES.has(first)) {
       if (!isStaff()) { sessionStorage.setItem('mp_return', location.hash); return go('#/login'); }

@@ -42,7 +42,10 @@ export function formField(form) {
 }
 
 /** The URL a QR label / share link points at: this page + #/m/<number>. */
-export const machineUrl = (number) => `${location.origin}${location.pathname}#/m/${encodeURIComponent(number)}`;
+// The address a QR label carries: a long random token (never the machine number), so a visitor cannot walk through the fleet.
+export const labelUrl = (token) => `${location.origin}${location.pathname}#/q/${encodeURIComponent(token)}`;
+/** 24 hex characters = 96 random bits, same shape as the database's machines.public_token */
+export const newToken = () => [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
 export const fmtDateTime = (iso) => {
   try { return new Intl.DateTimeFormat('sv-SE', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Stockholm' }).format(new Date(iso)); } catch { return ''; }

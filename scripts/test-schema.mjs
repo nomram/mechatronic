@@ -45,6 +45,10 @@ async function denied(name, fn, re = /permission denied|row-level security|not a
   }
 }
 
+// what a customer's QR label opens: by the random token, never by machine number
+const tokenOf = async (n) => (await db.query(`select public_token from public.machines where number = upper($1)`, [n])).rows[0]?.public_token ?? 'nope';
+const publicPage = async (n) => as('anon', '', `select public.public_machine($1) as m`, [await tokenOf(n)]);
+
 // users
 const mk = async (email) => (await db.query(`insert into auth.users (email) values ($1) returning id`, [email])).rows[0].id;
 const A = await mk('admin@test.se'), M = await mk('mech@test.se'), M2 = await mk('mech2@test.se'), P = await mk('pending@test.se');
@@ -86,7 +90,8 @@ await denied('anon cannot call verify_audit_chain', () => as('anon', '', `select
 await denied('anon cannot call admin_set_role', () => as('anon', '', `select public.admin_set_role($1,'admin')`, [M]));
 await denied('anon cannot call import_products', () => as('anon', '', `select public.import_products('[]'::jsonb)`));
 await ok('anon can call public_machine (unknown -> null) and keepalive_ping', async () => {
-  const r = await as('anon', '', `select public.public_machine('NOPE-1') as m`); assert.equal(r.rows[0].m, null);
+  const r = await as('anon', '', `select public.public_machine('0123456789abcdef01234567') as m`); assert.equal(r.rows[0].m, null);
+  assert.equal((await as('anon', '', `select public.public_machine('NOPE-1') as m`)).rows[0].m, null);
   const k = await as('anon', '', `select public.keepalive_ping() as k`); assert.equal(k.rows[0].k.ok, true);
 });
 
@@ -119,24 +124,75 @@ await ok('numbers are never reused after archiving', async () => {
 // calendar + public availability
 await ok('mechanic books a rental; the public page shows days remaining and no history', async () => {
   await as('authenticated', M, `insert into public.calendar_events (machine_id,kind,title,starts_at,ends_at,created_by) values ($1,'rental','Hyra', now()-interval '1 day', now()+interval '6 days 12 hours', $2)`, [m1.id, M]);
-  const r = (await as('anon', '', `select public.public_machine('ic325-1') as m`)).rows[0].m;
+  const r = (await publicPage('ic325-1')).rows[0].m;
   assert.equal(r.availability.state, 'uthyrd'); assert.equal(r.availability.days_remaining, 7);
   assert.equal(r.number, 'IC325-1'); assert.equal(r.manual_url, 'https://example.com/m.pdf');
   const keys = Object.keys(r).sort().join(',');
-  assert.equal(keys, 'accessories,availability,contact,manual_model,manual_url,manufacturer,model,name,number');   // no notes / serial / order number / history
+  assert.equal(keys, 'accessories,availability,contact,image,manual_model,manual_url,manufacturer,model,name,number');   // no notes / serial / order number / history
 });
 await ok('chained bookings read as one busy period', async () => {
   await as('authenticated', A, `insert into public.calendar_events (machine_id,kind,starts_at,ends_at,created_by) values ($1,'service', now()+interval '6 days', now()+interval '9 days', $2)`, [m1.id, A]);
-  const r = (await as('anon', '', `select public.public_machine('IC325-1') as m`)).rows[0].m;
+  const r = (await publicPage('IC325-1')).rows[0].m;
   assert.ok(r.availability.days_remaining >= 9 && r.availability.days_remaining <= 10, 'days ' + r.availability.days_remaining);
 });
 await denied('an event cannot claim another user as its creator', () => as('authenticated', M, `insert into public.calendar_events (machine_id,kind,starts_at,ends_at,created_by) values ($1,'rental',now(),now()+interval '1 day',$2)`, [m1.id, A]));
 await denied('an event must end after it starts', () => as('authenticated', M, `insert into public.calendar_events (machine_id,kind,starts_at,ends_at,created_by) values ($1,'rental',now(),now()-interval '1 day',$2)`, [m1.id, M]));
 await denied('events are not deletable', () => as('authenticated', M, `delete from public.calendar_events`));
+await denied('there is no public list of the fleet any more', () => as('anon', '', `select public.public_fleet()`));
+await ok('the public page cannot be reached by machine number or a guessed token', async () => {
+  assert.equal((await as('anon', '', `select public.public_machine('IC325-1') as m`)).rows[0].m, null);
+  assert.equal((await as('anon', '', `select public.public_machine('00000000000000000000000') as m`)).rows[0].m, null);
+  assert.match(await tokenOf('IC325-1'), /^[0-9a-f]{24}$/);
+  assert.notEqual(await tokenOf('IC325-1'), await tokenOf('IC325-2'));
+});
+await denied('anon cannot read machines (and so no tokens)', () => as('anon', '', `select public_token from public.machines`));
+await ok('an admin can replace a leaked label token; the old one stops working', async () => {
+  const old = await tokenOf('IC325-1');
+  const fresh = (await as('authenticated', A, `select public.rotate_machine_token($1) as t`, [m1.id])).rows[0].t;
+  assert.notEqual(fresh, old); assert.equal(await tokenOf('IC325-1'), fresh);
+  assert.equal((await as('anon', '', `select public.public_machine($1) as m`, [old])).rows[0].m, null);
+});
+await denied('a mechanic cannot rotate a token', () => as('authenticated', M, `select public.rotate_machine_token($1)`, [m1.id]));
 await ok('archived machines vanish from the public page', async () => {
-  assert.equal((await as('anon', '', `select public.public_machine('IC325-2') as m`)).rows[0].m, null);
-  const fleet = (await as('anon', '', `select public.public_fleet() as f`)).rows[0].f;
-  assert.equal(fleet.length, 2);
+  assert.equal((await publicPage('IC325-2')).rows[0].m, null);
+});
+
+// machine pictures: 1-5 per machine, one main, order, removal - staff only, through the functions
+const JPG = (n) => 'data:image/jpeg;base64,' + Buffer.from('jpeg-' + n).toString('base64');
+const imgs = async () => (await db.query(`select id, position, is_main, photo from public.machine_images where machine_id=$1 order by position`, [m1.id])).rows;
+let pics = [];
+await denied('a picture must be a small JPEG data address', () => as('authenticated', A, `select public.add_machine_image($1,'http://evil.example/x.jpg','data:image/jpeg;base64,AAAA')`, [m1.id]));
+await ok('a mechanic adds pictures; the first one becomes the main picture; at most five', async () => {
+  for (let i = 1; i <= 5; i++) await as('authenticated', M, `select public.add_machine_image($1,$2,$3)`, [m1.id, JPG(i), JPG('t' + i)]);
+  pics = await imgs();
+  assert.equal(pics.length, 5); assert.deepEqual(pics.map((p) => p.is_main), [true, false, false, false, false]);
+  await assert.rejects(as('authenticated', A, `select public.add_machine_image($1,$2,$3)`, [m1.id, JPG(6), JPG('t6')]), /at most 5/);
+});
+await denied('anon cannot add or read pictures', () => as('anon', '', `select public.add_machine_image($1,$2,$3)`, [m1.id, JPG(1), JPG(1)]));
+await denied('anon cannot read the picture table', () => as('anon', '', `select * from public.machine_images`));
+await denied('a pending user cannot add a picture', () => as('authenticated', P, `select public.add_machine_image($1,$2,$3)`, [m1.id, JPG(1), JPG(1)]), /staff only/);
+await denied('nobody can write the picture table directly', () => as('authenticated', A, `update public.machine_images set is_main = true where machine_id=$1`, [m1.id]));
+await denied('nobody can delete a picture directly', () => as('authenticated', A, `delete from public.machine_images where machine_id=$1`, [m1.id]));
+await ok('main picture can be changed and the public page shows only the main thumb', async () => {
+  await as('authenticated', M, `select public.set_main_machine_image($1)`, [pics[2].id]);
+  assert.deepEqual((await imgs()).map((p) => p.is_main), [false, false, true, false, false]);
+  assert.equal((await publicPage('IC325-1')).rows[0].m.image, JPG('t3'));
+});
+await ok('pictures can be put in a new order (and the list must be complete)', async () => {
+  const ids = pics.map((p) => p.id); const wanted = [ids[4], ids[3], ids[2], ids[1], ids[0]];
+  await as('authenticated', A, `select public.reorder_machine_images($1,$2::uuid[])`, [m1.id, wanted]);
+  assert.deepEqual((await imgs()).map((p) => p.id), wanted);
+  await assert.rejects(as('authenticated', A, `select public.reorder_machine_images($1,$2::uuid[])`, [m1.id, wanted.slice(1)]), /exactly once/);
+});
+await ok('removing the main picture hands "main" to the first one left; positions close up', async () => {
+  await as('authenticated', M, `select public.remove_machine_image($1)`, [pics[2].id]);
+  const left = await imgs();
+  assert.equal(left.length, 4); assert.deepEqual(left.map((p) => p.position), [1, 2, 3, 4]); assert.equal(left.filter((p) => p.is_main).length, 1); assert.ok(left[0].is_main);
+  assert.ok((await db.query(`select count(*) n from public.audit_log where action like 'machine.image_%'`)).rows[0].n >= 8);
+});
+await ok('with no picture the public page has none', async () => {
+  for (const p of await imgs()) await as('authenticated', A, `select public.remove_machine_image($1)`, [p.id]);
+  assert.equal((await publicPage('IC325-1')).rows[0].m.image, null);
 });
 
 // service records are insert-only
@@ -338,11 +394,11 @@ await ok('manual keys: staff get any, customers only public ones, nobody can rea
   const staff = (await as('authenticated', M, `select public.get_manual_key('ic325') as k`)).rows[0].k;
   assert.equal(staff.key, MKEY); assert.equal(staff.path, 'manuals/IC325');
   assert.equal((await as('anon', '', `select public.get_manual_key('IC325') as k`)).rows[0].k, null);       // not public yet
-  assert.equal((await as('anon', '', `select public.public_machine('IC325-1') as m`)).rows[0].m.manual_model, null);
+  assert.equal((await publicPage('IC325-1')).rows[0].m.manual_model, null);
   await as('authenticated', M2, `select public.set_manual_key('IC325', null, 'manuals/IC325', true)`);          // make public, keep the key
   const pub = (await as('anon', '', `select public.get_manual_key('IC325') as k`)).rows[0].k;
   assert.equal(pub.key, MKEY);
-  assert.equal((await as('anon', '', `select public.public_machine('IC325-1') as m`)).rows[0].m.manual_model, 'IC325');
+  assert.equal((await publicPage('IC325-1')).rows[0].m.manual_model, 'IC325');
   assert.equal((await as('anon', '', `select public.get_manual_key('IC310') as k`)).rows[0].k, null);          // another model: nothing
   assert.equal((await as('anon', '', `select public.get_manual_key('nope') as k`)).rows[0].k, null);
 });
@@ -358,7 +414,7 @@ await ok('the manual key never reaches the audit log', async () => {
 // honest records: findings, authors, cancelling, corrections (since the role swap above M2 is the admin; M and A are mechanics)
 const m3id = (await db.query(`select id from public.machines where number='IC325-3'`)).rows[0].id;
 const t4 = (await as('authenticated', A, `insert into public.inspection_templates (kind,name,items,created_by) values ('incoming','In','["a","b"]'::jsonb,$1) returning id`, [A])).rows[0].id;
-const state = async () => (await as('anon', '', `select public.public_machine('IC325-3') as m`)).rows[0].m.availability;
+const state = async () => (await publicPage('IC325-3')).rows[0].m.availability;
 const itemsOf = async (i) => (await db.query(`select * from public.inspection_items where inspection_id=$1 order by position`, [i])).rows;
 let live;
 await ok('a machine that is taken in does not read as free, and a second take-in opens the same inspection', async () => {

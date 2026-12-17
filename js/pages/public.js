@@ -1,19 +1,18 @@
-// The PUBLIC pages - what anyone sees after scanning a QR code, no login: machine name and type, whether it is free or how
+// The PUBLIC pages - what anyone sees after scanning a QR code (#/q/<random token>), no login: machine name and type, whether it is free or how
 // many days remain, the manual, and one-tap ways to extend the rental or reach the contact (mail / SMS / phone).
 // It never shows repair history, notes, serial or order numbers: the database's public_machine() does not return them.
-import { html, raw, delegate, $, machineUrl, fmtDate, formField } from '../util.js';
+import { html, raw, delegate, $, labelUrl, fmtDate, formField } from '../util.js';
 import { icon, openDialog, toast } from '../ui.js';
 import { stateLabel, daysRemainingLabel } from '../../modules/availability.js';
-import { looseMachineNumber } from '../../modules/machine-number.js';
+import { isJpegDataUrl } from '../../modules/machine-images.js';
 import { prolongMessage, mailtoLink, smsLink, telLink, shareLinks, normalizePhone } from '../../modules/contact-links.js';
-import { cleanText, cleanUrl } from '../../modules/sanitize.js';
+import { cleanUrl } from '../../modules/sanitize.js';
 
 const stateBadge = (a) => html`<span class="state ${a.state}"><span class="dot"></span>${stateLabel(a)}${a.state !== 'ledig' && a.days_remaining ? html` · ${daysRemainingLabel(a.days_remaining)}` : ''}</span>`;
 
 export async function render(ctx) {
   const { api } = ctx;
   if (ctx.view === 'machine') return machinePage(ctx);
-  if (ctx.view === 'fleet') return fleetPage(ctx);
   if (ctx.view === 'msg') return msgPage(ctx);
   if (ctx.view === 'notfound') return { title: 'Hittades inte', html: html`<div class="empty"><h1>Sidan finns inte</h1><p><a href="#/">Till startsidan</a></p></div>` };
 
@@ -22,23 +21,8 @@ export async function render(ctx) {
     html: html`<div class="landing"><div class="box stack">
         <div><span class="logo lg" aria-hidden="true">M</span></div>
         <h1>${ctx.config.appName}</h1>
-        <form id="f" class="search" style="max-width:none" autocomplete="off"><span class="ico">${icon('search')}</span>
-          <input type="search" name="n" placeholder="Maskinnummer, t.ex. IC325-1" aria-label="Maskinnummer" autocapitalize="characters" autofocus></form>
-        <div class="row wrap" style="justify-content:center"><a class="btn" href="#/flotta">Alla maskiner</a><a class="btn primary" href="#/login">Logga in</a></div>
+        <div class="row wrap" style="justify-content:center"><a class="btn primary" href="#/login">Logga in</a></div>
         <p class="muted">Skanna QR-koden på maskinen för att se status och manual.</p></div></div>`,
-    mount(root) {
-      $('#f', root).addEventListener('submit', (e) => { e.preventDefault(); const typed = cleanText(formField(e.target).n, { max: 40 }); const n = looseMachineNumber(typed) || typed.toUpperCase(); if (n) ctx.go(`#/m/${encodeURIComponent(n)}`); });
-    },
-  };
-}
-
-async function fleetPage(ctx) {
-  const fleet = await ctx.api.public.fleet();
-  return {
-    title: 'Alla maskiner',
-    html: html`<div class="stack"><div class="row"><a class="icon-btn" href="#/" aria-label="Tillbaka">${icon('back')}</a><h1>Alla maskiner</h1></div>
-      ${fleet.length ? html`<div class="card"><div class="list">${fleet.map((m) => html`<a href="#/m/${encodeURIComponent(m.number)}" style="color:inherit;text-decoration:none">
-        <div class="grow"><b>${m.number}</b><div class="muted">${m.name || m.model}</div></div>${stateBadge(m.availability)}</a>`)}</div></div>` : html`<div class="empty">Inga maskiner att visa.</div>`}</div>`,
   };
 }
 
@@ -51,14 +35,14 @@ async function msgPage(ctx) {
 
 async function machinePage(ctx) {
   const { api } = ctx;
-  const number = ctx.parts[1];
-  const m = await api.public.machine(number);
+  const token = ctx.parts[1];
+  const m = await api.public.machine(token);
   if (!m) {
-    return { title: 'Maskinen hittades inte', html: html`<div class="empty stack"><h1>Maskinen hittades inte</h1><p>Kontrollera numret eller skanna QR-koden igen.</p><div><a class="btn" href="#/flotta">Alla maskiner</a></div></div>` };
+    return { title: 'Maskinen hittades inte', html: html`<div class="empty stack"><h1>Maskinen hittades inte</h1><p>Koden är ogiltig eller har bytts ut. Skanna QR-koden på maskinen igen.</p></div>` };
   }
   const a = m.availability; const c = m.contact || {};
   const phone = normalizePhone(c.phone);
-  const url = machineUrl(m.number);
+  const url = labelUrl(token);
   const manual = cleanUrl(m.manual_url);   // belt and braces: only an http(s) link can ever become a clickable href
   const prolong = prolongMessage({ number: m.number, until: a.until || '', name: '' });
 
@@ -66,6 +50,7 @@ async function machinePage(ctx) {
     title: m.number,
     html: html`<div class="stack">
       <div class="hero ${a.state}">
+        ${isJpegDataUrl(m.image) ? html`<img class="pub-photo" src="${m.image}" alt="Bild på ${m.number}" style="margin-bottom:12px">` : ''}
         <div class="muted">${m.manufacturer ? m.manufacturer + ' · ' : ''}${m.model}</div>
         <div class="num">${m.number}</div>
         ${m.name ? html`<div class="muted">${m.name}</div>` : ''}
@@ -101,7 +86,7 @@ async function machinePage(ctx) {
           <button class="btn" type="submit">Prenumerera</button></form>
         <p class="muted" style="margin:8px 0 0">Du får först ett mejl där du bekräftar. Avsluta när du vill.</p>
       </div>
-      <div class="row wrap muted" style="justify-content:center"><a href="#/flotta">Alla maskiner</a> · <a href="#/login">Personal: logga in</a></div>
+      <div class="row wrap muted" style="justify-content:center"><a href="#/login">Personal: logga in</a></div>
     </div>`,
     mount(root) {
       delegate(root, {

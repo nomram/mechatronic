@@ -3,14 +3,14 @@
 // behind a stale cache); offline, the last good copy is served. Only this app's own files and its four pinned CDN libraries are
 // cached - never the database / Edge Function traffic (different origin, and it must always be live and permissioned).
 // Bump VERSION when this list changes; scripts/tests/sw.test.mjs fails if a file is missing from it.
-const VERSION = 'mp-v8';
+const VERSION = 'mp-v9';
 const SHELL = [
   './', 'index.html', 'reset.html', 'manifest.webmanifest', 'css/app.css',
   'js/main.js', 'js/config.js', 'js/util.js', 'js/ui.js', 'js/theme.js', 'js/logger.js', 'js/slider.js', 'js/reset.js', 'js/frame-guard.js',
   'js/api/index.js', 'js/api/errors.js', 'js/api/local.js', 'js/api/supabase.js',
   'js/pages/login.js', 'js/pages/public.js', 'js/pages/dashboard.js', 'js/pages/machine.js', 'js/pages/calendar.js', 'js/pages/event-dialog.js',
-  'js/pages/catalog.js', 'js/pages/admin.js', 'js/pages/logs.js', 'js/pages/scan.js', 'js/pages/assistant.js', 'js/pages/manual.js', 'js/pdfview.js', 'js/pages/notes.js', 'js/annotate.js', 'js/annot-store.js', 'modules/annotations.js',
-  'modules/sanitize.js', 'modules/holidays-se.js', 'modules/machine-number.js', 'modules/contact-links.js', 'modules/availability.js',
+  'js/pages/catalog.js', 'js/pages/admin.js', 'js/pages/logs.js', 'js/pages/scan.js', 'js/pages/assistant.js', 'js/pages/manual.js', 'js/pdfview.js', 'js/image-tools.js', 'js/machine-gallery.js', 'js/pages/notes.js', 'js/annotate.js', 'js/annot-store.js', 'modules/annotations.js',
+  'modules/sanitize.js', 'modules/holidays-se.js', 'modules/machine-number.js', 'modules/machine-images.js', 'modules/contact-links.js', 'modules/availability.js',
   'modules/checklist.js', 'modules/hash-chain.js', 'modules/calendar-range.js', 'modules/search.js', 'modules/seed-service.js',
   'modules/service-due.js', 'modules/product-import.js', 'modules/csv.js', 'modules/assistant.js', 'modules/manual-crypto.js', 'modules/demo-manual.js', 'modules/rag.js', 'modules/llm-tools.js', 'modules/manual-build.js', 'js/local-llm.js', 'js/llm-worker.js', 'js/github-publish.js', 'js/manual-upload.js', 'js/manual-drafts.js', 'js/ocr.js', 'js/assistant-client.js', 'js/rag-store.js', 'js/range-picker.js', 'modules/range-pick.js', 'modules/calendar-layout.js', 'modules/parts-order.js', 'js/inspection-actions.js', 'modules/keys.js', 'js/idle-lock.js',
   'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs', 'vendor/pdfjs/pdf_viewer.css',

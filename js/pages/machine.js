@@ -1,6 +1,6 @@
 // The machine page for logged-in staff: overview, availability, history, service due, inspections. Reached by scanning
 // the QR label (#/m/IC325-1) or from the list. Tabs are routes: #/m/<number>/<tab>[/<id>].
-import { html, raw, delegate, $, formField, machineUrl, fmtDate, fmtDateTime } from '../util.js';
+import { html, raw, delegate, $, formField, labelUrl, fmtDate, fmtDateTime } from '../util.js';
 import { icon, openDialog, confirmDialog, toast } from '../ui.js';
 import { stateLabel, daysRemainingLabel } from '../../modules/availability.js';
 import { formatRange, isoToStockholm, stockholmToIso } from '../../modules/calendar-range.js';
@@ -11,6 +11,7 @@ import { REQ_STATUS as PARTS_STATUS } from '../../modules/parts-order.js';
 import { activeService, endService, openStartService, openPartRequest, openOrderDialog, startInspection, finishInspection, cancelInspection } from '../inspection-actions.js';
 import { shareLinks } from '../../modules/contact-links.js';
 import { openEventDialog } from './event-dialog.js';
+import { galleryPanel } from '../machine-gallery.js';
 
 const TABS = [['', 'Översikt'], ['tillganglighet', 'Tillgänglighet'], ['historik', 'Historik'], ['service', 'Service'], ['besiktning', 'Besiktning']];
 const KIND_LABEL = { rental: 'Uthyrning', service: 'Service', reserved: 'Reserverad' };
@@ -44,8 +45,9 @@ export async function render(ctx) {
 async function overview(ctx, m) {
   const { api } = ctx;
   const users = ctx.isAdmin ? await api.users.list().catch(() => []) : [];
-  const url = machineUrl(m.number);
+  const url = labelUrl(m.public_token);          // what customers get: the random token, never the number
   const f = (k) => m[k] || '';
+  const gallery = await galleryPanel(ctx, m);
   // for mechanics only (the public QR page never loads these): notes from the running inspection and parts waiting to be ordered for this machine
   const [notes, wanted, running] = await Promise.all([api.inspections.notes().then((l) => l.filter((n) => n.machine_id === m.id)).catch(() => []),
     api.parts.list({ status: ['requested', 'ordered'] }).then((l) => l.filter((p) => p.machine_id === m.id)).catch(() => []),
@@ -64,6 +66,7 @@ async function overview(ctx, m) {
         ${running.map((i) => html`<a class="item" href="${inspUrl(i.id)}">${icon('checklist', 20)}<span class="grow"><span class="title">${i.name}</span> <span class="badge ${i.status === 'paused' ? 'service' : ''}">${INSP_STATUS[i.status]}</span>${i.faults ? html` <span class="badge danger">${i.faults} fel</span>` : ''}<br><span class="muted small">Mottagen ${fmtDateTime(i.created_at)}${i.started_by_name ? ' av ' + i.started_by_name : ''} · ${i.done}/${i.total} signerade</span></span>${icon('next', 16)}</a>`)}
         ${notes.map((n) => html`<a class="item top" href="${inspUrl(n.inspection_id)}">${icon(n.fault ? 'warn' : 'note', 20)}<span class="grow"><div class="title">${n.fault ? html`<span class="badge danger">Fel</span> ` : ''}${n.note}</div><div class="muted small">${n.label}</div><div class="muted small">${n.by_name || ''} ${n.at ? fmtDateTime(n.at) : ''}</div></span></a>`)}
         ${wanted.length ? html`<div class="item">${icon('cart', 20)}<div class="grow row wrap" style="gap:6px">${wanted.map((p) => html`<span class="badge ${p.status === 'ordered' ? 'service' : ''}">${p.qty} × ${p.part_number ? p.part_number : p.name} · ${PARTS_STATUS[p.status]}</span>`)}</div></div>` : ''}</section>` : ''}
+      ${gallery.html}
       <div class="row wrap" style="align-items:flex-start;gap:16px">
         <div class="card grow" style="min-width:280px">
           <h2 style="margin-bottom:12px">Uppgifter</h2>
@@ -85,6 +88,7 @@ async function overview(ctx, m) {
       </div>
     </div>`,
     mount(root) {
+      gallery.mount(root);
       try { if (window.QRCode) new window.QRCode($('#qr', root), { text: url, width: 168, height: 168, correctLevel: window.QRCode.CorrectLevel.M }); } catch { /* the label page works without it */ }
       $('#mf', root).addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -423,14 +427,20 @@ async function inspectionView(ctx, m, id) {
 
 // ---------------------------------------------------------------------------------------------------------------------
 async function labelTab(ctx, m) {
-  const url = machineUrl(m.number);
+  const url = labelUrl(m.public_token);
   return {
-    html: html`<div class="stack"><div class="row no-print"><a class="icon-btn" href="#/m/${encodeURIComponent(m.number)}" aria-label="Tillbaka">${icon('back')}</a><h2 class="grow">QR-etikett</h2><button class="btn primary" data-act="print">${icon('print', 18)} Skriv ut</button></div>
-      <div class="label-sheet"><div id="qr" style="padding:12px;background:#fff;border-radius:12px"></div><div class="num">${m.number}</div><div class="muted" style="font-size:18px">${m.model ? m.model.name : m.model_code}${m.serial ? ' · ' + m.serial : ''}</div>
+    html: html`<div class="stack"><div class="row no-print"><a class="icon-btn" href="#/m/${encodeURIComponent(m.number)}" aria-label="Tillbaka">${icon('back')}</a><h2 class="grow">QR-etikett</h2>${ctx.isAdmin ? html`<button class="btn" data-act="rotate">${icon('rotate', 18)} Byt kod</button>` : ''}<button class="btn primary" data-act="print">${icon('print', 18)} Skriv ut</button></div>
+      <div class="label-sheet"><div id="qr" style="padding:12px;background:#fff;border-radius:12px"></div><div class="num">${m.number}</div><div class="muted" style="font-size:18px">${m.model ? m.model.name : m.model_code}</div>
       <div class="label-url">${url}</div></div></div>`,
     mount(root) {
       try { if (window.QRCode) new window.QRCode($('#qr', root), { text: url, width: 280, height: 280, correctLevel: window.QRCode.CorrectLevel.M }); } catch { /* shows the number and link anyway */ }
-      delegate(root, { print: () => window.print() });
+      delegate(root, {
+        print: () => window.print(),
+        rotate: async () => {
+          if (!(await confirmDialog({ title: 'Byta QR-kod?', text: 'Den nuvarande etiketten slutar fungera för kunder. Använd det bara om den har hamnat hos fel person. Du måste skriva ut och sätta upp en ny.', ok: 'Byt kod', danger: true }))) return;
+          try { await ctx.api.machines.rotateToken(m.id); toast('Ny kod skapad. Skriv ut etiketten på nytt.'); ctx.refresh(); } catch (e) { toast(e.message, { error: true }); }
+        },
+      });
     },
   };
 }

@@ -110,8 +110,8 @@ export function createSupabaseApi(cfg) {
     },
 
     public: {
-      async machine(number) { return unwrap(await sb.rpc('public_machine', { p_number: cleanText(number, { max: 40 }) })); },
-      async fleet() { return unwrap(await sb.rpc('public_fleet')) || []; },
+      // a customer's label holds a random token; there is no list of the fleet and no lookup by number
+      async machine(token) { return unwrap(await sb.rpc('public_machine', { p_token: cleanText(token, { max: 40 }) })); },
       async contact() { return unwrap(await sb.rpc('public_contact')); },
     },
 
@@ -130,7 +130,7 @@ export function createSupabaseApi(cfg) {
       async get(number) {
         const m = unwrap(await sb.from('machines').select('*, machine_models(*), workshops(name), profiles!machines_assigned_to_fkey(display_name)').eq('number', String(number).toUpperCase()).maybeSingle());
         if (!m) return null;
-        const pubm = unwrap(await sb.rpc('public_machine', { p_number: m.number }));
+        const pubm = unwrap(await sb.rpc('public_machine', { p_token: m.public_token }));
         return { ...m, model: m.machine_models, availability: pubm?.availability || null, workshop_name: m.workshops?.name || '', assigned_name: m.profiles?.display_name || '' };
       },
       async create(p) {
@@ -145,6 +145,17 @@ export function createSupabaseApi(cfg) {
         unwrap(await sb.from('machines').update(row).eq('id', id));
       },
       async archive(id, on = true) { unwrap(await sb.rpc('archive_machine', { p_id: id, p_archive: on })); },
+      async byToken(token) {            // staff who scan a customer's label are sent on to the staff page
+        return unwrap(await sb.from('machines').select('id, number').eq('public_token', String(token).slice(0, 40)).maybeSingle());
+      },
+      async rotateToken(id) { return unwrap(await sb.rpc('rotate_machine_token', { p_id: id })); },
+      // pictures (1-5): the list holds small copies only; the full picture is fetched one at a time
+      async images(machineId) { return unwrap(await sb.from('machine_images').select('id, machine_id, position, is_main, thumb').eq('machine_id', machineId).order('position')); },
+      async image(id) { return unwrap(await sb.from('machine_images').select('id, photo').eq('id', id).maybeSingle()); },
+      async addImage(machineId, { photo, thumb }) { return unwrap(await sb.rpc('add_machine_image', { p_machine: machineId, p_photo: photo, p_thumb: thumb })); },
+      async setMainImage(id) { unwrap(await sb.rpc('set_main_machine_image', { p_id: id })); },
+      async reorderImages(machineId, ids) { unwrap(await sb.rpc('reorder_machine_images', { p_machine: machineId, p_order: ids })); },
+      async removeImage(id) { unwrap(await sb.rpc('remove_machine_image', { p_id: id })); },
     },
 
     models: {

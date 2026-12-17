@@ -10,10 +10,10 @@ with checks as (
          case when not exists (select 1 from information_schema.role_table_grants g where g.table_schema = 'public' and g.grantee = 'anon') then 'ok'
               else 'FIX - anon can touch: ' || (select string_agg(distinct table_name, ', ') from information_schema.role_table_grants where table_schema = 'public' and grantee = 'anon') end
   union all
-  select 3, 'anon can execute ONLY the public functions (public_machine, public_fleet, public_contact, audit_head, keepalive_ping, get_manual_key)',
+  select 3, 'anon can execute ONLY the public functions (public_machine, public_contact, audit_head, keepalive_ping, get_manual_key)',
          case when not exists (select 1 from information_schema.routine_privileges r where r.routine_schema = 'public' and r.grantee = 'anon'
-                                and r.routine_name not in ('public_machine', 'public_fleet', 'public_contact', 'audit_head', 'keepalive_ping', 'get_manual_key')) then 'ok'
-              else 'FIX - anon can run: ' || (select string_agg(distinct routine_name, ', ') from information_schema.routine_privileges where routine_schema = 'public' and grantee = 'anon' and routine_name not in ('public_machine', 'public_fleet', 'public_contact', 'audit_head', 'keepalive_ping', 'get_manual_key')) end
+                                and r.routine_name not in ('public_machine', 'public_contact', 'audit_head', 'keepalive_ping', 'get_manual_key')) then 'ok'
+              else 'FIX - anon can run: ' || (select string_agg(distinct routine_name, ', ') from information_schema.routine_privileges where routine_schema = 'public' and grantee = 'anon' and routine_name not in ('public_machine', 'public_contact', 'audit_head', 'keepalive_ping', 'get_manual_key')) end
   union all
   select 4, 'PUBLIC (everyone) has no execute right on the admin functions',
          case when not exists (select 1 from pg_proc p join pg_namespace s on s.oid = p.pronamespace

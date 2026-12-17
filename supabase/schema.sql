@@ -221,6 +221,105 @@ create table if not exists public.machines (
 );
 create index if not exists machines_workshop_idx on public.machines (workshop_id);
 
+-- The address in the QR label holds a long random token, not the machine number: a customer can only open the machine whose
+-- label they hold and cannot walk through the fleet by editing the address. 24 hex characters = 96 random bits. An admin can
+-- replace a token (rotate_machine_token) if a label leaks; the old label then stops working.
+alter table public.machines add column if not exists public_token text;
+update public.machines set public_token = left(replace(gen_random_uuid()::text, '-', ''), 24) where public_token is null;
+alter table public.machines alter column public_token set default left(replace(gen_random_uuid()::text, '-', ''), 24);
+alter table public.machines alter column public_token set not null;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'machines_public_token_key') then
+    alter table public.machines add constraint machines_public_token_key unique (public_token);
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'machines_public_token_format') then
+    alter table public.machines add constraint machines_public_token_format check (public_token ~ '^[0-9a-f]{24}$');
+  end if;
+end $$;
+
+create or replace function public.rotate_machine_token(p_id uuid) returns text
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare t text;
+begin
+  if not public.is_admin() then raise exception 'admin only' using errcode = '42501'; end if;
+  t := left(replace(gen_random_uuid()::text, '-', ''), 24);
+  update public.machines set public_token = t where id = p_id;
+  if not found then raise exception 'unknown machine'; end if;
+  return t;
+end $$;
+
+-- 1-5 pictures per machine (staff: admins and mechanics). The picture and a small copy are stored as text in the database, so the
+-- nightly backup mirror carries them too. Changes go through the functions below only (limit of five, one main picture, order).
+create table if not exists public.machine_images (
+  id uuid primary key default gen_random_uuid(),
+  machine_id uuid not null references public.machines (id),
+  position int not null check (position between 1 and 5),
+  is_main boolean not null default false,
+  photo text not null check (photo ~ '^data:image/jpeg;base64,[A-Za-z0-9+/=]+$' and char_length(photo) <= 450000),
+  thumb text not null check (thumb ~ '^data:image/jpeg;base64,[A-Za-z0-9+/=]+$' and char_length(thumb) <= 70000),
+  added_by uuid references public.profiles (id),
+  created_at timestamptz not null default now(),
+  constraint machine_images_pos unique (machine_id, position) deferrable initially deferred
+);
+create unique index if not exists machine_images_one_main on public.machine_images (machine_id) where is_main;
+
+create or replace function public.add_machine_image(p_machine uuid, p_photo text, p_thumb text) returns uuid
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare n int; new_id uuid;
+begin
+  if not public.is_staff() then raise exception 'staff only' using errcode = '42501'; end if;
+  perform 1 from public.machines where id = p_machine for update;      -- one change at a time per machine
+  if not found then raise exception 'unknown machine'; end if;
+  select count(*) into n from public.machine_images where machine_id = p_machine;
+  if n >= 5 then raise exception 'a machine can have at most 5 pictures'; end if;
+  insert into public.machine_images (machine_id, position, is_main, photo, thumb, added_by)
+  values (p_machine, n + 1, n = 0, p_photo, p_thumb, auth.uid()) returning id into new_id;
+  perform public.audit_append('machine.image_add', 'machines', p_machine::text, jsonb_build_object('image', new_id, 'position', n + 1));
+  return new_id;
+end $$;
+
+create or replace function public.set_main_machine_image(p_id uuid) returns void
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare mid uuid;
+begin
+  if not public.is_staff() then raise exception 'staff only' using errcode = '42501'; end if;
+  select machine_id into mid from public.machine_images where id = p_id;
+  if mid is null then raise exception 'unknown picture'; end if;
+  perform 1 from public.machines where id = mid for update;
+  update public.machine_images set is_main = false where machine_id = mid and is_main;
+  update public.machine_images set is_main = true where id = p_id;
+  perform public.audit_append('machine.image_main', 'machines', mid::text, jsonb_build_object('image', p_id));
+end $$;
+
+-- p_order: ALL the machine's picture ids in the wanted order
+create or replace function public.reorder_machine_images(p_machine uuid, p_order uuid[]) returns void
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare have uuid[];
+begin
+  if not public.is_staff() then raise exception 'staff only' using errcode = '42501'; end if;
+  perform 1 from public.machines where id = p_machine for update;
+  select coalesce(array_agg(id order by id), '{}') into have from public.machine_images where machine_id = p_machine;
+  if have is distinct from (select coalesce(array_agg(x order by x), '{}') from unnest(p_order) x) then
+    raise exception 'the list must hold every picture of the machine exactly once';
+  end if;
+  update public.machine_images i set position = o.ord from unnest(p_order) with ordinality as o(id, ord) where i.id = o.id;
+  perform public.audit_append('machine.image_order', 'machines', p_machine::text, jsonb_build_object('order', p_order));
+end $$;
+
+create or replace function public.remove_machine_image(p_id uuid) returns void
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare mid uuid; was_main boolean;
+begin
+  if not public.is_staff() then raise exception 'staff only' using errcode = '42501'; end if;
+  select machine_id, is_main into mid, was_main from public.machine_images where id = p_id;
+  if mid is null then raise exception 'unknown picture'; end if;
+  perform 1 from public.machines where id = mid for update;
+  delete from public.machine_images where id = p_id;
+  update public.machine_images i set position = r.rn from (select id, row_number() over (order by position) rn from public.machine_images where machine_id = mid) r where i.id = r.id;
+  if was_main then update public.machine_images set is_main = true where machine_id = mid and position = 1; end if;
+  perform public.audit_append('machine.image_remove', 'machines', mid::text, jsonb_build_object('image', p_id));
+end $$;
+
 -- creating a machine: admin only; the number is model code + (highest number EVER issued for the model) + 1, so a retired
 -- machine's number is never reused and an old QR label can never point at a different machine
 create or replace function public.create_machine(
@@ -666,26 +765,24 @@ language sql stable security definer set search_path = public, pg_temp as $$
     'email', coalesce((select value #>> '{}' from public.settings where key = 'contact_email'), ''))
 $$;
 
-create or replace function public.public_machine(p_number text) returns jsonb
+-- What a customer sees after scanning a label. Looked up by the label's random token; there is deliberately NO list of the fleet
+-- and no lookup by machine number for anonymous visitors.
+drop function if exists public.public_fleet();
+drop function if exists public.public_machine(text);
+create or replace function public.public_machine(p_token text) returns jsonb
 language plpgsql stable security definer set search_path = public, pg_temp as $$
 declare m record;
 begin
-  if p_number is null or char_length(p_number) > 40 then return null; end if;
+  if p_token is null or p_token !~ '^[0-9a-f]{24}$' then return null; end if;
   select ma.id, ma.number, ma.name, ma.model_code, mo.name as model_name, mo.manufacturer, mo.manual_url, mo.manual_path, mo.manual_public, ma.accessories
     into m from public.machines ma join public.machine_models mo on mo.code = ma.model_code
-   where ma.number = upper(trim(p_number)) and ma.archived_at is null;
+   where ma.public_token = p_token and ma.archived_at is null;
   if not found then return null; end if;
   return jsonb_build_object('number', m.number, 'name', m.name, 'model', m.model_name, 'manufacturer', m.manufacturer,
                             'manual_url', m.manual_url, 'manual_model', case when m.manual_public and m.manual_path is not null then m.model_code end, 'accessories', to_jsonb(m.accessories),
+                            'image', (select i.thumb from public.machine_images i where i.machine_id = m.id and i.is_main),
                             'availability', public.machine_availability(m.id), 'contact', public.public_contact());
 end $$;
-
-create or replace function public.public_fleet() returns jsonb
-language sql stable security definer set search_path = public, pg_temp as $$
-  select coalesce(jsonb_agg(jsonb_build_object('number', ma.number, 'name', ma.name, 'model', ma.model_code,
-                                               'availability', public.machine_availability(ma.id)) order by ma.model_code, ma.seq), '[]'::jsonb)
-  from public.machines ma where ma.archived_at is null
-$$;
 
 -- keep-alive for the free plan (real reads + one real write, at most once a minute)
 create table if not exists public.keepalive_heartbeat (
@@ -847,7 +944,7 @@ declare t text;
 begin
   foreach t in array array['workshops', 'profiles', 'audit_log', 'machine_models', 'machines', 'calendar_events', 'service_tasks', 'service_records',
                            'inspection_templates', 'inspections', 'inspection_items', 'parts_requests', 'products', 'product_words', 'settings', 'subscriptions',
-                           'login_attempts', 'used_nonces', 'keepalive_heartbeat', 'llm_api_keys', 'manual_keys'] loop
+                           'machine_images', 'login_attempts', 'used_nonces', 'keepalive_heartbeat', 'llm_api_keys', 'manual_keys'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on public.%I from public, anon, authenticated', t);
   end loop;
@@ -864,11 +961,12 @@ end $$;
 
 -- reads (staff see the whole fleet; admins also see users and the log)
 grant select on public.workshops, public.machine_models, public.machines, public.calendar_events, public.service_tasks, public.service_records,
-  public.inspection_templates, public.inspections, public.inspection_items, public.parts_requests, public.products, public.product_words to authenticated;
+  public.inspection_templates, public.inspections, public.inspection_items, public.parts_requests, public.products, public.product_words, public.machine_images to authenticated;
 create policy staff_read on public.parts_requests for select to authenticated using (public.is_staff());
 create policy staff_read on public.workshops for select to authenticated using (public.is_staff());
 create policy staff_read on public.machine_models for select to authenticated using (public.is_staff());
 create policy staff_read on public.machines for select to authenticated using (public.is_staff());
+create policy staff_read on public.machine_images for select to authenticated using (public.is_staff());
 create policy staff_read on public.calendar_events for select to authenticated using (public.is_staff());
 create policy staff_read on public.service_tasks for select to authenticated using (public.is_staff());
 create policy staff_read on public.service_records for select to authenticated using (public.is_staff());
@@ -942,10 +1040,11 @@ create policy staff_update on public.inspection_items for update to authenticate
 revoke execute on all functions in schema public from public, anon, authenticated;
 grant execute on function public.is_staff(), public.is_admin() to authenticated;
 grant execute on function public.search_products(text, int), public.suggest_query(text), public.log_client_event(text, jsonb),
-  public.verify_audit_chain(), public.create_machine(uuid, text, text, text, text, text, text[], int), public.archive_machine(uuid, boolean),
+  public.verify_audit_chain(), public.create_machine(uuid, text, text, text, text, text, text[], int), public.archive_machine(uuid, boolean), public.rotate_machine_token(uuid),
+  public.add_machine_image(uuid, text, text), public.set_main_machine_image(uuid), public.reorder_machine_images(uuid, uuid[]), public.remove_machine_image(uuid),
   public.start_inspection(uuid, uuid), public.staff_directory(), public.order_info(), public.verify_service_task(uuid, boolean), public.add_llm_key(text, text), public.remove_llm_key(bigint),
   public.llm_key_status(), public.has_llm_api_key(), public.set_manual_key(text, text, text, boolean), public.import_products(jsonb), public.admin_set_role(uuid, public.app_role, boolean, uuid) to authenticated;
-grant execute on function public.public_machine(text), public.public_fleet(), public.public_contact(), public.audit_head(),
+grant execute on function public.public_machine(text), public.public_contact(), public.audit_head(),
   public.keepalive_ping(), public.get_manual_key(text) to anon, authenticated;
 
 -- ---------------------------------------------------------------------------------------------------------------------
@@ -969,7 +1068,7 @@ begin
   if not exists (select 1 from pg_roles where rolname = 'mirror_reader') then return; end if;
   execute 'grant usage on schema public to mirror_reader';
   foreach t in array array['audit_log', 'workshops', 'profiles', 'machine_models', 'machines', 'calendar_events', 'service_tasks', 'service_records',
-                           'inspection_templates', 'inspections', 'inspection_items', 'parts_requests', 'products', 'settings', 'subscriptions'] loop
+                           'inspection_templates', 'inspections', 'inspection_items', 'parts_requests', 'products', 'settings', 'subscriptions', 'machine_images'] loop
     execute format('grant select on public.%I to mirror_reader', t);
     execute format('drop policy if exists mirror_read on public.%I', t);
     execute format('create policy mirror_read on public.%I for select to mirror_reader using (true)', t);

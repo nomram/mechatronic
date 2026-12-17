@@ -25,7 +25,7 @@ export async function checkSetup({ url, key, site, fetchImpl = fetch }) {
   const call = (p, init = {}) => fetchImpl(base + p, { ...init, signal: AbortSignal.timeout(20000), headers: { ...publicKeyHeaders(key), ...(init.headers || {}) } });
 
   await check('Database is set up', 'Run private/setup/1-database.sql in the SQL Editor', async () => {
-    const r = await call('/rest/v1/rpc/public_fleet', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const r = await call('/rest/v1/rpc/public_contact', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     return r.ok || `HTTP ${r.status}`;
   });
   for (const table of ['machines', 'profiles', 'audit_log']) {

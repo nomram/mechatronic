@@ -13,6 +13,12 @@ export function numberFromScan(text) {
   return looseMachineNumber(cand);
 }
 
+/** A scanned customer label (#/q/<token>) -> the token */
+export function tokenFromScan(text) {
+  const m = /#\/q\/([0-9a-f]{24})(?![0-9a-f])/.exec(String(text || ''));
+  return m ? m[1] : '';
+}
+
 export async function render(ctx) {
   return {
     title: 'Skanna',
@@ -26,7 +32,10 @@ export async function render(ctx) {
       let stream = null; let raf = 0; let detector = null; let canvas = null; let found = false;
       const stop = () => { cancelAnimationFrame(raf); if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; video.srcObject = null; msg.style.display = 'grid'; msg.textContent = 'Kameran är avstängd'; };
       const hit = (text) => {
-        const n = numberFromScan(text); if (!n || found) return false;
+        if (found) return false;
+        const token = tokenFromScan(text);
+        if (token) { found = true; stop(); logger.info('QR-kod skannad'); ctx.go(`#/q/${token}`); return true; }      // the route sends staff on to the machine
+        const n = numberFromScan(text); if (!n) return false;
         found = true; stop(); logger.info('QR-kod skannad:', n); ctx.go(`#/m/${encodeURIComponent(n)}`); return true;
       };
       const tick = async () => {
