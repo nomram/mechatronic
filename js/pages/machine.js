@@ -48,6 +48,7 @@ async function overview(ctx, m) {
   const url = labelUrl(m.public_token);          // what customers get: the random token, never the number
   const f = (k) => m[k] || '';
   const gallery = await galleryPanel(ctx, m);
+  const docs = await api.documents.list(m.model_code).catch(() => []);       // spare parts list, circuits ... of this model
   // for mechanics only (the public QR page never loads these): notes from the running inspection and parts waiting to be ordered for this machine
   const [notes, wanted, running] = await Promise.all([api.inspections.notes().then((l) => l.filter((n) => n.machine_id === m.id)).catch(() => []),
     api.parts.list({ status: ['requested', 'ordered'] }).then((l) => l.filter((p) => p.machine_id === m.id)).catch(() => []),
@@ -58,6 +59,7 @@ async function overview(ctx, m) {
       <div class="row wrap" style="align-items:stretch">
         <button class="btn primary big" data-act="incoming">${icon('checklist', 20)} Maskin inkommen - starta besiktning</button>
         ${m.model && (m.model.manual_path || m.model.manual_url) ? html`<a class="btn big" href="${m.model.manual_path ? '#/manual/' + encodeURIComponent(m.model_code) : m.model.manual_url}" ${m.model.manual_path ? '' : html`target="_blank" rel="noopener noreferrer"`}>${icon('book', 20)} Manual</a>` : ''}
+        ${docs.map((d) => html`<a class="btn big" href="#/manual/${encodeURIComponent(d.code)}">${icon('book', 20)} ${d.title}</a>`)}
         <button class="btn big" data-act="book">${icon('calendar', 20)} Boka</button>
         <button class="btn big" data-act="share">${icon('share', 20)} Dela</button>
         <a class="btn big" href="#/m/${encodeURIComponent(m.number)}/etikett">${icon('qr', 20)} QR-etikett</a>

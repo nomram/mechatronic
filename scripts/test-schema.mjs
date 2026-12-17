@@ -128,7 +128,7 @@ await ok('mechanic books a rental; the public page shows days remaining and no h
   assert.equal(r.availability.state, 'uthyrd'); assert.equal(r.availability.days_remaining, 7);
   assert.equal(r.number, 'IC325-1'); assert.equal(r.manual_url, 'https://example.com/m.pdf');
   const keys = Object.keys(r).sort().join(',');
-  assert.equal(keys, 'accessories,availability,contact,image,manual_model,manual_url,manufacturer,model,name,number');   // no notes / serial / order number / history
+  assert.equal(keys, 'accessories,availability,contact,documents,image,manual_model,manual_url,manufacturer,model,name,number');   // no notes / serial / order number / history
 });
 await ok('chained bookings read as one busy period', async () => {
   await as('authenticated', A, `insert into public.calendar_events (machine_id,kind,starts_at,ends_at,created_by) values ($1,'service', now()+interval '6 days', now()+interval '9 days', $2)`, [m1.id, A]);
@@ -406,6 +406,27 @@ await denied('the manual key table cannot be read through the API', () => as('au
 await denied('a mechanic cannot set a manual key', () => as('authenticated', M, `select public.set_manual_key('IC325', $1, 'manuals/IC325', true)`, [MKEY]));
 await denied('a bad manual folder (path traversal) is refused', () => as('authenticated', M2, `select public.set_manual_key('IC325', null, 'manuals/../private', false)`));
 await denied('a malformed manual key is refused', () => as('authenticated', M2, `select public.set_manual_key('IC325', 'short', 'manuals/IC325', false)`));
+// more documents per model (spare parts list, circuits ...)
+const DKEY = 'B'.repeat(43);
+await denied('a mechanic cannot add a document', () => as('authenticated', M, `select public.set_model_document('IC325-SPARE','IC325','Reservdelar',$1,'manuals/IC325-SPARE',true,1)`, [DKEY]));
+await denied('a document code cannot shadow a model', () => as('authenticated', M2, `select public.set_model_document('IC310','IC325','x',$1,'manuals/IC310X',false,1)`, [DKEY]), /is a model/);
+await denied('a new document needs its key', () => as('authenticated', M2, `select public.set_model_document('IC325-NOKEY','IC325','x',null,'manuals/IC325-NOKEY',false,1)`), /needs its key/);
+await denied('a document folder cannot traverse', () => as('authenticated', M2, `select public.set_model_document('IC325-BAD','IC325','x',$1,'manuals/../x',false,1)`, [DKEY]));
+await ok('documents: staff open all, the public only public ones, archived ones nobody', async () => {
+  await as('authenticated', M2, `select public.set_model_document('IC325-SPARE','IC325','Reservdelslista',$1,'manuals/IC325-SPARE',true,1)`, [DKEY]);
+  await as('authenticated', M2, `select public.set_model_document('IC325-CIRCUIT','IC325','Elschema',$1,'manuals/IC325-CIRCUIT',false,2)`, [DKEY]);
+  assert.equal((await as('anon', '', `select public.get_manual_key('IC325-SPARE') as k`)).rows[0].k.key, DKEY);
+  assert.equal((await as('anon', '', `select public.get_manual_key('IC325-CIRCUIT') as k`)).rows[0].k, null);
+  assert.equal((await as('authenticated', M, `select public.get_manual_key('IC325-CIRCUIT') as k`)).rows[0].k.name, 'Elschema');
+  const docs = (await publicPage('ic325-1')).rows[0].m.documents;
+  assert.deepEqual(docs, [{ code: 'IC325-SPARE', title: 'Reservdelslista' }]);
+  await as('authenticated', M2, `select public.archive_model_document('IC325-SPARE', true)`);
+  assert.equal((await as('authenticated', M, `select public.get_manual_key('IC325-SPARE') as k`)).rows[0].k, null);
+  assert.deepEqual((await publicPage('ic325-1')).rows[0].m.documents, []);
+  assert.equal((await as('authenticated', M, `select count(*)::int as n from public.model_documents`)).rows[0].n, 2);
+});
+await denied('the document key table cannot be read through the API', () => as('authenticated', M2, `select key_b64 from public.document_keys`));
+await denied('mirror_reader cannot see the document key table', () => as('mirror_reader', '', 'select * from public.document_keys'));
 await ok('the manual key never reaches the audit log', async () => {
   assert.equal(Number((await db.query(`select count(*) n from public.audit_log where canon like '%' || $1 || '%'`, [MKEY])).rows[0].n), 0);
   assert.ok((await db.query(`select count(*) n from public.audit_log where action = 'manual.set'`)).rows[0].n >= 2);

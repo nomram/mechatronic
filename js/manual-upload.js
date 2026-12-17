@@ -63,11 +63,14 @@ function loadJsZip() {
 
 /**
  * @param {{api:object, user:{id:string}, go:Function}} ctx
- * @param {{code:string, name?:string, manual_public?:boolean}} model
+ * @param {{code:string, name?:string, manual_public?:boolean, docOf?:string, position?:number}} model   (docOf = the model a further document belongs to)
  */
 export async function openManualUpload(ctx, model) {
   const { api } = ctx; const gh = config.github || {}; const ghReady = !!(gh.owner && gh.repo);
   const ac = new AbortController(); let pkg = null; let opts = { isPublic: !!model.manual_public, name: model.name || model.code }; let draftSaved = false; let published = false; let useDraft = () => {};
+  const register = () => (model.docOf
+    ? api.documents.set({ code: model.code, model: model.docOf, title: opts.name, key: pkg.key, path: pkg.dir, isPublic: opts.isPublic, position: model.position })
+    : api.manuals.set({ model: model.code, key: pkg.key, path: pkg.dir, isPublic: opts.isPublic }));
   const existingDraft = await getDraft(ctx.user.id, model.code).catch(() => null);
 
   const summary = (p) => html`<dl class="kv" style="grid-template-columns:150px 1fr">
@@ -100,7 +103,7 @@ export async function openManualUpload(ctx, model) {
       'mu-cancel': () => ac.abort(),
       'mu-usedraft': () => useDraft(),
       'mu-copykey': async () => { try { await navigator.clipboard.writeText(pkg.key); toast('Nyckeln är kopierad'); } catch { toast('Markera nyckeln och kopiera manuellt.', { error: true }); } },
-      'mu-register': async () => { try { await api.manuals.set({ model: model.code, key: pkg.key, path: pkg.dir, isPublic: opts.isPublic }); published = true; toast('Nyckeln är registrerad i appen'); } catch (e) { toast(e.message, { error: true }); } },
+      'mu-register': async () => { try { await register(); published = true; toast('Nyckeln är registrerad i appen'); } catch (e) { toast(e.message, { error: true }); } },
       'mu-zip': async () => {
         try {
           toast('Packar ZIP…', { ms: 1500 }); const Z = await loadJsZip(); const zip = new Z();
@@ -124,7 +127,7 @@ export async function openManualUpload(ctx, model) {
           const r = await publishFiles({ token, owner: gh.owner, repo: gh.repo, branch: gh.branch || 'main', files: pkg.files, message: `Lägg till manual ${pkg.model}`,
             onProgress: (p) => { log.textContent = `${p.step}… ${p.total ? `${p.done}/${p.total}` : ''}`; } });
           dlg.querySelector('#mu-token').value = '';                                            // the token is not kept anywhere
-          await api.manuals.set({ model: model.code, key: pkg.key, path: pkg.dir, isPublic: opts.isPublic });
+          await register();
           published = true; await removeDraft(ctx.user.id, model.code).catch(() => {});
           log.innerHTML = '';
           const ok = document.createElement('div'); ok.className = 'banner ok';

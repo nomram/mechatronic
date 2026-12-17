@@ -63,6 +63,7 @@ async function modelsTab(ctx) {
   const { api } = ctx;
   const models = await api.models.list();
   const dlg = async (m) => {
+    const docs = m ? await api.documents.list(m.code).catch(() => []) : [];
     await openDialog({
       body: html`<h2>${m ? m.code : 'Ny modell'}</h2>
         <form class="stack" style="gap:14px"><label class="field"><span>Modellkod (t.ex. IC325 - används i maskinnumret)</span><input type="text" name="code" maxlength="30" value="${m ? m.code : ''}" ${m ? 'readonly' : ''} required autofocus></label>
@@ -73,9 +74,24 @@ async function modelsTab(ctx) {
           <div><button type="button" class="btn" data-act="upload">${icon('add', 18)} Ladda upp manual (PDF)…</button></div>
           <label class="field"><span>Mapp</span><input type="text" name="manual_path" maxlength="60" value="${m.manual_path || 'manuals/' + m.code}"></label>
           <label class="field"><span>Nyckel (lämna tom för att behålla)</span><input type="password" name="manual_key" maxlength="60" autocomplete="off" placeholder="${m.manual_path ? '•••• sparad' : ''}"></label>
-          <label class="check"><input type="checkbox" name="manual_public" ${m.manual_public ? 'checked' : ''}> Offentlig: kunder som skannar QR-koden får öppna manualen</label>` : html`<p class="muted" style="margin:0">Spara modellen först - öppna den sedan för att ladda upp en manual.</p>`}
+          <label class="check"><input type="checkbox" name="manual_public" ${m.manual_public ? 'checked' : ''}> Offentlig: kunder som skannar QR-koden får öppna manualen</label>
+          <h3 style="margin-top:8px">Fler dokument</h3><p class="muted" style="margin:0">Reservdelslista, el- och hydraulschema, fjärrstyrning m.m. Varje dokument blir en egen knapp på alla ${m.code}-maskiner. Ladda upp med samma steg som manualen.</p>
+          ${docs.length ? html`<div class="list">${docs.map((d) => html`<div><div class="grow"><b>${d.title}</b><div class="muted">${d.code}${d.is_public ? ' · offentlig' : ''}</div></div><button type="button" class="btn text" data-act="docremove" data-c="${d.code}">Ta bort</button></div>`)}</div>` : ''}
+          <div class="row wrap" style="align-items:end"><label class="field"><span>Kod efter ${m.code}-</span><input type="text" name="doc_code" maxlength="12" placeholder="SPARE"></label><label class="field grow"><span>Rubrik</span><input type="text" name="doc_title" maxlength="80" placeholder="Reservdelslista"></label><button type="button" class="btn" data-act="docupload">${icon('add', 18)} Ladda upp (PDF)…</button></div>` : html`<p class="muted" style="margin:0">Spara modellen först - öppna den sedan för att ladda upp en manual.</p>`}
           <div class="actions"><button type="button" class="btn text" data-act="close">Avbryt</button><button class="btn primary" type="submit">Spara</button></div></form>`,
-      on: { upload: async (el, e, c) => { const r = await openManualUpload(ctx, m); if (r && r.published) { c.close(); ctx.refresh(); } } },
+      on: {
+        upload: async (el, e, c) => { const r = await openManualUpload(ctx, m); if (r && r.published) { c.close(); ctx.refresh(); } },
+        docupload: async (el, e, c) => {
+          const form = el.closest('form'); const suffix = String(form.elements.doc_code.value || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12); const title = String(form.elements.doc_title.value || '').trim();
+          if (!suffix || !title) { toast('Ange en kod och en rubrik för dokumentet.', { error: true }); return; }
+          const code = `${m.code}-${suffix}`; if (code.length > 30) { toast('Koden blir för lång - korta ner den.', { error: true }); return; }
+          const r = await openManualUpload(ctx, { code, name: title, docOf: m.code, manual_public: false, position: docs.length + 1 }); if (r && r.published) { c.close(); ctx.refresh(); }
+        },
+        docremove: async (el, e, c) => {
+          if (!(await confirmDialog({ title: 'Ta bort dokumentet?', text: 'Knappen försvinner från maskinerna. Filerna och nyckeln finns kvar och dokumentet kan läggas upp igen med samma kod.', ok: 'Ta bort', danger: true }))) return;
+          try { await api.documents.archive(el.dataset.c); toast('Dokumentet är borttaget'); c.close(); ctx.refresh(); } catch (err) { toast(err.message, { error: true }); }
+        },
+      },
       onSubmit: async (form, c) => {
         const f = formField(form);
         await api.models.save(f);

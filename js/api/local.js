@@ -153,7 +153,8 @@ export function createLocalApi() {
         const mo = db.models.find((x) => x.code === m.model_code);
         const main = db.images.find((i) => i.machine_id === m.id && i.is_main);
         return { number: m.number, name: m.name, model: mo ? mo.name : m.model_code, manufacturer: mo ? mo.manufacturer : '', manual_url: mo ? mo.manual_url || null : null, manual_model: mo && mo.manual_public && mo.manual_path ? mo.code : null,
-          accessories: m.accessories, image: main ? main.thumb : null, availability: avail(m.id), contact: contact() };
+          accessories: m.accessories, image: main ? main.thumb : null,
+          documents: (db.documents || []).filter((d) => d.model_code === m.model_code && d.is_public && !d.archived_at).sort((a, b) => a.position - b.position || a.code.localeCompare(b.code)).map((d) => ({ code: d.code, title: d.title })), availability: avail(m.id), contact: contact() };
       },
       async contact() { return contact(); },
     },
@@ -277,7 +278,11 @@ export function createLocalApi() {
 
     manuals: {
       async get(model) {
-        const mo = db.models.find((x) => x.code === String(model || '').toUpperCase());
+        const code = String(model || '').toUpperCase();
+        const staffNow = !!me && me.active && ['mechanic', 'admin'].includes(me.role);
+        const doc = (db.documents || []).find((d) => d.code === code && !d.archived_at);
+        if (doc) { const dk = db.manualKeys && db.manualKeys[doc.code]; return dk && (staffNow || doc.is_public) ? { model: doc.code, name: doc.title, path: doc.path, key: dk, public: !!doc.is_public } : null; }
+        const mo = db.models.find((x) => x.code === code);
         if (!mo || !mo.manual_path) return null;
         const staff = !!me && me.active && ['mechanic', 'admin'].includes(me.role);
         if (!staff && !mo.manual_public) return null;
@@ -291,6 +296,28 @@ export function createLocalApi() {
         if (key) { if (!/^[A-Za-z0-9_-]{43}=?$/.test(String(key).trim())) throw new ApiError('invalid', 'Nyckeln ska vara de 43 tecken som skriptet skrev ut.'); db.manualKeys = db.manualKeys || {}; db.manualKeys[model] = String(key).trim(); }
         mo.manual_path = path; mo.manual_public = !!isPublic;
         await audit('manual.set', 'machine_models', model, { path, public: !!isPublic, key_changed: !!key });
+      },
+    },
+
+    documents: {
+      async list(model) { needStaff(); return clone((db.documents || []).filter((d) => d.model_code === model && !d.archived_at).sort((a, b) => a.position - b.position || a.code.localeCompare(b.code))); },
+      async set({ code, model, title, key, path, isPublic, position }) {
+        needAdmin(); db.documents = db.documents || []; db.manualKeys = db.manualKeys || {};
+        const c = String(code || '').toUpperCase().trim();
+        if (!/^[A-Z0-9][A-Z0-9._-]{0,39}$/.test(c)) throw new ApiError('invalid', 'Ogiltig dokumentkod.');
+        if (db.models.some((x) => x.code === c)) throw new ApiError('invalid', 'Koden är en modell - välj en annan.');
+        if (!db.models.some((x) => x.code === model)) throw new ApiError('notfound', 'Modellen finns inte.');
+        if (!/^manuals\/[A-Za-z0-9._-]{1,40}$/.test(String(path || ''))) throw new ApiError('invalid', 'Ogiltig mapp (ska vara manuals/NAMN).');
+        const old = db.documents.find((d) => d.code === c);
+        if (key) { if (!/^[A-Za-z0-9_-]{43}=?$/.test(String(key).trim())) throw new ApiError('invalid', 'Nyckeln ska vara de 43 tecken som skriptet skrev ut.'); db.manualKeys[c] = String(key).trim(); }
+        else if (!old) throw new ApiError('invalid', 'Ett nytt dokument behöver sin nyckel.');
+        const row = { code: c, model_code: model, title: cleanText(title, { max: 80 }) || c, path, is_public: !!isPublic, position: Math.min(99, Math.max(1, Number(position) || 1)), archived_at: null };
+        if (old) Object.assign(old, row); else db.documents.push({ ...row, created_at: new Date().toISOString() });
+        await audit('document.set', 'model_documents', c, { model, path, public: !!isPublic, key_changed: !!key });
+      },
+      async archive(code) {
+        needAdmin(); const d = (db.documents || []).find((x) => x.code === code); if (!d) throw new ApiError('notfound', 'Dokumentet finns inte.');
+        d.archived_at = new Date().toISOString(); await audit('document.archive', 'model_documents', code, { archived: true });
       },
     },
 

@@ -64,6 +64,7 @@ async function machinePage(ctx) {
         ${a.state !== 'ledig' && !a.inspecting ? html`<button class="btn primary big" data-act="prolong">${icon('calendar', 20)} Förläng hyran</button>` : ''}
         ${phone ? html`<a class="btn big" href="${telLink(phone)}" data-native="1">${icon('phone', 20)} Ring ${c.name || ''}</a>` : ''}
         ${m.manual_model ? html`<a class="btn big" href="#/manual/${encodeURIComponent(m.manual_model)}">${icon('book', 20)} Manual</a>` : manual ? html`<a class="btn big" href="${manual}" target="_blank" rel="noopener noreferrer" data-native="1">${icon('book', 20)} Manual</a>` : ''}
+        ${(Array.isArray(m.documents) ? m.documents : []).map((d) => html`<a class="btn big" href="#/manual/${encodeURIComponent(d.code)}">${icon('book', 20)} ${String(d.title)}</a>`)}
         <button class="btn big" data-act="share">${icon('share', 20)} Dela</button>
       </div>
 

@@ -781,6 +781,7 @@ begin
   return jsonb_build_object('number', m.number, 'name', m.name, 'model', m.model_name, 'manufacturer', m.manufacturer,
                             'manual_url', m.manual_url, 'manual_model', case when m.manual_public and m.manual_path is not null then m.model_code end, 'accessories', to_jsonb(m.accessories),
                             'image', (select i.thumb from public.machine_images i where i.machine_id = m.id and i.is_main),
+                            'documents', coalesce((select jsonb_agg(jsonb_build_object('code', d.code, 'title', d.title) order by d.position, d.code) from public.model_documents d where d.model_code = m.model_code and d.is_public and d.archived_at is null), '[]'::jsonb),
                             'availability', public.machine_availability(m.id), 'contact', public.public_contact());
 end $$;
 
@@ -863,18 +864,75 @@ begin
   perform public.audit_append('manual.set', 'machine_models', p_model, jsonb_build_object('path', p_path, 'public', coalesce(p_public, false), 'key_changed', p_key is not null and trim(p_key) <> ''));
 end $$;
 
--- the key to open a manual: staff for any manual, anyone (not logged in) only for manuals an admin marked public
+-- More than one document per model (spare parts list, electric and hydraulic circuit, remote control ...). Each document has its own
+-- code (e.g. MRC30-SPARE) that is also its name in the reader (#/manual/MRC30-SPARE) and its folder; the model's main manual stays on
+-- machine_models. Keys live in document_keys: no grant to anyone, read only by get_manual_key().
+create table if not exists public.model_documents (
+  code text primary key check (code ~ '^[A-Z0-9][A-Z0-9._-]{0,39}$'),
+  model_code text not null references public.machine_models (code),
+  title text not null check (char_length(title) between 1 and 80),
+  path text not null unique check (path ~ '^manuals/[A-Za-z0-9._-]{1,40}$'),
+  is_public boolean not null default false,          -- true = customers on the QR page may open it too
+  position int not null default 1 check (position between 1 and 99),
+  archived_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create table if not exists public.document_keys (
+  code text primary key references public.model_documents (code),
+  key_b64 text not null check (key_b64 ~ '^[A-Za-z0-9_-]{43}=?$'),
+  updated_at timestamptz not null default now()
+);
+
+create or replace function public.set_model_document(p_code text, p_model text, p_title text, p_key text, p_path text, p_public boolean default false, p_position int default 1)
+returns void language plpgsql security definer set search_path = public, pg_temp as $$
+declare c text := upper(trim(p_code));
+begin
+  if not public.is_admin() then raise exception 'admin only' using errcode = '42501'; end if;
+  if c !~ '^[A-Z0-9][A-Z0-9._-]{0,39}$' then raise exception 'bad document code'; end if;
+  if exists (select 1 from public.machine_models where code = c) then raise exception 'that code is a model - choose another'; end if;
+  if not exists (select 1 from public.machine_models where code = p_model) then raise exception 'unknown model'; end if;
+  if p_path !~ '^manuals/[A-Za-z0-9._-]{1,40}$' then raise exception 'bad manual folder'; end if;
+  if p_key is not null and trim(p_key) <> '' and trim(p_key) !~ '^[A-Za-z0-9_-]{43}=?$' then raise exception 'the key must be the 43 characters printed by the encrypt script'; end if;
+  if not exists (select 1 from public.model_documents where code = c) and (p_key is null or trim(p_key) = '') then raise exception 'a new document needs its key'; end if;
+  insert into public.model_documents (code, model_code, title, path, is_public, position)
+  values (c, p_model, left(trim(p_title), 80), p_path, coalesce(p_public, false), coalesce(p_position, 1))
+  on conflict (code) do update set title = excluded.title, path = excluded.path, is_public = excluded.is_public, position = excluded.position, archived_at = null;
+  if p_key is not null and trim(p_key) <> '' then
+    insert into public.document_keys (code, key_b64) values (c, trim(p_key))
+    on conflict (code) do update set key_b64 = excluded.key_b64, updated_at = now();
+  end if;
+  perform public.audit_append('document.set', 'model_documents', c, jsonb_build_object('model', p_model, 'path', p_path, 'public', coalesce(p_public, false), 'key_changed', p_key is not null and trim(p_key) <> ''));
+end $$;
+
+create or replace function public.archive_model_document(p_code text, p_archive boolean default true) returns void
+language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  if not public.is_admin() then raise exception 'admin only' using errcode = '42501'; end if;
+  update public.model_documents set archived_at = case when p_archive then coalesce(archived_at, now()) else null end where code = upper(trim(p_code));
+  if not found then raise exception 'unknown document'; end if;
+  perform public.audit_append('document.archive', 'model_documents', upper(trim(p_code)), jsonb_build_object('archived', p_archive));
+end $$;
+
+-- the key to open a manual or a document: staff for any, anyone (not logged in) only for ones an admin marked public
 create or replace function public.get_manual_key(p_model text) returns jsonb
 language plpgsql stable security definer set search_path = public, pg_temp as $$
-declare mo public.machine_models; k text;
+declare mo public.machine_models; d public.model_documents; k text; c text := upper(trim(coalesce(p_model, '')));
 begin
-  if p_model is null or char_length(p_model) > 30 then return null; end if;
-  select * into mo from public.machine_models where code = upper(trim(p_model));
-  if not found or mo.manual_path is null then return null; end if;
-  if not (public.is_staff() or mo.manual_public) then return null; end if;
-  select key_b64 into k from public.manual_keys where model_code = mo.code;
+  if c = '' or char_length(c) > 40 then return null; end if;
+  select * into mo from public.machine_models where code = c;
+  if found then
+    if mo.manual_path is null then return null; end if;
+    if not (public.is_staff() or mo.manual_public) then return null; end if;
+    select key_b64 into k from public.manual_keys where model_code = mo.code;
+    if k is null then return null; end if;
+    return jsonb_build_object('model', mo.code, 'name', mo.name, 'path', mo.manual_path, 'key', k, 'public', mo.manual_public);
+  end if;
+  select * into d from public.model_documents where code = c and archived_at is null;
+  if not found then return null; end if;
+  if not (public.is_staff() or d.is_public) then return null; end if;
+  select key_b64 into k from public.document_keys where code = d.code;
   if k is null then return null; end if;
-  return jsonb_build_object('model', mo.code, 'name', mo.name, 'path', mo.manual_path, 'key', k, 'public', mo.manual_public);
+  return jsonb_build_object('model', d.code, 'name', d.title, 'path', d.path, 'key', k, 'public', d.is_public);
 end $$;
 
 -- ---------------------------------------------------------------------------------------------------------------------
@@ -929,7 +987,7 @@ $$;
 do $$
 declare t text;
 begin
-  foreach t in array array['workshops', 'machine_models', 'machines', 'calendar_events', 'service_tasks', 'service_records',
+  foreach t in array array['workshops', 'machine_models', 'model_documents', 'machines', 'calendar_events', 'service_tasks', 'service_records',
                            'inspection_templates', 'inspections', 'inspection_items', 'parts_requests', 'profiles', 'settings', 'subscriptions'] loop
     execute format('drop trigger if exists audit_row_trg on public.%I', t);
     execute format('create trigger audit_row_trg after insert or update on public.%I for each row execute function public.audit_row()', t);
@@ -944,7 +1002,7 @@ declare t text;
 begin
   foreach t in array array['workshops', 'profiles', 'audit_log', 'machine_models', 'machines', 'calendar_events', 'service_tasks', 'service_records',
                            'inspection_templates', 'inspections', 'inspection_items', 'parts_requests', 'products', 'product_words', 'settings', 'subscriptions',
-                           'machine_images', 'login_attempts', 'used_nonces', 'keepalive_heartbeat', 'llm_api_keys', 'manual_keys'] loop
+                           'machine_images', 'model_documents', 'document_keys', 'login_attempts', 'used_nonces', 'keepalive_heartbeat', 'llm_api_keys', 'manual_keys'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on public.%I from public, anon, authenticated', t);
   end loop;
@@ -961,12 +1019,13 @@ end $$;
 
 -- reads (staff see the whole fleet; admins also see users and the log)
 grant select on public.workshops, public.machine_models, public.machines, public.calendar_events, public.service_tasks, public.service_records,
-  public.inspection_templates, public.inspections, public.inspection_items, public.parts_requests, public.products, public.product_words, public.machine_images to authenticated;
+  public.inspection_templates, public.inspections, public.inspection_items, public.parts_requests, public.products, public.product_words, public.machine_images, public.model_documents to authenticated;
 create policy staff_read on public.parts_requests for select to authenticated using (public.is_staff());
 create policy staff_read on public.workshops for select to authenticated using (public.is_staff());
 create policy staff_read on public.machine_models for select to authenticated using (public.is_staff());
 create policy staff_read on public.machines for select to authenticated using (public.is_staff());
 create policy staff_read on public.machine_images for select to authenticated using (public.is_staff());
+create policy staff_read on public.model_documents for select to authenticated using (public.is_staff());
 create policy staff_read on public.calendar_events for select to authenticated using (public.is_staff());
 create policy staff_read on public.service_tasks for select to authenticated using (public.is_staff());
 create policy staff_read on public.service_records for select to authenticated using (public.is_staff());
@@ -1043,7 +1102,7 @@ grant execute on function public.search_products(text, int), public.suggest_quer
   public.verify_audit_chain(), public.create_machine(uuid, text, text, text, text, text, text[], int), public.archive_machine(uuid, boolean), public.rotate_machine_token(uuid),
   public.add_machine_image(uuid, text, text), public.set_main_machine_image(uuid), public.reorder_machine_images(uuid, uuid[]), public.remove_machine_image(uuid),
   public.start_inspection(uuid, uuid), public.staff_directory(), public.order_info(), public.verify_service_task(uuid, boolean), public.add_llm_key(text, text), public.remove_llm_key(bigint),
-  public.llm_key_status(), public.has_llm_api_key(), public.set_manual_key(text, text, text, boolean), public.import_products(jsonb), public.admin_set_role(uuid, public.app_role, boolean, uuid) to authenticated;
+  public.llm_key_status(), public.has_llm_api_key(), public.set_manual_key(text, text, text, boolean), public.set_model_document(text, text, text, text, text, boolean, int), public.archive_model_document(text, boolean), public.import_products(jsonb), public.admin_set_role(uuid, public.app_role, boolean, uuid) to authenticated;
 grant execute on function public.public_machine(text), public.public_contact(), public.audit_head(),
   public.keepalive_ping(), public.get_manual_key(text) to anon, authenticated;
 
@@ -1068,7 +1127,7 @@ begin
   if not exists (select 1 from pg_roles where rolname = 'mirror_reader') then return; end if;
   execute 'grant usage on schema public to mirror_reader';
   foreach t in array array['audit_log', 'workshops', 'profiles', 'machine_models', 'machines', 'calendar_events', 'service_tasks', 'service_records',
-                           'inspection_templates', 'inspections', 'inspection_items', 'parts_requests', 'products', 'settings', 'subscriptions', 'machine_images'] loop
+                           'inspection_templates', 'inspections', 'inspection_items', 'parts_requests', 'products', 'settings', 'subscriptions', 'machine_images', 'model_documents'] loop
     execute format('grant select on public.%I to mirror_reader', t);
     execute format('drop policy if exists mirror_read on public.%I', t);
     execute format('create policy mirror_read on public.%I for select to mirror_reader using (true)', t);

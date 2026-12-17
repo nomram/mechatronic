@@ -51,8 +51,8 @@ with checks as (
   select 13, 'the audit chain verifies end to end (run as admin in the app: Loggar > Granskningslogg > Verifiera kedjan)',
          case when (select count(*) from public.audit_log) > 0 then 'ok - ' || (select count(*) from public.audit_log) || ' rows; verify in the app' else 'CHECK - the log is empty' end
   union all
-  select 15, 'the secret tables (Groq keys, manual keys) are unreadable through the API - no grant to anon or authenticated',
-         case when not exists (select 1 from information_schema.role_table_grants g where g.table_schema = 'public' and g.table_name in ('llm_api_keys', 'manual_keys') and g.grantee in ('anon', 'authenticated', 'public')) then 'ok' else 'FIX - a secret table is readable' end
+  select 15, 'the secret tables (Groq keys, manual and document keys) are unreadable through the API - no grant to anon or authenticated',
+         case when not exists (select 1 from information_schema.role_table_grants g where g.table_schema = 'public' and g.table_name in ('llm_api_keys', 'manual_keys', 'document_keys') and g.grantee in ('anon', 'authenticated', 'public')) then 'ok' else 'FIX - a secret table is readable' end
   union all
   select 14, 'service tasks from the manual extract: how many are still unverified',
          case when not exists (select 1 from public.service_tasks where not verified and archived_at is null) then 'ok' else 'TODO - ' || (select count(*) from public.service_tasks where not verified and archived_at is null) || ' task(s) not yet checked against the manual' end
