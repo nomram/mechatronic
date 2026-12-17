@@ -54,13 +54,19 @@ language sql stable security definer set search_path = public, pg_temp as $$
   select coalesce((select p.active and p.role = 'admin' from public.profiles p where p.id = auth.uid()), false)
 $$;
 
--- a new auth user gets a powerless profile; an admin assigns the role afterwards
+-- A new auth user gets a profile. Accounts are only made by an administrator (public sign-up is switched off in Supabase Auth), so a user who
+-- was INVITED (Authentication > Users > Invite) or added with the e-mail marked confirmed is trusted and starts as a mechanic. Never as an
+-- administrator: only another admin can promote someone (admin_set_role, which also refuses a change of your own role). An account that is
+-- neither invited nor confirmed - which sign-up would produce if it were ever switched on - stays 'pending' until an admin approves it.
 create or replace function public.handle_new_user() returns trigger
 language plpgsql security definer set search_path = public, pg_temp as $$
+declare r public.app_role := 'pending';
 begin
+  if new.invited_at is not null or new.email_confirmed_at is not null then r := 'mechanic'; end if;
   insert into public.profiles (id, email, display_name, role)
-  values (new.id, left(coalesce(new.email, ''), 254), left(coalesce(new.raw_user_meta_data ->> 'display_name', ''), 60), 'pending')
+  values (new.id, left(coalesce(new.email, ''), 254), left(coalesce(new.raw_user_meta_data ->> 'display_name', ''), 60), r)
   on conflict (id) do nothing;
+  perform public.audit_append('user.created', 'profiles', new.id::text, jsonb_build_object('role', r, 'invited', new.invited_at is not null));
   return new;
 end $$;
 

@@ -231,3 +231,22 @@ test('the checklist: sticky next button, Enter signs and moves on, arrows move w
   assert.match(m, /document\.removeEventListener\('keydown', onKey\)/);                           // no leaked listener when the page is left
   assert.match(m, /input:not\(\.note\)/);                                                          // typing in other fields is never hijacked
 });
+
+test('a link from Supabase\'s own mail (invitation) is sent on to the password page, normal routes are left alone', async () => {
+  const vm = await import('node:vm');
+  const src = read('js/auth-landing.js');
+  const run = (hash) => { const calls = []; vm.runInNewContext(src, { location: { hash, replace: (u) => calls.push(u) } }); return calls; };
+  assert.deepEqual(run('#access_token=abc&refresh_token=def&type=invite'), ['reset.html#access_token=abc&refresh_token=def&type=invite']);
+  assert.deepEqual(run('#error=access_denied&error_code=otp_expired&error_description=x'), ['reset.html#error=access_denied&error_code=otp_expired&error_description=x']);
+  for (const h of ['', '#', '#/', '#/m/IC325-1', '#/katalog?q=access_token=1']) assert.deepEqual(run(h), [], h);
+  assert.match(read('index.html'), /<script src="js\/auth-landing\.js"><\/script>/);
+  assert.match(read('sw.js'), /'js\/auth-landing\.js'/);
+  assert.match(read('js/reset.js'), /Välkommen! Välj ditt lösenord/);
+});
+
+test('new accounts: invited or confirmed users start as mechanics, never admins (schema)', () => {
+  const sql = read('supabase/schema.sql');
+  const fn = sql.slice(sql.indexOf('create or replace function public.handle_new_user'), sql.indexOf('create trigger on_auth_user_created'));
+  assert.match(fn, /new\.invited_at is not null or new\.email_confirmed_at is not null then r := 'mechanic'/);
+  assert.doesNotMatch(fn, /'admin'/);
+});

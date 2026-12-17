@@ -16,7 +16,7 @@ let pass = 0; const fails = [];
 const stub = `
 create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;
 create schema auth;
-create table auth.users (id uuid primary key default gen_random_uuid(), email text, raw_user_meta_data jsonb default '{}'::jsonb);
+create table auth.users (id uuid primary key default gen_random_uuid(), email text, raw_user_meta_data jsonb default '{}'::jsonb, invited_at timestamptz, email_confirmed_at timestamptz);
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
 grant usage on schema auth, public to anon, authenticated;
 grant execute on function auth.uid() to anon, authenticated;
@@ -100,6 +100,26 @@ const W = (await as('authenticated', A, `insert into public.workshops (name) val
 await as('authenticated', A, `insert into public.machine_models (code,name,manufacturer,manual_url) values ('IC325','IC325','HÄNY','https://example.com/m.pdf') on conflict (code) do update set manual_url = excluded.manual_url`);
 await denied('mechanic cannot add a model', () => as('authenticated', M, `insert into public.machine_models (code,name) values ('ZZ1','z')`));
 let m1;
+// who gets which role when an account appears (Authentication > Users in the dashboard)
+await ok('a user invited from the dashboard starts as an active mechanic - never as admin', async () => {
+  const id = (await db.query(`insert into auth.users (email, invited_at) values ('invited@example.com', now()) returning id`)).rows[0].id;
+  const p = (await db.query(`select role, active from public.profiles where id=$1`, [id])).rows[0];
+  assert.equal(p.role, 'mechanic'); assert.equal(p.active, true);
+});
+await ok('a user added with a confirmed e-mail starts as a mechanic', async () => {
+  const id = (await db.query(`insert into auth.users (email, email_confirmed_at) values ('added@example.com', now()) returning id`)).rows[0].id;
+  assert.equal((await db.query(`select role from public.profiles where id=$1`, [id])).rows[0].role, 'mechanic');
+});
+await ok('an unconfirmed, uninvited account (self sign-up) stays pending', async () => {
+  const id = (await db.query(`insert into auth.users (email) values ('selfsignup@example.com') returning id`)).rows[0].id;
+  assert.equal((await db.query(`select role from public.profiles where id=$1`, [id])).rows[0].role, 'pending');
+});
+await ok('the new account is written to the audit log without the e-mail address', async () => {
+  const r = (await db.query(`select details::text d from public.audit_log where action='user.created' order by id desc limit 1`)).rows[0];
+  assert.ok(r && !/example.com/.test(r.d));
+});
+await denied('a mechanic cannot make anyone an admin', () => as('authenticated', M, `select public.admin_set_role((select id from public.profiles where email='invited@example.com'), 'admin')`));
+await denied('nobody can promote themselves to admin', () => as('authenticated', M, `update public.profiles set role='admin' where id=$1`, [M]));
 await ok('admin creates machines with running numbers', async () => {
   m1 = (await as('authenticated', A, `select * from public.create_machine($1,'IC325','SN1','Pump A')`, [W])).rows[0];
   assert.equal(m1.number, 'IC325-1');
