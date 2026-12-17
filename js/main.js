@@ -154,6 +154,7 @@ async function showUserMenu() {
       <div class="stack" style="gap:8px">
         <button class="btn block" data-act="theme2">${icon('theme', 18)} Tema: ${mode}</button>
         <a class="btn block" href="#/anteckningar" data-act="notes">${icon('note', 18)} Mina anteckningar</a>
+        <button class="btn block" data-act="myphone">${icon('phone', 18)} Mitt mobilnummer (SMS)</button>
         <button class="btn block" data-act="changepw">${icon('user', 18)} Byt lösenord</button>
         <button class="btn block" data-act="logpage">${icon('log', 18)} Loggar och granskning</button>
         <button class="btn block" data-act="log">${icon('log', 18)} Loggkonsol</button>
@@ -164,8 +165,27 @@ async function showUserMenu() {
       log: (el, e, c) => { c.close(); showLog(); },
       logpage: (el, e, c) => { c.close(); go('#/loggar'); },
       notes: (el, e, c) => { c.close(); go('#/anteckningar'); },
+      myphone: (el, e, c) => { c.close(); myPhone(); },
       changepw: (el, e, c) => { c.close(); changePassword(); },
       logout: async (el, e, c) => { c.close(); await api.auth.logout(); user = null; toast('Utloggad'); go('#/'); },
+    },
+  });
+}
+
+// "Mitt mobilnummer": opt in to text messages (sent through the email-to-SMS gateway; the number is only readable by you and admins)
+async function myPhone() {
+  if (!user || user.role === 'pending') return;
+  const cur = await api.users.myPhone().catch(() => null);
+  openDialog({
+    body: html`<h2>Mitt mobilnummer</h2><p class="muted">Används bara för SMS från Maskinpark (t.ex. meddelanden från en administratör). Numret syns bara för dig och administratörer och skrivs aldrig in i granskningsloggen. SMS går via e-post till operatörens gateway: det går inte att svara, och mottagaren ser avsändarens e-postadress.</p>
+      <form class="stack" style="gap:14px">
+        <label class="field"><span>Mobilnummer (t.ex. 070-123 45 67 eller +46 70 123 45 67)</span><input type="tel" name="phone" maxlength="20" autocomplete="tel" value="${cur ? cur.phone : ''}"></label>
+        <label class="check"><input type="checkbox" name="optin" ${!cur || cur.sms_optin ? 'checked' : ''}> Skicka SMS till mig</label>
+        <div class="actions"><button type="button" class="btn text" data-act="close">Stäng</button><button type="button" class="btn" data-act="smstest">Skicka testmeddelande</button><button class="btn primary" type="submit">Spara</button></div></form>`,
+    on: { smstest: async (el) => { try { const r = await api.mail.smsMe(); toast(r.ok ? 'Testmeddelandet är skickat till operatörens gateway. Det kan ta en minut.' : 'Det gick inte att skicka.', { error: !r.ok }); } catch (err) { toast(err.message, { error: true }); } } },
+    onSubmit: async (form, c) => {
+      try { await api.users.setMyPhone(form.elements.phone.value, form.elements.optin.checked); c.close(); toast(form.elements.phone.value.trim() ? 'Numret är sparat' : 'Numret är borttaget'); }
+      catch (err) { toast(err.message, { error: true }); }
     },
   });
 }

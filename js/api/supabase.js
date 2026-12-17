@@ -344,6 +344,8 @@ export function createSupabaseApi(cfg) {
     users: {
       async list() { return (await invoke('admin-users', { action: 'list' })).users; },
       async invite(p) { return invoke('admin-users', { action: 'invite', ...p }); },
+      async myPhone() { const { data } = await sb.from('staff_phones').select('phone,sms_optin').maybeSingle(); return data || null; },
+      async setMyPhone(phone, optin) { unwrap(await sb.rpc('set_my_phone', { p_phone: phone || '', p_optin: !!optin })); },
       async setRole(id, role, active = true) { await invoke('admin-users', { action: 'set_role', user_id: id, role, active }); },
       async reset(id) { await invoke('admin-users', { action: 'reset', user_id: id }); return true; },
     },
@@ -369,6 +371,8 @@ export function createSupabaseApi(cfg) {
       },
       async broadcast(subject, text) { return invoke('fleet-mail', { action: 'broadcast', subject, text }); },
       async sms(phone, text) { return invoke('fleet-mail', { action: 'sms', phone, text }); },
+      async smsMe() { return invoke('fleet-mail', { action: 'sms_me' }); },
+      async smsStaff(text) { return invoke('fleet-mail', { action: 'sms_staff', text }); },
     },
   };
 

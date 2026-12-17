@@ -157,8 +157,17 @@ async function mailTab(ctx) {
       <p class="muted">Skickar ett mejl till alla som har bekräftat sin prenumeration (max 200 per utskick). Varje mejl har en länk för att avsluta. Avsändaren är det Gmail-konto som är inställt för tjänsten.</p>
       <label class="field"><span>Ämne</span><input type="text" name="subject" maxlength="150" required></label>
       <label class="field"><span>Meddelande</span><textarea name="text" rows="7" maxlength="5000" required></textarea></label>
-      <div class="row"><button class="btn primary" type="submit">Skicka</button></div></form>`,
+      <div class="row"><button class="btn primary" type="submit">Skicka</button></div></form>
+      <form id="smf" class="stack card" style="gap:16px;max-width:640px;margin-top:16px"><h2>SMS till personalen</h2>
+      <p class="muted">Skickar ett kort SMS (max 160 tecken) till alla i personalen som har lagt in sitt mobilnummer och tackat ja (Mitt mobilnummer i kontomenyn). Det går via e-post till operatörens gateway, så mottagarna kan inte svara och ser avsändarens e-postadress. Leverans kan inte garanteras.</p>
+      <label class="field"><span>Meddelande</span><textarea name="text" rows="3" maxlength="160" required></textarea></label>
+      <div class="row"><button class="btn primary" type="submit">Skicka SMS</button></div></form>`,
     mount(root) {
+      $('#smf', root).addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!(await confirmDialog({ title: 'Skicka SMS?', text: 'Meddelandet skickas till alla i personalen som tackat ja till SMS och kan inte tas tillbaka.', ok: 'Skicka' }))) return;
+        try { const r = await api.mail.smsStaff(formField(e.target).text); toast(`Skickat till ${r.sent} personer`); e.target.reset(); } catch (err) { toast(err.message, { error: true }); }
+      });
       $('#mf', root).addEventListener('submit', async (e) => {
         e.preventDefault();
         const v = formField(e.target);

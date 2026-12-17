@@ -702,7 +702,7 @@ create table if not exists public.settings (
 );
 insert into public.settings (key, value) values
   ('contact_name', '""'), ('contact_phone', '""'), ('contact_email', '""'), ('order_email', '""'), ('order_company', '""'),
-  ('allowed_countries', '["SE","NO","DK","FI"]'), ('sms_gateways', '[]')
+  ('allowed_countries', '["SE","NO","DK","FI"]'), ('sms_gateways', '["{national}@sms.tele2.se"]')
 on conflict (key) do nothing;
 
 create table if not exists public.subscriptions (
@@ -714,6 +714,31 @@ create table if not exists public.subscriptions (
   unsubscribed_at timestamptz,
   created_at timestamptz not null default now()
 );
+
+-- A staff member's own mobile number for text messages (email-to-SMS). Kept out of profiles on purpose: profile changes are written into
+-- the append-only audit log, and a phone number must never end up there. Not mirrored, not in the audit details.
+create table if not exists public.staff_phones (
+  user_id uuid primary key references public.profiles (id) on delete cascade,
+  phone text not null check (phone ~ '^\+?[0-9][0-9 ()-]{6,18}$'),
+  sms_optin boolean not null default true,
+  updated_at timestamptz not null default now()
+);
+
+create or replace function public.set_my_phone(p_phone text, p_optin boolean default true) returns void
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare ph text := trim(coalesce(p_phone, ''));
+begin
+  if not public.is_staff() then raise exception 'staff only' using errcode = '42501'; end if;
+  if ph = '' then
+    delete from public.staff_phones where user_id = auth.uid();
+    perform public.audit_append('phone.remove', 'staff_phones', auth.uid()::text, '{}'::jsonb);
+    return;
+  end if;
+  if ph !~ '^\+?[0-9][0-9 ()-]{6,18}$' then raise exception 'that does not look like a phone number'; end if;
+  insert into public.staff_phones (user_id, phone, sms_optin) values (auth.uid(), ph, coalesce(p_optin, true))
+  on conflict (user_id) do update set phone = excluded.phone, sms_optin = excluded.sms_optin, updated_at = now();
+  perform public.audit_append('phone.set', 'staff_phones', auth.uid()::text, jsonb_build_object('sms_optin', coalesce(p_optin, true)));   -- never the number itself
+end $$;
 
 -- written and read ONLY by the Edge Functions (service role): RLS on, no policy, no grant
 create table if not exists public.login_attempts (
@@ -1002,7 +1027,7 @@ declare t text;
 begin
   foreach t in array array['workshops', 'profiles', 'audit_log', 'machine_models', 'machines', 'calendar_events', 'service_tasks', 'service_records',
                            'inspection_templates', 'inspections', 'inspection_items', 'parts_requests', 'products', 'product_words', 'settings', 'subscriptions',
-                           'machine_images', 'model_documents', 'document_keys', 'login_attempts', 'used_nonces', 'keepalive_heartbeat', 'llm_api_keys', 'manual_keys'] loop
+                           'machine_images', 'model_documents', 'document_keys', 'staff_phones', 'login_attempts', 'used_nonces', 'keepalive_heartbeat', 'llm_api_keys', 'manual_keys'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on public.%I from public, anon, authenticated', t);
   end loop;
@@ -1037,6 +1062,8 @@ create policy staff_read on public.product_words for select to authenticated usi
 
 grant select on public.profiles to authenticated;
 create policy self_or_admin_read on public.profiles for select to authenticated using (id = auth.uid() or public.is_admin());
+grant select on public.staff_phones to authenticated;
+create policy self_or_admin_read on public.staff_phones for select to authenticated using (user_id = auth.uid() or public.is_admin());
 -- a user may rename THEMSELVES and nothing else (role / active / workshop only through admin_set_role)
 grant update (display_name) on public.profiles to authenticated;
 create policy self_rename on public.profiles for update to authenticated using (id = auth.uid()) with check (id = auth.uid());
@@ -1102,7 +1129,7 @@ grant execute on function public.search_products(text, int), public.suggest_quer
   public.verify_audit_chain(), public.create_machine(uuid, text, text, text, text, text, text[], int), public.archive_machine(uuid, boolean), public.rotate_machine_token(uuid),
   public.add_machine_image(uuid, text, text), public.set_main_machine_image(uuid), public.reorder_machine_images(uuid, uuid[]), public.remove_machine_image(uuid),
   public.start_inspection(uuid, uuid), public.staff_directory(), public.order_info(), public.verify_service_task(uuid, boolean), public.add_llm_key(text, text), public.remove_llm_key(bigint),
-  public.llm_key_status(), public.has_llm_api_key(), public.set_manual_key(text, text, text, boolean), public.set_model_document(text, text, text, text, text, boolean, int), public.archive_model_document(text, boolean), public.import_products(jsonb), public.admin_set_role(uuid, public.app_role, boolean, uuid) to authenticated;
+  public.llm_key_status(), public.has_llm_api_key(), public.set_manual_key(text, text, text, boolean), public.set_model_document(text, text, text, text, text, boolean, int), public.set_my_phone(text, boolean), public.archive_model_document(text, boolean), public.import_products(jsonb), public.admin_set_role(uuid, public.app_role, boolean, uuid) to authenticated;
 grant execute on function public.public_machine(text), public.public_contact(), public.audit_head(),
   public.keepalive_ping(), public.get_manual_key(text) to anon, authenticated;
 
@@ -1112,7 +1139,7 @@ grant execute on function public.public_machine(text), public.public_contact(), 
 grant usage on schema public to service_role;
 grant select, insert, update on public.login_attempts, public.used_nonces, public.subscriptions to service_role;
 grant delete on public.login_attempts, public.used_nonces to service_role;          -- housekeeping of throttle rows only
-grant select on public.settings, public.profiles, public.llm_api_keys to service_role;
+grant select on public.settings, public.profiles, public.llm_api_keys, public.staff_phones to service_role;
 grant execute on function public.audit_append(text, text, text, jsonb) to service_role;
 
 -- ---------------------------------------------------------------------------------------------------------------------

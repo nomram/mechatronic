@@ -427,6 +427,20 @@ await ok('documents: staff open all, the public only public ones, archived ones 
 });
 await denied('the document key table cannot be read through the API', () => as('authenticated', M2, `select key_b64 from public.document_keys`));
 await denied('mirror_reader cannot see the document key table', () => as('mirror_reader', '', 'select * from public.document_keys'));
+// staff phone numbers for text messages
+await ok('a mechanic saves a phone number; only they and an admin can read it; the audit log never holds it', async () => {
+  await as('authenticated', M, `select public.set_my_phone('070-123 45 67', true)`);
+  assert.equal((await as('authenticated', M, `select phone from public.staff_phones`)).rows[0].phone, '070-123 45 67', 'own');
+  assert.equal((await as('authenticated', M2, `select count(*)::int n from public.staff_phones`)).rows[0].n, 1, 'admin (M2 is the admin at this point)');
+  assert.equal((await as('authenticated', A, `select count(*)::int n from public.staff_phones`)).rows[0].n, 0, 'a plain mechanic sees no one else');
+  assert.equal((await db.query(`select count(*)::int n from public.audit_log where details::text like '%123 45 67%' or details::text like '%0701234567%'`)).rows[0].n, 0, 'audit');
+  assert.ok((await db.query(`select count(*)::int n from public.audit_log where action = 'phone.set'`)).rows[0].n >= 1);
+});
+await ok('a pending user cannot see it', async () => assert.equal((await as('authenticated', P, `select count(*)::int n from public.staff_phones where user_id = $1`, [M])).rows[0].n, 0));
+await denied('a pending user cannot save a number', () => as('authenticated', P, `select public.set_my_phone('0701234567', true)`), /staff only/);
+await denied('anon cannot read phone numbers', () => as('anon', '', `select phone from public.staff_phones`));
+await denied('a malformed number is refused', () => as('authenticated', M, `select public.set_my_phone('abc; drop table x', true)`), /does not look like a phone/);
+await ok('an empty number removes it', async () => { await as('authenticated', M, `select public.set_my_phone('', true)`); assert.equal((await as('authenticated', M, `select count(*)::int n from public.staff_phones where user_id = auth.uid()`)).rows[0].n, 0); });
 await ok('the manual key never reaches the audit log', async () => {
   assert.equal(Number((await db.query(`select count(*) n from public.audit_log where canon like '%' || $1 || '%'`, [MKEY])).rows[0].n), 0);
   assert.ok((await db.query(`select count(*) n from public.audit_log where action = 'manual.set'`)).rows[0].n >= 2);

@@ -527,6 +527,13 @@ export function createLocalApi() {
 
     users: {
       async list() { needAdmin(); return db.users.map(pub); },
+      async myPhone() { needStaff(); return clone((db.phones || {})[me.id] || null); },
+      async setMyPhone(phone, optin) {
+        needStaff(); const ph = String(phone || '').trim(); db.phones = db.phones || {};
+        if (!ph) { delete db.phones[me.id]; return; }
+        if (!/^\+?[0-9][0-9 ()-]{6,18}$/.test(ph)) throw new ApiError('invalid', 'Det ser inte ut som ett telefonnummer.');
+        db.phones[me.id] = { phone: ph, sms_optin: !!optin };
+      },
       async invite({ email, display_name, role }) {
         needAdmin();
         const e = String(email || '').trim().toLowerCase();
@@ -562,6 +569,8 @@ export function createLocalApi() {
       async subscribe(email) { if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || ''))) throw new ApiError('invalid', 'Ogiltig e-postadress.'); return true; },
       async broadcast() { needStaff(); throw new ApiError('unknown', 'Mejl skickas inte i demoläge.'); },
       async sms() { needStaff(); throw new ApiError('unknown', 'SMS skickas inte i demoläge.'); },
+      async smsMe() { needStaff(); throw new ApiError('unknown', 'SMS skickas inte i demoläge.'); },
+      async smsStaff() { needAdmin(); throw new ApiError('unknown', 'SMS skickas inte i demoläge.'); },
     },
 
     /** Demo only: wipes this browser's demo data and starts over. */

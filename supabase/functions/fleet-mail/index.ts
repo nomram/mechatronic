@@ -3,6 +3,8 @@
 //   POST { action: 'subscribe', email }            (public)  double opt-in: sends a confirmation link; nothing is sent to the address until it is used
 //   GET  ?confirm=<token>  /  ?unsub=<token>       (the links in the mails) small Swedish confirmation page
 //   POST { action: 'broadcast', subject, text }    (staff)   mail every confirmed subscriber, each with its own unsubscribe link
+//   POST { action: 'sms_me' }                     (staff)   a test text to the caller's own saved number
+//   POST { action: 'sms_staff', text }            (admin)   a text to every staff member who opted in (max 50)
 //   POST { action: 'sms', phone, text }            (staff)   text message through an admin-configured email-to-SMS gateway (settings.sms_gateways)
 //
 // Secrets: ALLOWED_ORIGINS, THROTTLE_SALT, FUNCTION_URL (this function's public URL), SITE_URL + the mail secrets (_shared/mail.js).
@@ -102,17 +104,44 @@ Deno.serve(async (req) => {
       return json(200, { ok: true, sent }, cors);
     }
 
-    if (action === 'sms') {
-      const { data: g } = await service.from('settings').select('value').eq('key', 'sms_gateways').maybeSingle();
-      const templates: string[] = Array.isArray(g?.value) ? g.value.map(String) : [];
-      const phone = String(body.phone ?? '');
+    // text message through the configured email-to-SMS gateways (Tele2: <number>@sms.tele2.se). Returns how many gateway mails went out;
+    // that is NOT proof of delivery - the operator decides (portability, no reply possible).
+    const { data: g } = await service.from('settings').select('value').eq('key', 'sms_gateways').maybeSingle();
+    const templates: string[] = Array.isArray(g?.value) ? g.value.map(String) : [];
+    const sendSms = async (phone: string, text: string) => {
       const addresses = templates.map((t) => gatewayAddress(t, phone)).filter(Boolean);
-      if (!addresses.length) return json(400, { error: 'ingen SMS-gateway är inställd för det här numret' }, cors);
-      const text = smsText('', String(body.text ?? ''));
       let sent = 0;
       for (const a of addresses) { try { await sendMail({ to: a, subject: '', text }); sent++; } catch { /* try the next gateway */ } }
-      await asUser.rpc('log_client_event', { p_action: 'sms.sent', p_details: { gateways: addresses.length, delivered_to_gateway: sent } });
-      return json(200, { ok: sent > 0, sent }, cors);
+      return { addresses: addresses.length, sent };
+    };
+
+    if (action === 'sms') {
+      const r = await sendSms(String(body.phone ?? ''), smsText('', String(body.text ?? '')));
+      if (!r.addresses) return json(400, { error: 'ingen SMS-gateway är inställd för det här numret' }, cors);
+      await asUser.rpc('log_client_event', { p_action: 'sms.sent', p_details: { gateways: r.addresses, delivered_to_gateway: r.sent } });
+      return json(200, { ok: r.sent > 0, sent: r.sent }, cors);
+    }
+
+    // a test text to the caller's own saved number
+    if (action === 'sms_me') {
+      const { data: ph } = await service.from('staff_phones').select('phone').eq('user_id', who!.user!.id).maybeSingle();
+      if (!ph) return json(400, { error: 'Spara ditt mobilnummer först.' }, cors);
+      const r = await sendSms(ph.phone, smsText('', 'Maskinpark: testmeddelande. SMS fungerar.'));
+      if (!r.addresses) return json(400, { error: 'ingen SMS-gateway är inställd för det här numret' }, cors);
+      await asUser.rpc('log_client_event', { p_action: 'sms.test', p_details: { delivered_to_gateway: r.sent } });
+      return json(200, { ok: r.sent > 0, sent: r.sent }, cors);
+    }
+
+    // admin: a text to every staff member who opted in
+    if (action === 'sms_staff') {
+      if (me.role !== 'admin') return json(403, { error: 'bara administratörer' }, cors);
+      const text = smsText('', String(body.text ?? ''));
+      if (!text) return json(400, { error: 'skriv ett meddelande' }, cors);
+      const { data: rows } = await service.from('staff_phones').select('phone').eq('sms_optin', true).limit(50);
+      let sent = 0;
+      for (const row of rows ?? []) { const r = await sendSms(row.phone, text); if (r.sent) sent++; }
+      await asUser.rpc('log_client_event', { p_action: 'sms.staff', p_details: { recipients: sent } });
+      return json(200, { ok: true, sent }, cors);
     }
     return json(400, { error: 'unknown action' }, cors);
   } catch (_e) {
