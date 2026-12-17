@@ -1,7 +1,7 @@
-// A shared tablet must not stay signed in as whoever used it last, or the signatures stop meaning anything: a login made WITHOUT
-// "Kom ihåg mig" ends after 10 minutes without a touch. A remembered login (your own phone) is left alone.
+// A device must not stay signed in as whoever used it last forever, or the signatures stop meaning anything: a login made WITHOUT
+// "Kom ihåg mig" ends after one month without a touch (and when the tab is closed). A remembered login (your own phone) is left alone.
 const KEY = 'mp_idle';                       // sessionStorage: time of the last touch; present only for a login that should time out
-export const LIMIT_MS = 10 * 60 * 1000;
+export const LIMIT_MS = 30 * 24 * 60 * 60 * 1000;          // one month
 
 export const idleExpired = (last, now) => !!last && now - Number(last) >= LIMIT_MS;
 

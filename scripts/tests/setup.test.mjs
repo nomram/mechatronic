@@ -88,7 +88,9 @@ test('a secret key or a foreign address is refused before anything is sent', asy
   assert.equal(sent, 0);
 });
 
-test('a shared-device login times out after 10 idle minutes, a remembered one never', () => {
+test('a login without "remember me" times out after one idle month, a remembered one never', () => {
+  assert.equal(LIMIT_MS, 30 * 24 * 3600 * 1000);
+  assert.equal(idleExpired('1000000', 1000000 + 11 * 60 * 1000), false);       // ten minutes no longer signs anyone out
   assert.equal(idleExpired(null, 1e12), false);
   assert.equal(idleExpired('1000000', 1000000 + LIMIT_MS - 1), false);
   assert.equal(idleExpired('1000000', 1000000 + LIMIT_MS), true);

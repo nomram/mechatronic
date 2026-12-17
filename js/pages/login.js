@@ -20,14 +20,14 @@ export async function render(ctx) {
         <div style="text-align:center"><span class="logo lg" aria-hidden="true">M</span>
         <h1 style="margin-top:14px;font-size:22px">Logga in</h1><div class="muted">${ctx.config.appName}</div></div>
         ${api.mode === 'local' ? html`<div class="banner">${api.label}<br>Demokonton: <b>admin@demo.local</b> eller <b>mekaniker@demo.local</b>, lösenord <b>demo</b>.</div>` : ''}
-        ${sessionStorage.getItem('mp_idled') ? html`<div class="banner">Du loggades ut efter 10 minuter utan aktivitet.</div>` : ''}
+        ${sessionStorage.getItem('mp_idled') ? html`<div class="banner">Du loggades ut efter en månad utan aktivitet.</div>` : ''}
         <div id="msg" class="banner err hidden" role="alert"></div>
         <form id="f" class="stack" style="gap:14px" autocomplete="on" novalidate>
           <label class="field"><span>E-post</span><input type="email" name="email" autocomplete="username" inputmode="email" required autofocus></label>
           <label class="field"><span>Lösenord</span><input type="password" name="password" autocomplete="current-password" required></label>
           <div id="sliderBox" class="hidden">${sliderHtml()}</div>
           <label class="check"><input type="checkbox" name="remember"> Kom ihåg mig (min egen telefon eller dator)</label>
-          <div class="muted small">Delad surfplatta? Kryssa inte i: du loggas ut efter 10 minuter utan aktivitet.</div>
+          <div class="muted small">Delad dator eller surfplatta? Kryssa inte i: då loggas du ut när fliken stängs, eller efter en månad utan aktivitet.</div>
           <button class="btn primary big block" type="submit" id="go">Logga in</button>
         </form>
         <button class="btn text block" data-act="forgot">Glömt lösenordet?</button>
