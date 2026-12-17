@@ -1,7 +1,7 @@
 // The picture panel on a machine's overview: 1-5 pictures, one main, in a chosen order. Admins and mechanics may add, reorder and remove
 // (the database allows exactly that and nothing else). Thumbnails come in one query; the full picture loads when one is opened.
 import { html, delegate, $ } from './util.js';
-import { icon, openDialog, confirmDialog, toast } from './ui.js';
+import { icon, openDialog, confirmDialog, toast, contextMenu } from './ui.js';
 import { prepareImage } from './image-tools.js';
 import { MAX_IMAGES, moved } from '../modules/machine-images.js';
 
@@ -14,6 +14,7 @@ export async function galleryPanel(ctx, m) {
     <div class="gallery-main"><button class="gimg" data-act="open" data-id="${main.id}" aria-label="Visa bilden stor"><img src="${main.thumb}" alt="Huvudbild för ${m.number}"></button></div>
     <ul class="gallery-strip">${list.map((p, i) => html`<li class="${p.is_main ? 'is-main' : ''}">
       <button class="gimg" data-act="open" data-id="${p.id}" aria-label="Bild ${i + 1}"><img src="${p.thumb}" alt="Bild ${i + 1}" loading="lazy"></button>
+      <button class="gal-x" data-act="remove" data-id="${p.id}" aria-label="Ta bort bilden" title="Ta bort bilden">${icon('close', 14)}</button>
       ${p.is_main ? html`<span class="badge ok gal-badge">Huvudbild</span>` : ''}
       <div class="gal-tools">
         <button class="icon-btn sm" data-act="earlier" data-id="${p.id}" aria-label="Flytta tidigare" ${i === 0 ? 'disabled' : ''}>${icon('prev', 16)}</button>
@@ -33,6 +34,25 @@ export async function galleryPanel(ctx, m) {
         toast('Bearbetar bilden…', { ms: 1500 });
         await act(async () => { const { photo, thumb } = await prepareImage(f); await api.machines.addImage(m.id, { photo, thumb }); }, 'Bilden är sparad');
       });
+      // right click (or long press) on a picture: the same things as the buttons below it, in one menu; Delete removes the focused picture
+      const idOf = (t) => { const el = t.closest('[data-id]'); return el ? el.dataset.id : null; };
+      const askRemove = async (id) => {
+        if (!(await confirmDialog({ title: 'Ta bort bilden?', text: 'Bilden tas bort för alla. Det går inte att ångra.', ok: 'Ta bort', danger: true }))) return;
+        act(() => api.machines.removeImage(id), 'Bilden är borttagen');
+      };
+      root.addEventListener('contextmenu', (e) => {
+        const li = e.target.closest('.gallery-strip li, .gallery-main'); if (!li) return;
+        const id = li.querySelector('[data-id]') ? li.querySelector('[data-id]').dataset.id : null; if (!id) return;
+        const i = list.findIndex((p) => p.id === id); const p = list[i]; if (!p) return;
+        contextMenu(e, [
+          { label: 'Visa stor', run: () => li.querySelector('.gimg').click() },
+          p.is_main ? null : { label: 'Använd som huvudbild', run: () => act(() => api.machines.setMainImage(id), 'Huvudbilden är ändrad') },
+          { label: 'Flytta tidigare', disabled: i === 0, run: () => act(() => api.machines.reorderImages(m.id, moved(list, id, -1))) },
+          { label: 'Flytta senare', disabled: i === n - 1, run: () => act(() => api.machines.reorderImages(m.id, moved(list, id, 1))) },
+          { label: 'Ta bort bilden…', danger: true, run: () => askRemove(id) },
+        ]);
+      });
+      root.addEventListener('keydown', (e) => { if ((e.key === 'Delete' || e.key === 'Backspace') && e.target.matches && e.target.matches('.gimg')) { e.preventDefault(); const id = idOf(e.target); if (id) askRemove(id); } });
       delegate(root, {
         open: async (el) => {
           const img = await api.machines.image(el.dataset.id).catch(() => null);
@@ -42,10 +62,7 @@ export async function galleryPanel(ctx, m) {
         main: (el) => act(() => api.machines.setMainImage(el.dataset.id), 'Huvudbilden är ändrad'),
         earlier: (el) => act(() => api.machines.reorderImages(m.id, moved(list, el.dataset.id, -1))),
         later: (el) => act(() => api.machines.reorderImages(m.id, moved(list, el.dataset.id, 1))),
-        remove: async (el) => {
-          if (!(await confirmDialog({ title: 'Ta bort bilden?', text: 'Bilden tas bort för alla. Det går inte att ångra.', ok: 'Ta bort', danger: true }))) return;
-          act(() => api.machines.removeImage(el.dataset.id), 'Bilden är borttagen');
-        },
+        remove: (el) => askRemove(el.dataset.id),
       });
     },
   };

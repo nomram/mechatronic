@@ -677,3 +677,13 @@ label.btn:focus-within { outline: 2px solid var(--accent, #2563eb); outline-offs
 .model-thumb { width: 72px; height: 72px; object-fit: contain; border-radius: 12px; background: #fff; flex: none; }
 .list .model-thumb { width: 48px; height: 48px; }
 .pub-photo.model-photo { object-fit: contain; background: #fff; }
+
+/* UX helpers: remove-cross on pictures, context menu, back link that stays in reach while scrolling */
+.gal-x { position: absolute; top: 6px; right: 6px; z-index: 2; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; border: 0; cursor: pointer; background: rgba(0,0,0,.62); color: #fff; opacity: .92; }
+.gal-x:hover, .gal-x:focus-visible { background: var(--danger, #dc2626); opacity: 1; }
+.ctx-menu { position: fixed; z-index: 1000; min-width: 190px; display: flex; flex-direction: column; padding: 4px; border-radius: var(--radius-s); background: var(--surface); border: 1px solid var(--border, rgba(127,127,127,.35)); box-shadow: 0 8px 28px rgba(0,0,0,.28); }
+.ctx-menu button { text-align: left; padding: 9px 12px; border: 0; background: none; color: var(--text); border-radius: 6px; font: inherit; cursor: pointer; }
+.ctx-menu button:hover:not(:disabled), .ctx-menu button:focus-visible { background: var(--surface-2); }
+.ctx-menu button:disabled { opacity: .4; cursor: default; }
+.ctx-menu button.danger { color: var(--danger, #dc2626); }
+.machine-page-back, .back.sticky { position: sticky; top: calc(64px + env(safe-area-inset-top) + 4px); z-index: 12; align-self: flex-start; padding: 8px 14px 8px 8px; margin: 0 0 -8px -4px; border-radius: 999px; background: color-mix(in srgb, var(--surface) 92%, transparent); border: 1px solid var(--border, rgba(127,127,127,.3)); box-shadow: 0 2px 10px rgba(0,0,0,.12); color: var(--text); font-size: 14px; }

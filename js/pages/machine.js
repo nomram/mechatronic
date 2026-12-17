@@ -24,7 +24,6 @@ export async function render(ctx) {
   if (!m) return { title: 'Hittades inte', html: html`<div class="empty stack"><h1>Maskinen finns inte</h1><p>Numret ${number} hittades inte.</p><div><a class="btn" href="#/maskiner">Till maskinerna</a></div></div>` };
 
   const header = html`<div class="stack" style="gap:14px">
-    <a class="back" href="#/maskiner">${icon('back', 16)} Maskiner</a>
     <div class="page-head machine-head">
       ${modelPhoto(m.model_code) ? html`<img class="model-thumb" src="${modelPhoto(m.model_code)}" alt="${m.model_code}" width="72" height="72">` : ''}
       <div class="grow"><div class="sub">${m.model ? m.model.name : m.model_code}${m.model && m.model.manufacturer ? ' · ' + m.model.manufacturer : ''}</div><h1>${m.number}</h1>${m.name ? html`<div class="muted">${m.name}</div>` : ''}</div>
@@ -37,7 +36,7 @@ export async function render(ctx) {
   const done = await view;
   return {
     title: m.number,
-    html: tab === 'etikett' ? done.html : html`<div class="stack">${header}${done.html}</div>`,
+    html: tab === 'etikett' ? done.html : html`<div class="stack"><a class="back sticky" href="#/maskiner" title="Tillbaka till maskinerna (Esc)">${icon('back', 16)} Maskiner</a>${header}${done.html}</div>`,
     mount: (root, c) => done.mount && done.mount(root, c),
   };
 }

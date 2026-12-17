@@ -182,3 +182,30 @@ export function closeAllDialogs() {
   for (const e of [...openStack]) { e.viaBack = true; e.dismiss(); }
   document.querySelectorAll('dialog, .dialog-backdrop').forEach((d) => d.remove());
 }
+
+/**
+ * A small context menu at the pointer (right click, long press). items: [{ label, danger, disabled, run }]. Closes on a click anywhere
+ * else, Esc, scrolling or resizing. Everything it offers must also be reachable by visible buttons: this is a shortcut, never the only way.
+ */
+export function contextMenu(ev, items) {
+  ev.preventDefault();
+  document.querySelectorAll('.ctx-menu').forEach((m) => m.remove());
+  const menu = document.createElement('div');
+  menu.className = 'ctx-menu'; menu.setAttribute('role', 'menu');
+  for (const it of items.filter(Boolean)) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.setAttribute('role', 'menuitem'); b.textContent = it.label; b.disabled = !!it.disabled;
+    if (it.danger) b.className = 'danger';
+    b.addEventListener('click', () => { close(); it.run(); });
+    menu.appendChild(b);
+  }
+  document.body.appendChild(menu);
+  const w = menu.offsetWidth; const h = menu.offsetHeight;
+  menu.style.left = `${Math.max(4, Math.min(ev.clientX, innerWidth - w - 4))}px`;
+  menu.style.top = `${Math.max(4, Math.min(ev.clientY, innerHeight - h - 4))}px`;
+  const first = menu.querySelector('button:not([disabled])'); if (first) first.focus();
+  function close() { menu.remove(); document.removeEventListener('pointerdown', away, true); document.removeEventListener('keydown', key, true); removeEventListener('scroll', close, true); removeEventListener('resize', close); }
+  function away(e) { if (!menu.contains(e.target)) close(); }
+  function key(e) { if (e.key === 'Escape') { e.stopPropagation(); close(); } }
+  document.addEventListener('pointerdown', away, true); document.addEventListener('keydown', key, true); addEventListener('scroll', close, true); addEventListener('resize', close);
+}

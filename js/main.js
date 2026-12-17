@@ -282,6 +282,12 @@ async function boot() {
   const oops = () => { if (Date.now() - lastErrToast > 8000) { lastErrToast = Date.now(); toast('Något gick fel. Försök igen - detaljer finns i loggen.', { error: true }); } };
   window.addEventListener('unhandledrejection', oops);
   window.addEventListener('error', oops);
+  // Esc = back, on pages that show a back link (so nobody has to scroll up for it); never while typing or with a dialog open
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog[open], .ctx-menu')) return;
+    const t = e.target; if (t && t.matches && t.matches('input, textarea, select, [contenteditable]')) return;
+    const b = document.querySelector('main a.back'); if (b) b.click();
+  });
   document.addEventListener('keydown', (e) => { if (e.ctrlKey && e.altKey && e.key.toLowerCase() === 'l') showLog(); });
   await route();
 }
