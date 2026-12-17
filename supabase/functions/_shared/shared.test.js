@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { decide, delayFor, POLICY } from './lockout.js';
 import { looksHuman, makeChallenge, checkChallenge, CHALLENGE_TTL_MS } from './drag-verify.js';
+import { countryOfIp, parseV6 } from './ipcountry.js';
 import { countryFrom, isCountryAllowed, normalizeCountries, clientIp, hashIp } from './geo.js';
 import { gatewayAddress, smsText, toParts } from './sms-gateway.js';
 import { corsHeaders } from './cors.js';
@@ -66,6 +67,14 @@ test('country allow-list', async () => {
   assert.equal(countryFrom(new Headers({ 'cf-ipcountry': 'se' })), 'SE');
   assert.equal(countryFrom(new Headers({ 'cf-ipcountry': 'XX' })), '');
   assert.equal(countryFrom(new Headers()), '');
+  // no country header: the address decides (documentation ranges are not in any table -> ZZ, private -> unknown)
+  assert.equal(countryFrom(new Headers({ 'x-forwarded-for': '192.168.0.4' })), '');
+  assert.equal(countryFrom(new Headers({ 'x-forwarded-for': '203.0.113.9' })), 'ZZ');
+  assert.equal(countryOfIp('::ffff:203.0.113.9'), 'ZZ');
+  assert.equal(countryOfIp('::1'), '');
+  assert.equal(countryOfIp('not an address'), '');
+  assert.equal(parseV6('2001:db8::1') > 0n, true);
+  assert.equal(parseV6('1:2:3'), null);
   assert.equal(isCountryAllowed('SE', ['SE', 'NO']), true);
   assert.equal(isCountryAllowed('DE', ['SE', 'NO']), false);
   assert.equal(isCountryAllowed('', ['SE', 'NO']), false);                       // unknown denies for logins

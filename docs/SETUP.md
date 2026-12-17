@@ -128,6 +128,7 @@ Tell them, in person:
 
 - [ ] Add a second person who watches the repository (**Watch > All activity**), so the alarm issues do not depend on you alone.
 - [ ] Twice a year: restore the backup into a spare database and look at it. There is no restore script yet, so book time the first time.
+- [ ] Once a year: refresh the country ranges (the country filter compares the visitor's address with built-in registry ranges; nothing is stored). Download `https://ftp.ripe.net/pub/stats/ripencc/delegated-ripencc-latest`, run `node scripts/build-country-ranges.mjs <that file>`, then redeploy the four functions. A country outside SE, NO, DK, FI needs its code added as a second argument.
 - [ ] Once a year, and when someone with access leaves: change the Gmail app password, the Groq key and the backup role's password.
 
 ## If something goes wrong

@@ -1,12 +1,16 @@
-// Country allow-list helpers (default Sweden + Norway, changeable by an admin in the app's settings).
+// Country allow-list helpers (default Sweden, Norway, Denmark and Finland, changeable by an admin in the app's settings).
 //
 // HONEST LIMITS: this runs in the Edge Functions (login, password reset, subscriptions, mail) and in the app. The
 // database's own REST API is reachable from anywhere, so this is a layer, not a wall - the real access control is the
-// login and row level security. The country comes from a header the platform's proxy adds; which header Supabase's
-// edge adds in production must be verified once after deploy (the `login-gate` function exposes /check for that), and
-// an unknown country is handled by the `onUnknown` policy below rather than guessed.
+// login and row level security. The country comes from a header if the proxy adds one; Supabase's edge does not, so the address is compared with
+// public registry ranges held in memory (country-ranges.js, built by scripts/build-country-ranges.mjs). The address is
+// never stored. Registry country is where the address block is registered, which is not always where the user is. An
+// address in none of the tables counts as "ZZ" (not allowed); an unusable address counts as unknown and is handled by
+// the `onUnknown` policy below.
 
-export const DEFAULT_ALLOWED = ['SE', 'NO'];
+import { countryOfIp } from './ipcountry.js';
+
+export const DEFAULT_ALLOWED = ['SE', 'NO', 'DK', 'FI'];
 
 const COUNTRY_HEADERS = ['cf-ipcountry', 'x-vercel-ip-country', 'x-country-code', 'x-appengine-country', 'cloudfront-viewer-country'];
 
@@ -16,7 +20,9 @@ export function countryFrom(headers) {
     const v = String(get(name) || '').trim().toUpperCase();
     if (/^[A-Z]{2}$/.test(v) && v !== 'XX' && v !== 'T1') return v;   // XX = unknown, T1 = Tor (Cloudflare codes)
   }
-  return '';
+  // Supabase's edge sends no country header: compare the address with the public registry ranges instead (in memory, nothing stored)
+  const ip = clientIp(headers);
+  return ip === 'unknown' ? '' : countryOfIp(ip);
 }
 
 export function clientIp(headers) {

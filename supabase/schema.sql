@@ -603,7 +603,7 @@ create table if not exists public.settings (
 );
 insert into public.settings (key, value) values
   ('contact_name', '""'), ('contact_phone', '""'), ('contact_email', '""'), ('order_email', '""'), ('order_company', '""'),
-  ('allowed_countries', '["SE","NO"]'), ('sms_gateways', '[]')
+  ('allowed_countries', '["SE","NO","DK","FI"]'), ('sms_gateways', '[]')
 on conflict (key) do nothing;
 
 create table if not exists public.subscriptions (

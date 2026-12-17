@@ -61,7 +61,7 @@ Notes: the app uses Supabase's **publishable** key (the older anon key works too
 ## Security design (layers, cheapest first)
 
 1. **Obscurity:** `noindex` meta + `robots.txt` disallow, no sitemap, neutral name, no company details in the code or page source.
-2. **Edge rules** (Edge Functions): country allow-list (default SE + NO, editable), per-account **and** per-address login throttle with growing delay, lockout, drag-to-verify slider after 3 failures. The slider is friction; the delay and lockout are the real brake.
+2. **Edge rules** (Edge Functions): country allow-list (default SE, NO, DK, FI, editable; the country is worked out from the visitor's address against built-in registry ranges - the address is never stored), per-account **and** per-address login throttle with growing delay, lockout, drag-to-verify slider after 3 failures. The slider is friction; the delay and lockout are the real brake.
 3. **Database is the authority:** row level security on every table, no table access for `anon`, role changes only through `admin_set_role()` (no self-promotion, never the last admin), column-level grants, NULL-proof helper functions, pinned `search_path`, `SECURITY DEFINER` functions with checks inside.
 4. **No SQL injection by construction:** the app only calls PostgREST / RPC with bound parameters; there is no string-built SQL anywhere.
 5. **Input:** every text is cleaned (control/bidi/zero-width characters removed, length-capped) in the browser *and* limited by `CHECK` constraints; links must be http(s); everything shown goes through an escaping template tag; no inline handlers; CSP + Subresource Integrity on every library.
