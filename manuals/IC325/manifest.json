@@ -1,0 +1,17 @@
+{
+ "v": 1,
+ "name": "Manual IC325",
+ "bytes": 30019466,
+ "blockSize": 65536,
+ "blocks": 459,
+ "fileId": "77608021",
+ "sha256": "13eb84793f3966c4055c90c50353c5c2d648aaf471839273f532cb572a9dfa0a",
+ "created": "2026-12-17T10:26:09.749Z",
+ "volumes": [
+  {
+   "file": "vol-001.bin",
+   "blocks": 459,
+   "bytes": 30026810
+  }
+ ]
+}

@@ -1,0 +1,17 @@
+{
+ "v": 1,
+ "name": "Manual IC311",
+ "bytes": 20072172,
+ "blockSize": 65536,
+ "blocks": 307,
+ "fileId": "6a512407",
+ "sha256": "7a8ef6cabe24132c549e07583ca354070eaf7e9301759c4009bc20cd8c1d282f",
+ "created": "2026-12-17T10:25:50.252Z",
+ "volumes": [
+  {
+   "file": "vol-001.bin",
+   "blocks": 307,
+   "bytes": 20077084
+  }
+ ]
+}

@@ -193,7 +193,7 @@ export function createSupabaseApi(cfg) {
 
     // extra documents of a model (spare parts list, circuits, remote control ...): same encrypted format as the manual, own code each
     documents: {
-      async list(model) { return unwrap(await sb.from('model_documents').select('code,model_code,title,is_public,position').eq('model_code', model).is('archived_at', null).order('position').order('code')); },
+      async list(model) { return unwrap(await sb.from('model_documents').select('code,model_code,title,path,is_public,position').eq('model_code', model).is('archived_at', null).order('position').order('code')); },
       async set({ code, model, title, key, path, isPublic, position }) { unwrap(await sb.rpc('set_model_document', { p_code: code, p_model: model, p_title: title, p_key: key || null, p_path: path, p_public: !!isPublic, p_position: position || 1 })); },
       async archive(code) { unwrap(await sb.rpc('archive_model_document', { p_code: code, p_archive: true })); },
     },

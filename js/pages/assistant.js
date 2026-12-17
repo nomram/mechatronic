@@ -34,7 +34,9 @@ export async function render(ctx) {
   const { api } = ctx;
   if (!rag) rag = createRagStore(api);
   const [status, models, localStatus] = await Promise.all([api.assistant.status(), api.models.list().catch(() => []), LLM.status().catch(() => ({ configured: false, webgpu: false, downloaded: false, ready: false }))]);
-  const docCodes = (await Promise.all(models.map((m) => api.documents.list(m.code).catch(() => [])))).flat().map((d) => d.code);   // spare parts lists, circuits ... are searchable too
+  // spare parts lists, circuits ... are searchable too; a file shared by several models is indexed once
+  const docRows = (await Promise.all(models.map((m) => api.documents.list(m.code).catch(() => [])))).flat();
+  const docCodes = docRows.filter((d, i) => docRows.findIndex((x) => x.path === d.path) === i).map((d) => d.code);
   const manualCodes = [...models.filter((m) => m.manual_path).map((m) => m.code), ...docCodes];
   const messages = loadChat();
 

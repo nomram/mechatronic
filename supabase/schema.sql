@@ -896,12 +896,14 @@ create table if not exists public.model_documents (
   code text primary key check (code ~ '^[A-Z0-9][A-Z0-9._-]{0,39}$'),
   model_code text not null references public.machine_models (code),
   title text not null check (char_length(title) between 1 and 80),
-  path text not null unique check (path ~ '^manuals/[A-Za-z0-9._-]{1,40}$'),
+  path text not null check (path ~ '^manuals/[A-Za-z0-9._-]{1,40}$'),
   is_public boolean not null default false,          -- true = customers on the QR page may open it too
   position int not null default 1 check (position between 1 and 99),
   archived_at timestamptz,
   created_at timestamptz not null default now()
 );
+-- one file may serve several models (a general operating manual for all IC pumps): the same folder and key are registered per model
+alter table public.model_documents drop constraint if exists model_documents_path_key;
 create table if not exists public.document_keys (
   code text primary key references public.model_documents (code),
   key_b64 text not null check (key_b64 ~ '^[A-Za-z0-9_-]{43}=?$'),

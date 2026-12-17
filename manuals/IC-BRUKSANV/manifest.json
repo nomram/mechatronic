@@ -1,0 +1,17 @@
+{
+ "v": 1,
+ "name": "Bruksanvisning IC 310-1400",
+ "bytes": 3448372,
+ "blockSize": 65536,
+ "blocks": 53,
+ "fileId": "bc8820c9",
+ "sha256": "90cc2b857503053d91ac0e8b84611523ea336ef91a3689916f832e12dc5cc965",
+ "created": "2026-12-17T10:27:55.138Z",
+ "volumes": [
+  {
+   "file": "vol-001.bin",
+   "blocks": 53,
+   "bytes": 3449220
+  }
+ ]
+}

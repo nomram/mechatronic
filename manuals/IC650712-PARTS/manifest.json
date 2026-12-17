@@ -1,0 +1,17 @@
+{
+ "v": 1,
+ "name": "Ritning och reservdelar IC650",
+ "bytes": 1295963,
+ "blockSize": 65536,
+ "blocks": 20,
+ "fileId": "35876a96",
+ "sha256": "c94ac9d5065fa8cedb44095dd8c108932ee9c4e2f0bd4bea0a2aa0ca7874d4db",
+ "created": "2026-12-17T10:27:53.071Z",
+ "volumes": [
+  {
+   "file": "vol-001.bin",
+   "blocks": 20,
+   "bytes": 1296283
+  }
+ ]
+}
