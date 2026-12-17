@@ -234,7 +234,7 @@ test('similarity and edit distance basics', () => {
 
 // ---------- seed data ----------
 test('service templates exist for every model, all unverified, with sources', () => {
-  assert.deepEqual(SERVICE_TEMPLATES.map((t) => t.model), ['IC310', 'IC311', 'IC325', 'IC650-710']);
+  assert.deepEqual(SERVICE_TEMPLATES.map((t) => t.model), ['IC310', 'IC311', 'IC325', 'IC650712']);
   for (const t of SERVICE_TEMPLATES) {
     assert.equal(t.tasks.length, 30);
     assert.ok(t.tasks.every((x) => x.verified === false && x.manual));

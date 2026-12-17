@@ -6,7 +6,7 @@ insert into public.workshops (name) select 'Verkstad 1' where not exists (select
 insert into public.machine_models (code, name, manufacturer) values ('IC310', 'IC310', 'HÄNY') on conflict (code) do nothing;
 insert into public.machine_models (code, name, manufacturer) values ('IC311', 'IC311', 'HÄNY') on conflict (code) do nothing;
 insert into public.machine_models (code, name, manufacturer) values ('IC325', 'IC325', 'HÄNY') on conflict (code) do nothing;
-insert into public.machine_models (code, name, manufacturer) values ('IC650-710', 'IC650-710', 'HÄNY') on conflict (code) do nothing;
+insert into public.machine_models (code, name, manufacturer) values ('IC650712', 'IC650712', 'HÄNY') on conflict (code) do nothing;
 
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
 select 'IC310', 'Kontrollera fettfyllning i automatisk fettsmörjningsbussning på blandningspump och byt vid behov', 'recurring', null, 3, null, 'Manual IC310', 45, false
@@ -279,95 +279,95 @@ insert into public.service_tasks (model_code, task, kind, every_days, every_mont
 select 'IC325', 'Byt ut hydraulslangar och ledningskompensatorer', 'recurring', null, 60, null, 'PM1-102877 Kompaktanläggning IC (sv)', 79, false
 where not exists (select 1 from public.service_tasks where model_code = 'IC325' and task = 'Byt ut hydraulslangar och ledningskompensatorer');
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
-select 'IC650-710', 'Kontrollera fettfyllning i automatisk fettsmörjningsbussning på blandningspump och byt vid behov', 'recurring', null, 3, null, 'Manual IC650-710', 45, false
-where not exists (select 1 from public.service_tasks where model_code = 'IC650-710' and task = 'Kontrollera fettfyllning i automatisk fettsmörjningsbussning på blandningspump och byt vid behov');
+select 'IC650712', 'Kontrollera fettfyllning i automatisk fettsmörjningsbussning på blandningspump och byt vid behov', 'recurring', null, 3, null, 'Manual IC650-710', 45, false
+where not exists (select 1 from public.service_tasks where model_code = 'IC650712' and task = 'Kontrollera fettfyllning i automatisk fettsmörjningsbussning på blandningspump och byt vid behov');
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
-select 'IC650-710', 'Byt axeltätningar, kontrollera axelskyddshylsa och O-ring på blandningspump', 'asneeded', null, null, null, 'Manual IC650-710', 45, false
-where not exists (select 1 from public.service_tasks where model_code = 'IC650-710' and task = 'Byt axeltätningar, kontrollera axelskyddshylsa och O-ring på blandningspump');
+select 'IC650712', 'Byt axeltätningar, kontrollera axelskyddshylsa och O-ring på blandningspump', 'asneeded', null, null, null, 'Manual IC650-710', 45, false
+where not exists (select 1 from public.service_tasks where model_code = 'IC650712' and task = 'Byt axeltätningar, kontrollera axelskyddshylsa och O-ring på blandningspump');
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
-select 'IC650-710', 'Smörj 3-vägsventil/3-vägskranar', 'asneeded', null, null, null, 'Manual IC650-710', 45, false
-where not exists (select 1 from public.service_tasks where model_code = 'IC650-710' and task = 'Smörj 3-vägsventil/3-vägskranar');
+select 'IC650712', 'Smörj 3-vägsventil/3-vägskranar', 'asneeded', null, null, null, 'Manual IC650-710', 45, false
+where not exists (select 1 from public.service_tasks where model_code = 'IC650712' and task = 'Smörj 3-vägsventil/3-vägskranar');
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
-select 'IC650-710', 'Kontrollera omrörarpropeller/omröraraxel för skador och slitage', 'asneeded', null, null, null, 'Manual IC650-710', null, false
-where not exists (select 1 from public.service_tasks where model_code = 'IC650-710' and task = 'Kontrollera omrörarpropeller/omröraraxel för skador och slitage');
+select 'IC650712', 'Kontrollera omrörarpropeller/omröraraxel för skador och slitage', 'asneeded', null, null, null, 'Manual IC650-710', null, false
+where not exists (select 1 from public.service_tasks where model_code = 'IC650712' and task = 'Kontrollera omrörarpropeller/omröraraxel för skador och slitage');
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
-select 'IC650-710', 'Töm vattenbad, rengör tryck-/sugkåpor, spola pumphus, rengör och smörj ventilsäten och ventilkulor, rengör utsidan', 'recurring', 1, null, null, 'Manual IC650-710', 330, false
-where not exists (select 1 from public.service_tasks where model_code = 'IC650-710' and task = 'Töm vattenbad, rengör tryck-/sugkåpor, spola pumphus, rengör och smörj ventilsäten och ventilkulor, rengör utsidan');
+select 'IC650712', 'Töm vattenbad, rengör tryck-/sugkåpor, spola pumphus, rengör och smörj ventilsäten och ventilkulor, rengör utsidan', 'recurring', 1, null, null, 'Manual IC650-710', 330, false
+where not exists (select 1 from public.service_tasks where model_code = 'IC650712' and task = 'Töm vattenbad, rengör tryck-/sugkåpor, spola pumphus, rengör och smörj ventilsäten och ventilkulor, rengör utsidan');
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
-select 'IC650-710', 'Kontrollera ventilsäten och ventilkulor för slitage och byt vid behov', 'recurring', null, 1, null, 'Manual IC650-710', 330, false
-where not exists (select 1 from public.service_tasks where model_code = 'IC650-710' and task = 'Kontrollera ventilsäten och ventilkulor för slitage och byt vid behov');
+select 'IC650712', 'Kontrollera ventilsäten och ventilkulor för slitage och byt vid behov', 'recurring', null, 1, null, 'Manual IC650-710', 330, false
+where not exists (select 1 from public.service_tasks where model_code = 'IC650712' and task = 'Kontrollera ventilsäten och ventilkulor för slitage och byt vid behov');
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
-select 'IC650-710', 'Kontrollera och byt O-ringar vid behov, rengör pumphus', 'recurring', null, 1, null, 'Manual IC650-710', 330, false
-where not exists (select 1 from public.service_tasks where model_code = 'IC650-710' and task = 'Kontrollera och byt O-ringar vid behov, rengör pumphus');
+select 'IC650712', 'Kontrollera och byt O-ringar vid behov, rengör pumphus', 'recurring', null, 1, null, 'Manual IC650-710', 330, false
+where not exists (select 1 from public.service_tasks where model_code = 'IC650712' and task = 'Kontrollera och byt O-ringar vid behov, rengör pumphus');
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
-select 'IC650-710', 'Byt kolvtätningar/packningsringar och styrringar, kontrollera O-ringar', 'asneeded', null, null, null, 'Manual IC650-710', 330, false
-where not exists (select 1 from public.service_tasks where model_code = 'IC650-710' and task = 'Byt kolvtätningar/packningsringar och styrringar, kontrollera O-ringar');
+select 'IC650712', 'Byt kolvtätningar/packningsringar och styrringar, kontrollera O-ringar', 'asneeded', null, null, null, 'Manual IC650-710', 330, false
+where not exists (select 1 from public.service_tasks where model_code = 'IC650712' and task = 'Byt kolvtätningar/packningsringar och styrringar, kontrollera O-ringar');
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
-select 'IC650-710', 'Byt oljefilter efter de första 100 driftstimmarna', 'first', null, null, 100, 'Manual IC650-710', 331, false
-where not exists (select 1 from public.service_tasks where model_code = 'IC650-710' and task = 'Byt oljefilter efter de första 100 driftstimmarna');
+select 'IC650712', 'Byt oljefilter efter de första 100 driftstimmarna', 'first', null, null, 100, 'Manual IC650-710', 331, false
+where not exists (select 1 from public.service_tasks where model_code = 'IC650712' and task = 'Byt oljefilter efter de första 100 driftstimmarna');
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
-select 'IC650-710', 'Byt olja och oljefilter efter de första 500 driftstimmarna', 'first', null, null, 500, 'Manual IC650-710', 331, false
-where not exists (select 1 from public.service_tasks where model_code = 'IC650-710' and task = 'Byt olja och oljefilter efter de första 500 driftstimmarna');
+select 'IC650712', 'Byt olja och oljefilter efter de första 500 driftstimmarna', 'first', null, null, 500, 'Manual IC650-710', 331, false
+where not exists (select 1 from public.service_tasks where model_code = 'IC650712' and task = 'Byt olja och oljefilter efter de första 500 driftstimmarna');
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
-select 'IC650-710', 'Håll hela hydraulaggregatet och reglagen rena', 'recurring', 1, null, null, 'Manual IC650-710', 331, false
-where not exists (select 1 from public.service_tasks where model_code = 'IC650-710' and task = 'Håll hela hydraulaggregatet och reglagen rena');
+select 'IC650712', 'Håll hela hydraulaggregatet och reglagen rena', 'recurring', 1, null, null, 'Manual IC650-710', 331, false
+where not exists (select 1 from public.service_tasks where model_code = 'IC650712' and task = 'Håll hela hydraulaggregatet och reglagen rena');
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
-select 'IC650-710', 'Kontrollera oljenivån i hydraulaggregatet och fyll på vid behov', 'recurring', null, 1, null, 'Manual IC650-710', 331, false
-where not exists (select 1 from public.service_tasks where model_code = 'IC650-710' and task = 'Kontrollera oljenivån i hydraulaggregatet och fyll på vid behov');
+select 'IC650712', 'Kontrollera oljenivån i hydraulaggregatet och fyll på vid behov', 'recurring', null, 1, null, 'Manual IC650-710', 331, false
+where not exists (select 1 from public.service_tasks where model_code = 'IC650712' and task = 'Kontrollera oljenivån i hydraulaggregatet och fyll på vid behov');
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
-select 'IC650-710', 'Kontrollera oljefiltrets nedsmutsningsindikator, byt filterpatron om visaren står i röd zon', 'recurring', null, 1, null, 'Manual IC650-710', 331, false
-where not exists (select 1 from public.service_tasks where model_code = 'IC650-710' and task = 'Kontrollera oljefiltrets nedsmutsningsindikator, byt filterpatron om visaren står i röd zon');
+select 'IC650712', 'Kontrollera oljefiltrets nedsmutsningsindikator, byt filterpatron om visaren står i röd zon', 'recurring', null, 1, null, 'Manual IC650-710', 331, false
+where not exists (select 1 from public.service_tasks where model_code = 'IC650712' and task = 'Kontrollera oljefiltrets nedsmutsningsindikator, byt filterpatron om visaren står i röd zon');
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
-select 'IC650-710', 'Byt luftfilterpatron på hydraulaggregatet', 'recurring', null, 1, null, 'Manual IC650-710', 331, false
-where not exists (select 1 from public.service_tasks where model_code = 'IC650-710' and task = 'Byt luftfilterpatron på hydraulaggregatet');
+select 'IC650712', 'Byt luftfilterpatron på hydraulaggregatet', 'recurring', null, 1, null, 'Manual IC650-710', 331, false
+where not exists (select 1 from public.service_tasks where model_code = 'IC650712' and task = 'Byt luftfilterpatron på hydraulaggregatet');
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
-select 'IC650-710', 'Byt all hydraulolja och filterpatron', 'recurring', null, null, 1000, 'Manual IC650-710', 331, false
-where not exists (select 1 from public.service_tasks where model_code = 'IC650-710' and task = 'Byt all hydraulolja och filterpatron');
+select 'IC650712', 'Byt all hydraulolja och filterpatron', 'recurring', null, null, 1000, 'Manual IC650-710', 331, false
+where not exists (select 1 from public.service_tasks where model_code = 'IC650712' and task = 'Byt all hydraulolja och filterpatron');
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
-select 'IC650-710', 'Rengör komplett maskin', 'recurring', 1, null, null, 'PM1-102877 Kompaktanläggning IC (sv)', 78, false
-where not exists (select 1 from public.service_tasks where model_code = 'IC650-710' and task = 'Rengör komplett maskin');
+select 'IC650712', 'Rengör komplett maskin', 'recurring', 1, null, null, 'PM1-102877 Kompaktanläggning IC (sv)', 78, false
+where not exists (select 1 from public.service_tasks where model_code = 'IC650712' and task = 'Rengör komplett maskin');
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
-select 'IC650-710', 'Smörj 3-vägsventil: skruva in tryckskruven 3 varv och vrid spaken', 'recurring', 1, null, null, 'PM1-102877 Kompaktanläggning IC (sv)', 78, false
-where not exists (select 1 from public.service_tasks where model_code = 'IC650-710' and task = 'Smörj 3-vägsventil: skruva in tryckskruven 3 varv och vrid spaken');
+select 'IC650712', 'Smörj 3-vägsventil: skruva in tryckskruven 3 varv och vrid spaken', 'recurring', 1, null, null, 'PM1-102877 Kompaktanläggning IC (sv)', 78, false
+where not exists (select 1 from public.service_tasks where model_code = 'IC650712' and task = 'Smörj 3-vägsventil: skruva in tryckskruven 3 varv och vrid spaken');
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
-select 'IC650-710', 'Kontrollera vattenbadet i injektionspumpen', 'recurring', 1, null, null, 'PM1-102877 Kompaktanläggning IC (sv)', 78, false
-where not exists (select 1 from public.service_tasks where model_code = 'IC650-710' and task = 'Kontrollera vattenbadet i injektionspumpen');
+select 'IC650712', 'Kontrollera vattenbadet i injektionspumpen', 'recurring', 1, null, null, 'PM1-102877 Kompaktanläggning IC (sv)', 78, false
+where not exists (select 1 from public.service_tasks where model_code = 'IC650712' and task = 'Kontrollera vattenbadet i injektionspumpen');
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
-select 'IC650-710', 'Kontrollera att blandningspumpen är tät, byt packningar/axelskyddshylsa vid läckage', 'recurring', 7, null, null, 'PM1-102877 Kompaktanläggning IC (sv)', 78, false
-where not exists (select 1 from public.service_tasks where model_code = 'IC650-710' and task = 'Kontrollera att blandningspumpen är tät, byt packningar/axelskyddshylsa vid läckage');
+select 'IC650712', 'Kontrollera att blandningspumpen är tät, byt packningar/axelskyddshylsa vid läckage', 'recurring', 7, null, null, 'PM1-102877 Kompaktanläggning IC (sv)', 78, false
+where not exists (select 1 from public.service_tasks where model_code = 'IC650712' and task = 'Kontrollera att blandningspumpen är tät, byt packningar/axelskyddshylsa vid läckage');
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
-select 'IC650-710', 'Kontrollera fettfyllning i fettsmörjningshylsa och byt ut i tid', 'recurring', 7, null, null, 'PM1-102877 Kompaktanläggning IC (sv)', 78, false
-where not exists (select 1 from public.service_tasks where model_code = 'IC650-710' and task = 'Kontrollera fettfyllning i fettsmörjningshylsa och byt ut i tid');
+select 'IC650712', 'Kontrollera fettfyllning i fettsmörjningshylsa och byt ut i tid', 'recurring', 7, null, null, 'PM1-102877 Kompaktanläggning IC (sv)', 78, false
+where not exists (select 1 from public.service_tasks where model_code = 'IC650712' and task = 'Kontrollera fettfyllning i fettsmörjningshylsa och byt ut i tid');
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
-select 'IC650-710', 'Rengör injektionspumpen', 'recurring', 7, null, null, 'PM1-102877 Kompaktanläggning IC (sv)', 78, false
-where not exists (select 1 from public.service_tasks where model_code = 'IC650-710' and task = 'Rengör injektionspumpen');
+select 'IC650712', 'Rengör injektionspumpen', 'recurring', 7, null, null, 'PM1-102877 Kompaktanläggning IC (sv)', 78, false
+where not exists (select 1 from public.service_tasks where model_code = 'IC650712' and task = 'Rengör injektionspumpen');
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
-select 'IC650-710', 'Kontrollera fettkammaren på 3-vägsventil, fyll på fettstift vid behov', 'recurring', null, 1, null, 'PM1-102877 Kompaktanläggning IC (sv)', 78, false
-where not exists (select 1 from public.service_tasks where model_code = 'IC650-710' and task = 'Kontrollera fettkammaren på 3-vägsventil, fyll på fettstift vid behov');
+select 'IC650712', 'Kontrollera fettkammaren på 3-vägsventil, fyll på fettstift vid behov', 'recurring', null, 1, null, 'PM1-102877 Kompaktanläggning IC (sv)', 78, false
+where not exists (select 1 from public.service_tasks where model_code = 'IC650712' and task = 'Kontrollera fettkammaren på 3-vägsventil, fyll på fettstift vid behov');
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
-select 'IC650-710', 'Kontrollera omrörningsaxel och byt ut vid behov', 'recurring', null, 1, null, 'PM1-102877 Kompaktanläggning IC (sv)', 78, false
-where not exists (select 1 from public.service_tasks where model_code = 'IC650-710' and task = 'Kontrollera omrörningsaxel och byt ut vid behov');
+select 'IC650712', 'Kontrollera omrörningsaxel och byt ut vid behov', 'recurring', null, 1, null, 'PM1-102877 Kompaktanläggning IC (sv)', 78, false
+where not exists (select 1 from public.service_tasks where model_code = 'IC650712' and task = 'Kontrollera omrörningsaxel och byt ut vid behov');
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
-select 'IC650-710', 'Kontrollera oljefilter på hydraulaggregat, byt om smutsigt', 'recurring', 7, null, null, 'PM1-102877 Kompaktanläggning IC (sv)', 79, false
-where not exists (select 1 from public.service_tasks where model_code = 'IC650-710' and task = 'Kontrollera oljefilter på hydraulaggregat, byt om smutsigt');
+select 'IC650712', 'Kontrollera oljefilter på hydraulaggregat, byt om smutsigt', 'recurring', 7, null, null, 'PM1-102877 Kompaktanläggning IC (sv)', 79, false
+where not exists (select 1 from public.service_tasks where model_code = 'IC650712' and task = 'Kontrollera oljefilter på hydraulaggregat, byt om smutsigt');
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
-select 'IC650-710', 'Kontrollera luftfilter på hydraulaggregat, byt om smutsigt', 'recurring', 7, null, null, 'PM1-102877 Kompaktanläggning IC (sv)', 79, false
-where not exists (select 1 from public.service_tasks where model_code = 'IC650-710' and task = 'Kontrollera luftfilter på hydraulaggregat, byt om smutsigt');
+select 'IC650712', 'Kontrollera luftfilter på hydraulaggregat, byt om smutsigt', 'recurring', 7, null, null, 'PM1-102877 Kompaktanläggning IC (sv)', 79, false
+where not exists (select 1 from public.service_tasks where model_code = 'IC650712' and task = 'Kontrollera luftfilter på hydraulaggregat, byt om smutsigt');
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
-select 'IC650-710', 'Byt oljefilter och hydraulolja efter 1000 driftstimmar', 'recurring', null, null, 1000, 'PM1-102877 Kompaktanläggning IC (sv)', 79, false
-where not exists (select 1 from public.service_tasks where model_code = 'IC650-710' and task = 'Byt oljefilter och hydraulolja efter 1000 driftstimmar');
+select 'IC650712', 'Byt oljefilter och hydraulolja efter 1000 driftstimmar', 'recurring', null, null, 1000, 'PM1-102877 Kompaktanläggning IC (sv)', 79, false
+where not exists (select 1 from public.service_tasks where model_code = 'IC650712' and task = 'Byt oljefilter och hydraulolja efter 1000 driftstimmar');
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
-select 'IC650-710', 'Funktionskontrollera ventiler i hydraulaggregat (tryckbegränsning, 4/2-vägs, platt-kul, back, stryp, flödesstryp)', 'recurring', null, 12, null, 'PM1-102877 Kompaktanläggning IC (sv)', 79, false
-where not exists (select 1 from public.service_tasks where model_code = 'IC650-710' and task = 'Funktionskontrollera ventiler i hydraulaggregat (tryckbegränsning, 4/2-vägs, platt-kul, back, stryp, flödesstryp)');
+select 'IC650712', 'Funktionskontrollera ventiler i hydraulaggregat (tryckbegränsning, 4/2-vägs, platt-kul, back, stryp, flödesstryp)', 'recurring', null, 12, null, 'PM1-102877 Kompaktanläggning IC (sv)', 79, false
+where not exists (select 1 from public.service_tasks where model_code = 'IC650712' and task = 'Funktionskontrollera ventiler i hydraulaggregat (tryckbegränsning, 4/2-vägs, platt-kul, back, stryp, flödesstryp)');
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
-select 'IC650-710', 'Kontrollera packning pumpfäste/styrblock, hydraulslang, kopplingstandkrans, motor, O-ring rengöringslock och pump', 'recurring', null, 12, null, 'PM1-102877 Kompaktanläggning IC (sv)', 79, false
-where not exists (select 1 from public.service_tasks where model_code = 'IC650-710' and task = 'Kontrollera packning pumpfäste/styrblock, hydraulslang, kopplingstandkrans, motor, O-ring rengöringslock och pump');
+select 'IC650712', 'Kontrollera packning pumpfäste/styrblock, hydraulslang, kopplingstandkrans, motor, O-ring rengöringslock och pump', 'recurring', null, 12, null, 'PM1-102877 Kompaktanläggning IC (sv)', 79, false
+where not exists (select 1 from public.service_tasks where model_code = 'IC650712' and task = 'Kontrollera packning pumpfäste/styrblock, hydraulslang, kopplingstandkrans, motor, O-ring rengöringslock och pump');
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
-select 'IC650-710', 'Byt hydraulolja', 'recurring', null, 12, null, 'PM1-102877 Kompaktanläggning IC (sv)', 79, false
-where not exists (select 1 from public.service_tasks where model_code = 'IC650-710' and task = 'Byt hydraulolja');
+select 'IC650712', 'Byt hydraulolja', 'recurring', null, 12, null, 'PM1-102877 Kompaktanläggning IC (sv)', 79, false
+where not exists (select 1 from public.service_tasks where model_code = 'IC650712' and task = 'Byt hydraulolja');
 insert into public.service_tasks (model_code, task, kind, every_days, every_months, every_hours, manual, page, verified)
-select 'IC650-710', 'Byt ut hydraulslangar och ledningskompensatorer', 'recurring', null, 60, null, 'PM1-102877 Kompaktanläggning IC (sv)', 79, false
-where not exists (select 1 from public.service_tasks where model_code = 'IC650-710' and task = 'Byt ut hydraulslangar och ledningskompensatorer');
+select 'IC650712', 'Byt ut hydraulslangar och ledningskompensatorer', 'recurring', null, 60, null, 'PM1-102877 Kompaktanläggning IC (sv)', 79, false
+where not exists (select 1 from public.service_tasks where model_code = 'IC650712' and task = 'Byt ut hydraulslangar och ledningskompensatorer');
 
 insert into public.inspection_templates (kind, name, items)
 select 'incoming', 'Inkommande besiktning', '["Byt packningar (kolvtätningar, packningsringar, O-ringar)","Kontrollera ventilkulor och ventilsäten","Kontrollera hydrauloljenivå och oljefilter","Kontrollera skador och sprickor, bedöm behov av touch-up-färg","Kontrollera fettpatron / fettsmörjning"]'::jsonb

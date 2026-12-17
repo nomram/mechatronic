@@ -47,7 +47,7 @@ function seed() {
     mk('IC325', 1, 'Demo-pump A', 'DEMO-0001', { accessories: ['Datalogger DPV-H'] }),
     mk('IC325', 2, 'Demo-pump B', 'DEMO-0002'),
     mk('IC310', 1, 'Demo-pump C', 'DEMO-0003', { notes: 'Demodata - ersätt med riktiga maskiner.' }),
-    mk('IC650-710', 1, 'Demo-pump D', 'DEMO-0004'),
+    mk('IC650712', 1, 'Demo-pump D', 'DEMO-0004'),
   ];
   const ev = (m, kind, fromD, toD, title) => ({ id: uid(), machine_id: m.id, kind, title, note: '', starts_at: iso(t + fromD * day), ends_at: iso(t + toD * day), all_day: false, created_by: users[1].id, created_at: iso(t), cancelled_at: null });
   const events = [ev(machines[0], 'rental', -3, 6.5, 'Hyra'), ev(machines[1], 'service', -1, 2, 'Service'), ev(machines[2], 'reserved', 10, 14, 'Bokad')];

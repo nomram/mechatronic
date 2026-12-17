@@ -19,7 +19,7 @@ With `js/config.js` left empty the app runs in **demo mode**: everything is stor
 |---|---|
 | **Public QR page** (`#/q/<24 random hex characters>`, no login) | The label holds a **random token per machine**, never the machine number, and there is no public list of the fleet: a customer can only open the machine whose label they hold. An admin can replace a token (*Byt kod* on the label page) if a label leaks. Shows the main picture, name, model, free / rented + **days remaining**, manual link, **Förläng hyran** (prefilled mail, SMS or call), call/SMS/mail the contact, share, subscribe to updates. Never shows repair history, notes, serial or order numbers. |
 | **Mechanic view** (QR scan while logged in) | Name, type, serial, order number, notes, assigned mechanic (default: everyone), availability tab, history, service-due list from the manual, inspections. |
-| **Machine numbers** | Model code + running number (`IC325-1`, `IC325-2`, `IC650-710-3`). Never reused, even for archived machines. |
+| **Machine numbers** | Model code + running number (`IC325-1`, `IC325-2`, `IC650712-3`). Never reused, even for archived machines. |
 | **Inspections** | Two seeded templates (*Inkommande besiktning*, *Före utlämning*), a finding per point (OK / Fel / Ej aktuell), notes. A signed point locks after **24 h**, a finished inspection for good (enforced by the database). |
 | **Calendar** | Month and week view, drag to select days/hours, exact date+time dialog, Swedish red days and eves computed offline, cancel instead of delete. |
 | **Catalogue** | CSV import from the stock app (admins), exact search first (`714.842` = `714 842` = `714842`), similar next, **Menade du…?** |

@@ -1,7 +1,7 @@
 // Service templates per machine model - the recurring maintenance tasks, extracted from the HÄNY manuals with
 // Google's Gemini Notebook (2026-12-03) and condensed here. EVERY row is "verified: false": it is an AI extract, so a
 // mechanic/admin must check it against the manual (the source manual + page is stored with every task) and tick it
-// verified in the app before anyone relies on it. Pages for a few IC325 / IC650-710 rows were not captured and are left empty.
+// verified in the app before anyone relies on it. Pages for a few IC325 / IC650712 rows were not captured and are left empty.
 //
 // A task repeats every `days` (1 = daily, 7 = weekly), every `months`, every `hours` of operation - or "first N hours" / "when needed".
 // kind: 'recurring' | 'first' (one-off after the first N operating hours) | 'asneeded'
@@ -53,7 +53,7 @@ const MODELS = [
   { code: 'IC310', name: 'IC310', manual: 'Manual IC310', pages: { grease: 45, stirrer: 80, clean: 105, oil: 106 } },
   { code: 'IC311', name: 'IC311', manual: 'Manual IC311', pages: { grease: 45, stirrer: 80, clean: 105, oil: 106 } },
   { code: 'IC325', name: 'IC325', manual: 'Manual IC325 (engelska)', pages: { grease: 45, stirrer: null, clean: 161, oil: 162 } },
-  { code: 'IC650-710', name: 'IC650-710', manual: 'Manual IC650-710', pages: { grease: 45, stirrer: null, clean: 330, oil: 331 } },
+  { code: 'IC650712', name: 'IC650712', manual: 'Manual IC650-710', pages: { grease: 45, stirrer: null, clean: 330, oil: 331 } },
 ];
 
 export const SERVICE_TEMPLATES = MODELS.map((m) => ({
