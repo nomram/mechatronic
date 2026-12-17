@@ -172,3 +172,10 @@ test('on a phone the user table becomes cards and the admin tabs show they scrol
   assert.match(admin, /class="t t-cards"/);
   assert.match(admin, /data-l="Roll"/);
 });
+
+test('a page that cannot load after an app update reloads itself once and otherwise offers a button', () => {
+  const main = read('js/main.js');
+  assert.match(main, /does not provide an export/);
+  assert.match(main, /mp_stale_reload/);
+  assert.match(main, /id="reload-btn"/);
+});

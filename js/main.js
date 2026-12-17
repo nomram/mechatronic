@@ -72,7 +72,13 @@ async function route() {
     } else { page = await import('./pages/public.js'); ctx.view = 'notfound'; shell = 'public'; }
   } catch (e) {
     logger.error('Sidan kunde inte laddas:', e);
-    app.innerHTML = '<div class="main"><div class="empty">Sidan kunde inte laddas. Ladda om och försök igen.</div></div>';
+    // A tab that was open while a new version was published still holds OLD modules in memory, and the page it now asks for is new: the two do
+    // not fit ("does not provide an export named ..."). One automatic reload fixes it; if it happens again a button offers the same.
+    const stale = e instanceof SyntaxError || /does not provide an export|dynamically imported module|Importing a module script failed|error loading dynamically/i.test(String(e && e.message));
+    let reloaded = 0; try { reloaded = Number(sessionStorage.getItem('mp_stale_reload') || 0); } catch { /* no storage */ }
+    if (stale && Date.now() - reloaded > 60000) { try { sessionStorage.setItem('mp_stale_reload', String(Date.now())); } catch { /* no storage */ } location.reload(); return; }
+    app.innerHTML = '<div class="main"><div class="empty stack" style="align-items:center"><div>Sidan kunde inte laddas. Det kan bero på att appen just har uppdaterats.</div><button class="btn primary" id="reload-btn" type="button">Ladda om sidan</button></div></div>';
+    const rb = document.getElementById('reload-btn'); if (rb) rb.addEventListener('click', () => location.reload());
     return;
   }
 
