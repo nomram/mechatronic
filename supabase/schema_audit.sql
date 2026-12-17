@@ -45,7 +45,7 @@ with checks as (
   select 11, 'no user is stuck without a role for more than a week (pending accounts)',
          case when not exists (select 1 from public.profiles where role = 'pending' and created_at < now() - interval '7 days') then 'ok' else 'CHECK - old pending accounts: assign a role or disable them' end
   union all
-  select 12, 'the country allow-list is set (default SE, NO)',
+  select 12, 'the country allow-list is set (default SE, NO, DK, FI)',
          case when exists (select 1 from public.settings where key = 'allowed_countries' and jsonb_array_length(value) > 0) then 'ok' else 'CHECK - empty list means no country restriction' end
   union all
   select 13, 'the audit chain verifies end to end (run as admin in the app: Loggar > Granskningslogg > Verifiera kedjan)',

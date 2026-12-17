@@ -693,3 +693,15 @@ html[data-size="large"] body { zoom: 1.18; }
 .t select { min-width: 130px; }
 @media (pointer: coarse), (max-width: 600px) { .gal-x { width: 36px; height: 36px; top: 4px; right: 4px; } .gal-tools .icon-btn.sm { min-width: 36px; min-height: 36px; } }
 .btn.big { max-width: 100%; white-space: normal; }   /* found in "Stor text": the long start-inspection button ran off a phone screen */
+
+/* tables as cards on a phone: nothing hides to the right (users) */
+@media (max-width: 600px) {
+  .t-cards thead { display: none; }
+  .t-cards, .t-cards tbody, .t-cards tr, .t-cards td { display: block; width: 100%; }
+  .t-cards tr { padding: 10px 12px; border-bottom: 1px solid var(--border); }
+  .t-cards td { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 4px 0; border: 0; text-align: right; }
+  .t-cards td[data-l]::before { content: attr(data-l); color: var(--muted); font-size: 13px; text-align: left; flex: none; }
+  .t-cards td.t-actions { flex-wrap: wrap; justify-content: flex-end; white-space: normal !important; }
+}
+/* the admin tabs scroll sideways: a fade on the right edge shows there is more */
+.tabs { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); padding-right: 24px; }

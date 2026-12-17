@@ -27,11 +27,11 @@ async function usersTab(ctx) {
     html: html`<div class="stack">
       <div class="row"><div class="grow muted">Roller: <b>Mekaniker</b> ser och arbetar med hela maskinparken, <b>Administratör</b> kan dessutom hantera maskiner, användare och inställningar och läsa granskningsloggen. Ingen kan ändra granskningsloggen.</div>
         <button class="btn primary" data-act="invite">${icon('add', 18)} Bjud in</button></div>
-      <div class="card scroll-x"><table class="t"><thead><tr><th>Namn</th><th>E-post</th><th>Roll</th><th>Status</th><th></th></tr></thead><tbody>
-        ${users.map((u) => html`<tr><td>${u.display_name || '-'}${u.id === ctx.user.id ? html` <span class="badge">du</span>` : ''}</td><td>${u.email}</td>
-          <td><select data-act-change="role" data-id="${u.id}" ${u.id === ctx.user.id ? 'disabled' : ''}>${Object.entries(ROLE).map(([k, l]) => html`<option value="${k}" ${u.role === k ? 'selected' : ''}>${l}</option>`)}</select></td>
-          <td>${u.active ? html`<span class="badge ok">Aktiv</span>` : html`<span class="badge danger">Inaktiv</span>`}</td>
-          <td style="text-align:right;white-space:nowrap"><button class="btn text" data-act="reset" data-id="${u.id}">Skicka lösenordslänk</button>
+      <div class="card scroll-x"><table class="t t-cards"><thead><tr><th>Namn</th><th>E-post</th><th>Roll</th><th>Status</th><th></th></tr></thead><tbody>
+        ${users.map((u) => html`<tr><td data-l="Namn">${u.display_name || '-'}${u.id === ctx.user.id ? html` <span class="badge">du</span>` : ''}</td><td data-l="E-post">${u.email}</td>
+          <td data-l="Roll"><select data-act-change="role" data-id="${u.id}" ${u.id === ctx.user.id ? 'disabled' : ''}>${Object.entries(ROLE).map(([k, l]) => html`<option value="${k}" ${u.role === k ? 'selected' : ''}>${l}</option>`)}</select></td>
+          <td data-l="Status">${u.active ? html`<span class="badge ok">Aktiv</span>` : html`<span class="badge danger">Inaktiv</span>`}</td>
+          <td class="t-actions" style="text-align:right;white-space:nowrap"><button class="btn text" data-act="reset" data-id="${u.id}">Skicka lösenordslänk</button>
             ${u.id !== ctx.user.id ? html`<button class="btn text" data-act="toggle" data-id="${u.id}" data-active="${u.active}">${u.active ? 'Inaktivera' : 'Aktivera'}</button>` : ''}</td></tr>`)}
       </tbody></table></div></div>`,
     mount(root) {

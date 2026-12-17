@@ -163,3 +163,12 @@ test('large text is a whole-page zoom that is switched on at start-up', () => {
   assert.match(read('css/app.css'), /html\[data-size="large"\] body \{ zoom/);
   assert.match(read('js/main.js'), /applySize\(\);/);
 });
+
+test('on a phone the user table becomes cards and the admin tabs show they scroll', () => {
+  const css = read('css/app.css');
+  assert.match(css, /\.t-cards thead \{ display: none/);
+  assert.match(css, /\.tabs \{[^}]*mask-image/);
+  const admin = read('js/pages/admin.js');
+  assert.match(admin, /class="t t-cards"/);
+  assert.match(admin, /data-l="Roll"/);
+});
