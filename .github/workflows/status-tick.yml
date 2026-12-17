@@ -28,4 +28,5 @@ jobs:
         run: |
           code=$(curl -sS -m 60 --retry 2 --retry-all-errors --retry-delay 10 -o /tmp/body -w '%{http_code}' -X POST "${SUPABASE_URL%/}/functions/v1/status-notify" -H 'Content-Type: application/json' -d '{"action":"tick"}') || true
           echo "HTTP $code: $(head -c 300 /tmp/body)"
-          case "$code" in 2*) exit 0 ;; *) exit 1 ;; esac
+          # 404: the function has not been deployed yet (supabase functions deploy status-notify) - a warning, not a failed run every ten minutes
+          case "$code" in 2*) exit 0 ;; 404) echo "::warning::status-notify is not deployed yet"; exit 0 ;; *) exit 1 ;; esac
