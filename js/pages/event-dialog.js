@@ -10,10 +10,11 @@ import { weekEnd, weekStart } from '../../modules/range-pick.js';
 const KINDS = [['rental', 'Uthyrning'], ['service', 'Service / besiktning'], ['reserved', 'Reserverad']];
 
 /**
+ * (kind presets the type: 'rental' | 'service' | 'reserved')
  * @param {{api:object, machines:{id:string,number:string,name:string}[], event?:object, machineId?:string, range?:{start:string,end:string,startTime?:string,endTime?:string}}} o
  * @returns {Promise<boolean>} true if something was saved
  */
-export async function openEventDialog({ api, machines, event = null, machineId = '', range = null }) {
+export async function openEventDialog({ api, machines, event = null, machineId = '', range = null, kind = '' }) {
   let v;
   if (event) {
     const a = isoToStockholm(event.starts_at); const b = isoToStockholm(event.ends_at);
@@ -21,7 +22,7 @@ export async function openEventDialog({ api, machines, event = null, machineId =
       endDate: event.all_day ? addDays(b.date, -1) : b.date, endTime: b.time, title: event.title || '', note: event.note || '' };
   } else {
     const d = range ? range.start : todayStockholm();
-    v = { kind: 'service', machine_id: machineId || (machines[0] && machines[0].id) || '', allDay: !range || !range.startTime, startDate: d, startTime: (range && range.startTime) || '08:00',
+    v = { kind: kind || 'service', machine_id: machineId || (machines[0] && machines[0].id) || '', allDay: !range || !range.startTime, startDate: d, startTime: (range && range.startTime) || '08:00',
       endDate: range ? range.end : d, endTime: (range && range.endTime) || '16:00', title: '', note: '' };
   }
   let mode = !event && range && range.weeks ? 'weeks' : 'days';

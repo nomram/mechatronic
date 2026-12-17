@@ -30,3 +30,13 @@ export function watchSystemTheme() {
   const on = () => { if (getTheme() === 'system') applyTheme('system'); };
   if (mq.addEventListener) mq.addEventListener('change', on);
 }
+
+// "Stor text": a whole-page zoom for people who find the normal size small (phones, gloves, older eyes). Remembered in this browser.
+const SIZE_KEY = 'mp_size';
+export const getSize = () => { try { return localStorage.getItem(SIZE_KEY) === 'large' ? 'large' : 'normal'; } catch { return 'normal'; } };
+export function applySize(size = getSize()) { if (size === 'large') document.documentElement.setAttribute('data-size', 'large'); else document.documentElement.removeAttribute('data-size'); }
+export function toggleSize() {
+  const next = getSize() === 'large' ? 'normal' : 'large';
+  try { if (next === 'large') localStorage.setItem(SIZE_KEY, 'large'); else localStorage.removeItem(SIZE_KEY); } catch { /* not remembered */ }
+  applySize(next); return next;
+}

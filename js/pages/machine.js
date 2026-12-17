@@ -60,6 +60,8 @@ async function overview(ctx, m) {
         <button class="btn primary big" data-act="incoming">${icon('checklist', 20)} Maskin inkommen - starta besiktning</button>
         ${m.model && (m.model.manual_path || m.model.manual_url) ? html`<a class="btn big" href="${m.model.manual_path ? '#/manual/' + encodeURIComponent(m.model_code) : m.model.manual_url}" ${m.model.manual_path ? '' : html`target="_blank" rel="noopener noreferrer"`}>${icon('book', 20)} Manual</a>` : ''}
         ${docs.map((d) => html`<a class="btn big" href="#/manual/${encodeURIComponent(d.code)}">${icon('book', 20)} ${d.title}</a>`)}
+        <button class="btn big" data-act="rent">${icon('cart', 20)} Hyr ut</button>
+        <button class="btn big" data-act="svc">${icon('wrench', 20)} Service</button>
         <button class="btn big" data-act="book">${icon('calendar', 20)} Boka</button>
         <button class="btn big" data-act="share">${icon('share', 20)} Dela</button>
         <a class="btn big" href="#/m/${encodeURIComponent(m.number)}/etikett">${icon('qr', 20)} QR-etikett</a>
@@ -72,7 +74,7 @@ async function overview(ctx, m) {
       <div class="row wrap" style="align-items:flex-start;gap:16px">
         <div class="card grow" style="min-width:280px">
           <h2 style="margin-bottom:12px">Uppgifter</h2>
-          <form id="mf" class="stack" style="gap:12px">
+          <form id="mf" class="stack" style="gap:12px" data-warn>
             <label class="field"><span>Namn</span><input type="text" name="name" value="${f('name')}" maxlength="80"></label>
             <div class="row wrap"><label class="field grow"><span>Serienummer</span><input type="text" name="serial" value="${f('serial')}" maxlength="80"></label>
               <label class="field grow"><span>Ordernummer</span><input type="text" name="order_number" value="${f('order_number')}" maxlength="80"></label></div>
@@ -106,6 +108,8 @@ async function overview(ctx, m) {
           await startInspection(ctx, m, t);
         },
         book: async () => { const ms = await api.machines.list(); if (await openEventDialog({ api, machines: ms, machineId: m.id })) ctx.refresh(); },
+        rent: async () => { const ms = await api.machines.list(); if (await openEventDialog({ api, machines: ms, machineId: m.id, kind: 'rental' })) ctx.refresh(); },
+        svc: async () => { const ms = await api.machines.list(); if (await openEventDialog({ api, machines: ms, machineId: m.id, kind: 'service' })) ctx.refresh(); },
         share: async () => {
           const s = shareLinks({ number: m.number, url });
           if (navigator.share) { try { await navigator.share({ title: `Maskin ${m.number}`, url }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }

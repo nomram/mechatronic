@@ -36,9 +36,15 @@ export async function galleryPanel(ctx, m) {
       });
       // right click (or long press) on a picture: the same things as the buttons below it, in one menu; Delete removes the focused picture
       const idOf = (t) => { const el = t.closest('[data-id]'); return el ? el.dataset.id : null; };
+      // no "are you sure?": the picture goes at once and the toast offers Ångra (the picture is kept in memory for that time and put back last in line)
       const askRemove = async (id) => {
-        if (!(await confirmDialog({ title: 'Ta bort bilden?', text: 'Bilden tas bort för alla. Det går inte att ångra.', ok: 'Ta bort', danger: true }))) return;
-        act(() => api.machines.removeImage(id), 'Bilden är borttagen');
+        const p = list.find((x) => x.id === id); const full = await api.machines.image(id).catch(() => null);
+        try { await api.machines.removeImage(id); } catch (e) { toast(e.message || 'Något gick fel', { error: true }); ctx.refresh(); return; }
+        ctx.refresh();
+        if (!full || !p) { toast('Bilden är borttagen'); return; }
+        toast('Bilden är borttagen', { ms: 12000, action: 'Ångra', onAction: async () => {
+          try { await api.machines.addImage(m.id, { photo: full.photo, thumb: p.thumb }); toast('Bilden är tillbaka (sist i raden)'); ctx.refresh(); } catch (e) { toast(e.message || 'Det gick inte att ångra.', { error: true }); }
+        } });
       };
       root.addEventListener('contextmenu', (e) => {
         const li = e.target.closest('.gallery-strip li, .gallery-main'); if (!li) return;

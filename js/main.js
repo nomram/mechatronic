@@ -3,15 +3,17 @@
 // ctx = { api, user, parts (route segments), query, go(hash), refresh(), toast }.
 import { watchIdle } from './idle-lock.js';
 import { html, raw, asHtml, delegate, esc, $ } from './util.js';
-import { icon, toast, openDialog, closeAllDialogs, dialogsSettled } from './ui.js';
+import { icon, toast, openDialog, confirmDialog, closeAllDialogs, dialogsSettled } from './ui.js';
 import { looseMachineNumber, compactNumber } from '../modules/machine-number.js';
-import { applyTheme, watchSystemTheme, cycleTheme, getTheme } from './theme.js';
+import { applyTheme, watchSystemTheme, cycleTheme, getTheme, applySize, toggleSize, getSize } from './theme.js';
+import { openTour, tourDone } from './tour.js';
 import * as logger from './logger.js';
 import { createApi } from './api/index.js';
 import { config } from './config.js';
 
 logger.installConsoleCapture();
 applyTheme();
+applySize();
 watchSystemTheme();
 
 const api = createApi();
@@ -154,6 +156,8 @@ async function showUserMenu() {
       <div class="stack" style="gap:8px">
         <button class="btn block" data-act="theme2">${icon('theme', 18)} Tema: ${mode}</button>
         <a class="btn block" href="#/anteckningar" data-act="notes">${icon('note', 18)} Mina anteckningar</a>
+        <button class="btn block" data-act="size">${icon('edit', 18)} Stor text: ${getSize() === 'large' ? 'på' : 'av'}</button>
+        <button class="btn block" data-act="tour">${icon('book', 18)} Visa guiden</button>
         <button class="btn block" data-act="myphone">${icon('phone', 18)} Mitt mobilnummer (SMS)</button>
         <button class="btn block" data-act="changepw">${icon('user', 18)} Byt lösenord</button>
         <button class="btn block" data-act="logpage">${icon('log', 18)} Loggar och granskning</button>
@@ -165,6 +169,8 @@ async function showUserMenu() {
       log: (el, e, c) => { c.close(); showLog(); },
       logpage: (el, e, c) => { c.close(); go('#/loggar'); },
       notes: (el, e, c) => { c.close(); go('#/anteckningar'); },
+      size: (el) => { const v = toggleSize(); el.innerHTML = asHtml(html`${icon('edit', 18)} Stor text: ${v === 'large' ? 'på' : 'av'}`); },
+      tour: (el, e, c) => { c.close(); openTour(); },
       myphone: (el, e, c) => { c.close(); myPhone(); },
       changepw: (el, e, c) => { c.close(); changePassword(); },
       logout: async (el, e, c) => { c.close(); await api.auth.logout(); user = null; toast('Utloggad'); go('#/'); },
@@ -282,6 +288,16 @@ async function boot() {
   const oops = () => { if (Date.now() - lastErrToast > 8000) { lastErrToast = Date.now(); toast('Något gick fel. Försök igen - detaljer finns i loggen.', { error: true }); } };
   window.addEventListener('unhandledrejection', oops);
   window.addEventListener('error', oops);
+  // unsaved changes: a form marked data-warn that was edited asks before a link takes you away (and the browser asks before closing the tab)
+  const dirtyForm = () => document.querySelector('form[data-warn][data-dirty]');
+  document.addEventListener('input', (e) => { const f = e.target.closest && e.target.closest('form[data-warn]'); if (f) f.dataset.dirty = '1'; });
+  document.addEventListener('submit', (e) => { const f = e.target.closest && e.target.closest('form[data-warn]'); if (f) delete f.dataset.dirty; }, true);
+  document.addEventListener('click', async (e) => {
+    const a = e.target.closest && e.target.closest('a[href^="#/"]'); if (!a || !dirtyForm()) return;
+    e.preventDefault(); e.stopPropagation();
+    if (await confirmDialog({ title: 'Lämna utan att spara?', text: 'Du har ändringar som inte är sparade.', ok: 'Lämna sidan', cancel: 'Stanna kvar', danger: true })) { document.querySelectorAll('form[data-warn]').forEach((f) => delete f.dataset.dirty); location.hash = a.getAttribute('href'); }
+  }, true);
+  window.addEventListener('beforeunload', (e) => { if (dirtyForm()) { e.preventDefault(); e.returnValue = ''; } });
   // Esc = back, on pages that show a back link (so nobody has to scroll up for it); never while typing or with a dialog open
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog[open], .ctx-menu')) return;
@@ -290,6 +306,7 @@ async function boot() {
   });
   document.addEventListener('keydown', (e) => { if (e.ctrlKey && e.altKey && e.key.toLowerCase() === 'l') showLog(); });
   await route();
+  if (user && user.role !== 'pending' && !tourDone()) setTimeout(() => { if (!document.querySelector('dialog[open]')) openTour(); }, 800);
 }
 window.__mp.showLog = showLog;
 boot();
