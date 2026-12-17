@@ -154,6 +154,7 @@ async function showUserMenu() {
       <div class="stack" style="gap:8px">
         <button class="btn block" data-act="theme2">${icon('theme', 18)} Tema: ${mode}</button>
         <a class="btn block" href="#/anteckningar" data-act="notes">${icon('note', 18)} Mina anteckningar</a>
+        <button class="btn block" data-act="changepw">${icon('user', 18)} Byt lösenord</button>
         <button class="btn block" data-act="logpage">${icon('log', 18)} Loggar och granskning</button>
         <button class="btn block" data-act="log">${icon('log', 18)} Loggkonsol</button>
         <button class="btn block danger" data-act="logout">${icon('logout', 18)} Logga ut</button>
@@ -163,7 +164,25 @@ async function showUserMenu() {
       log: (el, e, c) => { c.close(); showLog(); },
       logpage: (el, e, c) => { c.close(); go('#/loggar'); },
       notes: (el, e, c) => { c.close(); go('#/anteckningar'); },
+      changepw: (el, e, c) => { c.close(); changePassword(); },
       logout: async (el, e, c) => { c.close(); await api.auth.logout(); user = null; toast('Utloggad'); go('#/'); },
+    },
+  });
+}
+
+// "Byt lösenord": the person is already logged in (that is the proof of identity); the new one must be typed twice
+function changePassword() {
+  openDialog({
+    body: html`<h2>Byt lösenord</h2><form class="stack" style="gap:14px">
+      <label class="field"><span>Nytt lösenord (minst 12 tecken)</span><input type="password" name="a" autocomplete="new-password" minlength="12" required autofocus></label>
+      <label class="field"><span>Upprepa lösenordet</span><input type="password" name="b" autocomplete="new-password" minlength="12" required></label>
+      <div class="actions"><button type="button" class="btn text" data-act="close">Avbryt</button><button class="btn primary" type="submit">Spara</button></div></form>`,
+    onSubmit: async (form, c) => {
+      const a = form.elements.a.value; const b = form.elements.b.value;
+      if (a.length < 12) { toast('Lösenordet måste vara minst 12 tecken.', { error: true }); return; }
+      if (a !== b) { toast('Lösenorden är inte lika.', { error: true }); return; }
+      try { await api.auth.setPassword(a); form.reset(); c.close(); toast('Lösenordet är ändrat'); }
+      catch (err) { toast('Lösenordet kunde inte sparas. Välj ett längre eller mer ovanligt lösenord.', { error: true }); }
     },
   });
 }
