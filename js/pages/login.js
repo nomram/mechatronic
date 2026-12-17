@@ -72,20 +72,45 @@ export async function render(ctx) {
         if (!f.email || !f.password) return show('Fyll i e-post och lösenord.');
         if (!box.classList.contains('hidden') && !slider.done()) return show('Dra reglaget först.');
         btn.disabled = true; btn.textContent = 'Loggar in…';
+        const wait = loginWait(form.closest('.box') || form);
         try {
           const u = await api.auth.login({ email: f.email.trim(), password: f.password, remember: f.remember, challenge, trace: slider.trace() });
           form.elements.password.value = '';
           armIdleLock(!f.remember); sessionStorage.removeItem('mp_idled');
           const back = sessionStorage.getItem('mp_return'); sessionStorage.removeItem('mp_return');
+          await wait.success();                                   // a short "welcome" while the first pages are fetched in the background
           ctx.go(u.role === 'pending' ? '#/login' : (back && back.startsWith('#/') ? back : '#/'));
         } catch (err) {
+          wait.stop();
           form.elements.password.value = '';
           if (err.code === 'slider') { needSlider(err.challenge); show(err.message, 'warn'); }
           else if (err.code === 'invalid') { show(err.message); if (err.needsSlider) needSlider(err.challenge); }
           else if (err.code === 'locked') show(`${err.message}${err.retryAfterSec ? ` (${Math.ceil(err.retryAfterSec / 60)} min)` : ''}`);
           else show(err.message || 'Inloggningen misslyckades.');
-        } finally { btn.disabled = false; btn.textContent = 'Logga in'; }
+        } finally { wait.stop(); btn.disabled = false; btn.textContent = 'Logga in'; }
       });
     },
+  };
+}
+
+/**
+ * The waiting animation after pressing "Logga in": a ring that draws itself while short status lines rotate (honest ones: what happens next),
+ * and on success a check mark pops before the page changes. It also warms up the first pages so the app opens quickly.
+ * Reduced-motion users get the same text without movement (see css).
+ */
+function loginWait(box) {
+  const steps = ['Kontrollerar uppgifterna…', 'Skapar en säker anslutning…', 'Hämtar din maskinpark…'];
+  const el = document.createElement('div');
+  el.className = 'login-wait'; el.setAttribute('role', 'status'); el.setAttribute('aria-live', 'polite');
+  el.innerHTML = '<svg class="lw-ring" viewBox="0 0 60 60" width="64" height="64" aria-hidden="true"><circle class="lw-track" cx="30" cy="30" r="26"/><circle class="lw-arc" cx="30" cy="30" r="26"/><path class="lw-check" d="M18 31l8 8 16-17"/></svg><div class="lw-text"></div><div class="lw-bar"><i></i></div>';
+  const text = el.querySelector('.lw-text'); text.textContent = steps[0];
+  box.classList.add('is-waiting'); box.appendChild(el);
+  let i = 0; const timer = setInterval(() => { i = Math.min(i + 1, steps.length - 1); text.textContent = steps[i]; }, 1100);
+  import('../prefetch.js').then((m) => m.warmApp()).catch(() => {});
+  let done = false;
+  const stop = () => { if (done) return; done = true; clearInterval(timer); el.remove(); box.classList.remove('is-waiting'); };
+  return {
+    stop,
+    success: () => new Promise((resolve) => { clearInterval(timer); el.classList.add('ok'); text.textContent = 'Välkommen!'; setTimeout(() => { resolve(); }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 150 : 700); }),
   };
 }

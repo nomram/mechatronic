@@ -12,6 +12,9 @@ import { activeService, endService, openStartService, openPartRequest, openOrder
 import { shareLinks } from '../../modules/contact-links.js';
 import { openEventDialog } from './event-dialog.js';
 import { galleryPanel } from '../machine-gallery.js';
+import { warmManual } from '../prefetch.js';
+import * as logger from '../logger.js';
+import { osmLink, cleanPoint } from '../../modules/geo.js';
 
 const TABS = [['', 'Översikt'], ['tillganglighet', 'Tillgänglighet'], ['historik', 'Historik'], ['service', 'Service'], ['besiktning', 'Besiktning']];
 const KIND_LABEL = { rental: 'Uthyrning', service: 'Service', reserved: 'Reserverad' };
@@ -37,7 +40,11 @@ export async function render(ctx) {
   return {
     title: m.number,
     html: tab === 'etikett' ? done.html : html`<div class="stack"><a class="back sticky" href="#/maskiner" title="Tillbaka till maskinerna (Esc)">${icon('back', 16)} Maskiner</a>${header}${done.html}</div>`,
-    mount: (root, c) => done.mount && done.mount(root, c),
+    mount: (root, c) => {
+      // what is most likely tapped next is loaded now, in idle time: the model's manual (key, block list, reader) and its extra documents
+      if (m.model && m.model.manual_path) warmManual(api, m.model_code);
+      return done.mount && done.mount(root, c);
+    },
   };
 }
 
@@ -90,10 +97,57 @@ async function overview(ctx, m) {
           <dl class="kv" style="margin-top:12px;text-align:left;grid-template-columns:80px 1fr"><dt>Modell</dt><dd>${m.model ? m.model.name : m.model_code}</dd><dt>Verkstad</dt><dd>${m.workshop_name || '-'}</dd>
             <dt>Tillbehör</dt><dd>${m.accessories && m.accessories.length ? m.accessories.join(', ') : '-'}</dd></dl></div>
       </div>
+      <section class="card" id="place" aria-label="Plats">
+        <div class="row wrap"><h2 class="grow">Plats</h2><button class="btn" type="button" data-act="map" id="mapbtn">${icon('pin', 18)} ${m.lat !== null && m.lat !== undefined ? 'Visa på kartan' : 'Välj på kartan'}</button></div>
+        <div class="muted" id="placeinfo">${m.location_text ? html`<b>${m.location_text}</b>` : 'Ingen plats angiven.'}${m.location_at ? ` · uppdaterad ${new Date(m.location_at).toLocaleDateString('sv-SE')}` : ''}${m.location_source === 'gps' ? ' · från GPS' : ''}</div>
+        <div id="mapwrap" class="stack hidden" style="margin-top:12px">
+          <div class="row wrap"><label class="field grow" style="min-width:200px"><span>Var står maskinen?</span><input type="text" id="loc" maxlength="200" value="${m.location_text || ''}" placeholder="t.ex. Lager Solna, Storgatan 1 eller byggplats Kista"></label>
+            <button class="btn" type="button" data-act="findplace">${icon('search', 18)} Sök på kartan</button></div>
+          <div id="osm" class="osm-box" style="height:320px"></div>
+          <div class="row wrap"><span class="muted grow" id="maphint">Klicka på kartan för att sätta nålen. Kartan hämtas från OpenStreetMap först nu.</span>
+            <a class="btn hidden" id="osmlink" href="#" target="_blank" rel="noopener noreferrer">Öppna i OpenStreetMap</a>
+            <button class="btn" type="button" data-act="clearpin">Ta bort nål</button><button class="btn primary" type="button" data-act="saveplace">Spara plats</button></div>
+        </div>
+      </section>
     </div>`,
     mount(root) {
       gallery.mount(root);
       try { if (window.QRCode) new window.QRCode($('#qr', root), { text: url, width: 168, height: 168, correctLevel: window.QRCode.CorrectLevel.M }); } catch { /* the label page works without it */ }
+      // the map: nothing is fetched from OpenStreetMap until the button is pressed
+      let osm = null; let pt = m.lat !== null && m.lat !== undefined ? { lat: m.lat, lng: m.lng } : null;
+      const syncLink = () => { const l = $('#osmlink', root); if (pt) { l.href = osmLink(pt.lat, pt.lng); l.classList.remove('hidden'); } else l.classList.add('hidden'); };
+      const hint = (t) => { $('#maphint', root).textContent = t; };
+      const stopMap = () => { if (osm) osm.destroy(); osm = null; };
+      delegate(root, {
+        map: async () => {
+          const wrap = $('#mapwrap', root);
+          if (!wrap.classList.contains('hidden')) { wrap.classList.add('hidden'); stopMap(); return; }
+          wrap.classList.remove('hidden');
+          try { const { createMap } = await import('../osm-map.js'); osm = createMap($('#osm', root), { lat: pt && pt.lat, lng: pt && pt.lng, editable: true, onPick: (p) => { pt = p; syncLink(); hint('Nålen är flyttad. Tryck på Spara plats för att behålla den.'); } }); syncLink(); }
+          catch (e) { logger.warn('Kartan kunde inte öppnas:', e && e.message); hint('Kartan kunde inte laddas.'); }
+        },
+        findplace: async () => {
+          const q = $('#loc', root).value.trim(); if (!q) return toast('Skriv en adress eller plats först.', { error: true });
+          hint('Söker…');
+          try {
+            const { findPlace } = await import('../osm-map.js'); const r = await findPlace(q);
+            if (!r) return hint('Hittade ingenting. Klicka på kartan i stället, eller skriv en tydligare adress.');
+            pt = { lat: Math.round(r.lat * 1e6) / 1e6, lng: Math.round(r.lng * 1e6) / 1e6 }; if (osm) osm.setPin(pt.lat, pt.lng, { zoomTo: 16 }); syncLink();
+            hint('Hittade: ' + r.label.slice(0, 120) + ' - kontrollera nålen och tryck på Spara plats.');
+          } catch (e) { hint(e.message || 'Sökningen misslyckades.'); }
+        },
+        clearpin: () => { pt = null; if (osm) osm.setPin(null, null); syncLink(); hint('Nålen är borttagen. Tryck på Spara plats för att spara.'); },
+        saveplace: async () => {
+          try {
+            const p = pt ? cleanPoint(pt.lat, pt.lng) : { lat: null, lng: null };
+            await api.machines.update(m.id, { location_text: $('#loc', root).value, lat: p.lat, lng: p.lng });
+            toast('Platsen är sparad'); ctx.refresh();
+          } catch (e) {
+            // a database that has not had the location update yet answers with a column error: say what to do instead of showing it
+            toast(/location_text|lat|lng|schema cache|column/i.test(String(e && e.message)) ? 'Databasen har inte platsfunktionen än. En administratör behöver köra den uppdaterade supabase/schema.sql.' : e.message, { error: true });
+          }
+        },
+      });
       $('#mf', root).addEventListener('submit', async (e) => {
         e.preventDefault();
         const v = formField(e.target);

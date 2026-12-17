@@ -114,6 +114,15 @@ await ok('mechanic can write notes', async () => {
   await as('authenticated', M, `update public.machines set notes='Läcker lite' where id=$1`, [m1.id]);
   assert.equal((await as('authenticated', M2, `select notes from public.machines where id=$1`, [m1.id])).rows[0].notes, 'Läcker lite');
 });
+await ok('mechanic can set where a machine is, and the database stamps it', async () => {
+  await as('authenticated', M, `update public.machines set location_text='Lager Solna', lat=59.36, lng=18.0 where id=$1`, [m1.id]);
+  const r = (await as('authenticated', M2, `select location_text, lat, lng, location_source, location_at from public.machines where id=$1`, [m1.id])).rows[0];
+  assert.equal(r.location_text, 'Lager Solna'); assert.equal(r.lat, 59.36); assert.equal(r.location_source, 'manual'); assert.ok(r.location_at);
+});
+await denied('a point needs both latitude and longitude', () => as('authenticated', M, `update public.machines set lat=null where id=$1`, [m1.id]));
+await denied('latitude is limited to the globe', () => as('authenticated', M, `update public.machines set lat=95, lng=18 where id=$1`, [m1.id]));
+await denied('the app cannot claim a GPS source or a time', () => as('authenticated', M, `update public.machines set location_source='gps' where id=$1`, [m1.id]));
+await denied('the app cannot choose the location time', () => as('authenticated', M, `update public.machines set location_at=now() where id=$1`, [m1.id]));
 await denied('machines cannot be deleted by anyone with an API role', () => as('authenticated', A, `delete from public.machines where id=$1`, [m1.id]));
 await ok('numbers are never reused after archiving', async () => {
   await as('authenticated', A, `select public.archive_machine($1)`, [(await db.query(`select id from public.machines where number='IC325-2'`)).rows[0].id]);

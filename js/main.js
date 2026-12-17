@@ -10,6 +10,8 @@ import { openTour, tourDone } from './tour.js';
 import * as logger from './logger.js';
 import { createApi } from './api/index.js';
 import { config } from './config.js';
+import * as navHistory from './nav-history.js';
+import { warmApp } from './prefetch.js';
 
 logger.installConsoleCapture();
 applyTheme();
@@ -46,9 +48,10 @@ async function route() {
   // a dialog never outlives the page it was opened from
   closeAllDialogs();
   if (currentCleanup) { try { currentCleanup(); } catch { /* ignore */ } currentCleanup = null; }
+  const arrival = navHistory.arrive();
   const { parts, query } = parseHash();
   const first = parts[0] || '';
-  const ctx = { api, user, parts, query, go, refresh, toast, isStaff: isStaff(), isAdmin: isAdmin(), config };
+  const ctx = { api, user, parts, query, go, refresh, toast, isStaff: isStaff(), isAdmin: isAdmin(), config, mem: navHistory.memory(), cameBack: arrival.back };
 
   let page; let shell = 'staff';
   try {
@@ -98,7 +101,9 @@ async function route() {
   if (shell !== 'bare') wireShell();
   if (moved && shell !== 'bare' && root) root.classList.add('enter');
   if (out && typeof out.mount === 'function') { try { const c = out.mount(root, ctx); if (typeof c === 'function') currentCleanup = c; } catch (e) { logger.error('Fel i sidans funktioner:', e); } }
-  if (moved) window.scrollTo({ top: 0 });
+  if (shell !== 'bare') navHistory.retargetBack(root);
+  if (moved && !(arrival.back && navHistory.restoreScroll())) window.scrollTo({ top: 0 });
+  if (isStaff()) warmApp();                     // the other pages load in idle time, so the next tap is instant
   document.title = (out && out.title ? out.title + ' · ' : '') + config.appName;
 }
 
@@ -277,6 +282,7 @@ async function boot() {
     history.replaceState(null, '', '#/login'); location.reload();
   });
   if (expired) return;
+  navHistory.installClicks();
   window.addEventListener('hashchange', route);
   // installable + offline-capable (https or localhost only); a failed registration just means no offline copy
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {

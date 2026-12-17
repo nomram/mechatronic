@@ -3,10 +3,10 @@
 // behind a stale cache); offline, the last good copy is served. Only this app's own files and its four pinned CDN libraries are
 // cached - never the database / Edge Function traffic (different origin, and it must always be live and permissioned).
 // Bump VERSION when this list changes; scripts/tests/sw.test.mjs fails if a file is missing from it.
-const VERSION = 'mp-v19';
+const VERSION = 'mp-v22';
 const SHELL = [
   './', 'index.html', 'reset.html', 'manifest.webmanifest', 'css/app.css',
-  'js/main.js', 'js/config.js', 'js/util.js', 'js/ui.js', 'js/theme.js', 'js/tour.js', 'js/logger.js', 'js/slider.js', 'js/reset.js', 'js/frame-guard.js',
+  'js/main.js', 'js/config.js', 'js/util.js', 'js/ui.js', 'js/theme.js', 'js/tour.js', 'js/nav-history.js', 'js/prefetch.js', 'js/osm-map.js', 'modules/geo.js', 'js/logger.js', 'js/slider.js', 'js/reset.js', 'js/frame-guard.js',
   'js/api/index.js', 'js/api/errors.js', 'js/api/local.js', 'js/api/supabase.js',
   'js/pages/login.js', 'js/pages/public.js', 'js/pages/dashboard.js', 'js/pages/machine.js', 'js/pages/calendar.js', 'js/pages/event-dialog.js',
   'js/pages/catalog.js', 'js/pages/admin.js', 'js/pages/logs.js', 'js/pages/scan.js', 'js/pages/assistant.js', 'js/pages/manual.js', 'js/pdfview.js', 'js/image-tools.js', 'js/machine-gallery.js', 'js/pages/notes.js', 'js/annotate.js', 'js/annot-store.js', 'modules/annotations.js',

@@ -98,6 +98,8 @@ node scripts/gen-seed.mjs   # regenerate supabase/seed.sql from modules/seed-ser
 
 ## Not built yet (on purpose)
 
+- **Map and place:** each machine has a *Plats* card: a free-text place and an optional pin on an OpenStreetMap map (drag, zoom, click to pin, *Sök på kartan* finds an address through OpenStreetMap's Nominatim). Nothing is fetched from OpenStreetMap until someone opens the map. The columns `lat`, `lng`, `location_source` ('manual' now, 'gps' later) and `location_at` are ready for a GPS tracker integration that writes through its own database function.
+- **Back, state and speed:** *Tillbaka* goes to the page you came from and names it; search text, filters and scroll position are still there when you return; the machine tabs replace the history entry so one back leaves the machine. Likely next pages (all pages after login, the manual from a machine page) are preloaded in idle time, never on a data-saver connection.
 - **Webware link (todo):** the separate Webware inventory app (spare parts divided in kits and manufacturers, QR labels `#BTK/warehouse`). Idea: scanning a Webware item label finds the part in the catalogue (`products.btk` exists already, search does not match it yet), and Webware kits become part groups. Not started; decide the shape first.
 
 OCR for scanned manual pages · automatically linking every part number in the manual text (selecting it already searches the catalogue) · reading images and drawings with a vision model · semantic (embedding) search · ordering parts by mail from the catalogue · Sinch (the mail sender is already behind `MAIL_PROVIDER`) · customer accounts · a paid-plan switch (the only guarantee against the free plan pausing).

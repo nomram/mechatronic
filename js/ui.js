@@ -5,6 +5,7 @@ import { html, raw, asHtml, delegate } from './util.js';
 const P = {
   menu: 'M4 6h16M4 12h16M4 18h16',
   search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4',
+  pin: 'M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.500C19 14.800 12 21 12 21zM12 7.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5z',
   home: 'M3 11l9-8 9 8M5 10v10h14V10M10 20v-6h4v6',
   machine: 'M4 8h11v8H4zM15 11h2a3 3 0 0 1 3 3v2M9.5 8V4.5M7 4.5h5M7 16a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM15 16a2 2 0 1 0 0 4 2 2 0 0 0 0-4z',
   settings: 'M4 7h9M17 7h3M15 5v4M4 17h3M11 17h9M9 15v4',

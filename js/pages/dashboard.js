@@ -39,7 +39,7 @@ export async function render(ctx) {
   const link = (i) => { const mm = mById.get(i.machine_id); return mm ? '#/m/' + encodeURIComponent(mm.number) + '/besiktning/' + (i.inspection_id || i.id) : '#/'; };
   const live = boardOrder(board.filter(isLive)); const doneToday = boardOrder(board.filter((i) => i.status === 'done'));
 
-  let filter = 'alla'; let q = '';
+  let filter = ctx.mem.get('filter', 'alla'); let q = ctx.mem.get('q', '');      // kept when you open a machine and come back
   const stateOf = (m) => (m.availability || { state: 'ledig' }).state;
   const stateClass = (s) => (s === 'ledig' ? 'ok' : s === 'service' ? 'service' : 'rental');
 
@@ -113,7 +113,7 @@ export async function render(ctx) {
       <div class="stats" id="tiles">${TILES.map(([k, l, c]) => html`<button class="stat" data-act="tile" data-k="${k}" aria-pressed="${k === filter}"><span><span class="dot ${c}"></span>${l}</span><b>${counts[k]}</b></button>`)}</div>
       <div class="cols ${hasSide ? 'two' : ''}">${queue}${hasSide ? html`<div class="stack">${todoPanel}${partsPanel}${notesPanel}</div>` : ''}</div>
       <div class="section-head" id="fleet"><h2 id="fleettitle">${HEADING[filter]}</h2><button class="chip on hidden" id="showall" data-act="showall">Visa alla ${icon('close', 14)}</button>
-        <label class="field filter"><span class="sr">Filtrera</span><input type="search" id="q" placeholder="Filtrera maskiner"></label></div>
+        <label class="field filter"><span class="sr">Filtrera</span><input type="search" id="q" placeholder="Filtrera maskiner" value="${q}"></label></div>
       <div id="list">${list()}</div>
       ${ctx.isAdmin ? html`<button class="fab only-mobile" data-act="add">${icon('add', 20)} Ny maskin</button>` : ''}
     </div>`,
@@ -124,7 +124,7 @@ export async function render(ctx) {
         $('#showall', root).classList.toggle('hidden', filter === 'alla');
         $('#tiles', root).querySelectorAll('[data-k]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === filter)));
       };
-      $('#q', root).addEventListener('input', (e) => { q = e.target.value.trim(); redraw(); });
+      $('#q', root).addEventListener('input', (e) => { q = e.target.value.trim(); ctx.mem.set('q', q); redraw(); });
       const guard = async (fn) => { try { await fn(); } catch (e) { toast(e.message, { error: true }); } finally { ctx.refresh(); } };
       const insp = (id) => board.find((i) => i.id === id);
       delegate(root, {
@@ -139,8 +139,8 @@ export async function render(ctx) {
           guard(() => finishInspection(ctx, { machine: mById.get(i.machine_id), id: i.id }));
         },
         'bd-svc': async (el) => { const i = insp(el.dataset.id); const mm = i && mById.get(i.machine_id); if (mm && await openStartService(ctx, { machine: mm, inspection: i })) ctx.refresh(); },
-        tile: (el) => { filter = el.dataset.k; redraw(); $('#fleet', root).scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); },
-        showall: () => { filter = 'alla'; redraw(); },
+        tile: (el) => { filter = el.dataset.k; ctx.mem.set('filter', filter); redraw(); $('#fleet', root).scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); },
+        showall: () => { filter = 'alla'; ctx.mem.set('filter', filter); redraw(); },
         export: () => {
           const cols = [{ label: 'Nummer', key: 'number' }, { label: 'Namn', key: 'name' }, { label: 'Modell', key: 'model_name' }, { label: 'Serienummer', key: 'serial' },
             { label: 'Ordernummer', key: 'order_number' }, { label: 'Status', get: (m) => (m.availability ? m.availability.state : '') }, { label: 'Dagar kvar', get: (m) => (m.availability ? m.availability.days_remaining : '') },

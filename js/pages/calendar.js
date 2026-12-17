@@ -9,16 +9,19 @@ import { addDays, dayInfo, isoWeek } from '../../modules/holidays-se.js';
 import { layoutWeek } from '../../modules/calendar-layout.js';
 import { weekEnd } from '../../modules/range-pick.js';
 
+const FULL_KEY = 'mp_cal_fullday';
+let fullDay = false; try { fullDay = localStorage.getItem(FULL_KEY) === '1'; } catch { /* default: working hours */ }
 const state = { view: 'month', anchor: null, machine: '' };   // survives re-renders (after saving a booking)
 const KIND = { rental: 'Uthyrning', service: 'Service', reserved: 'Reserverad' };
 const WD = ['mån', 'tis', 'ons', 'tor', 'fre', 'lör', 'sön'];
-const HOUR_PX = 40;
 const MAX_LANES = 3;                                   // booking rows shown per week; the rest becomes "+n"
 
 export async function render(ctx) {
   const { api } = ctx;
   if (!state.anchor) state.anchor = todayStockholm();
   const today = todayStockholm();
+  // the week shows the working day (07-19) by default and fits on screen; "Hela dygnet" shows all 24 hours
+  const H0 = fullDay ? 0 : 7; const H1 = fullDay ? 24 : 19; const HOUR_PX = fullDay ? 30 : 36; const GRID_H = (H1 - H0) * HOUR_PX;
   const [y, mo] = state.anchor.split('-').map(Number);
   const weeks = monthGrid(y, mo);
   const days7 = weekDays(state.anchor);
@@ -51,10 +54,10 @@ export async function render(ctx) {
   </div>`;
 
   const dayMs = (d) => new Date(stockholmToIso(d, '00:00')).getTime();
-  const weekHtml = html`<div class="scroll-x"><div class="week" id="grid">
+  const weekHtml = html`<div class="scroll-x"><div class="week" id="grid" style="--hpx:${HOUR_PX}px">
     <div class="colh"></div>${days7.map((d) => { const i = dayInfo(d); return html`<div class="colh ${i.red ? 'red' : ''} ${i.weekday === 0 || i.weekday === 6 ? 'we' : ''}"><div class="muted ${i.red ? '' : ''}" style="${i.red ? 'color:var(--danger)' : ''}">${WD[(i.weekday + 6) % 7]}</div>
       <div class="dn" style="${d === today ? 'background:var(--primary);color:var(--primary-ink)' : i.red ? 'color:var(--danger)' : ''}">${Number(d.slice(8))}</div>${i.name ? html`<div class="hol ${i.kind === 'eve' ? 'eve' : ''}" style="font-size:10px;color:${i.kind === 'eve' ? 'var(--muted)' : 'var(--danger)'}">${i.name}</div>` : ''}</div>`; })}
-    <div class="hours" id="hours">${Array.from({ length: 24 }, (_, h) => html`<div>${String(h).padStart(2, '0')}:00</div>`)}</div>
+    <div class="hours" id="hours">${Array.from({ length: H1 - H0 }, (_, i) => html`<div>${String(H0 + i).padStart(2, '0')}:00</div>`)}</div>
     ${days7.map((d) => {
       const i = dayInfo(d); const s0 = dayMs(d); const s1 = dayMs(addDays(d, 1));
       const list = evs.filter((e) => eventOnDay(e, d) && !e.cancelled_at);
@@ -66,11 +69,14 @@ export async function render(ctx) {
         ends[i] = new Date(e.ends_at).getTime(); laneOf.set(e.id, i);
       });
       const lanes = Math.max(1, ends.length);
-      return html`<div class="col ${i.red ? 'red' : ''} ${i.weekday === 0 || i.weekday === 6 ? 'we' : ''}" data-d="${d}" style="height:${24 * HOUR_PX}px">
-        ${Array.from({ length: 24 }, () => html`<div class="slot"></div>`)}
+      return html`<div class="col ${i.red ? 'red' : ''} ${i.weekday === 0 || i.weekday === 6 ? 'we' : ''}" data-d="${d}" style="height:${GRID_H}px">
+        ${Array.from({ length: H1 - H0 }, () => html`<div class="slot"></div>`)}
         ${list.map((e) => {
           const s = Math.max(new Date(e.starts_at).getTime(), s0); const en = Math.min(new Date(e.ends_at).getTime(), s1);
-          const top = ((s - s0) / 3600000) * HOUR_PX; const h = Math.max(18, ((en - s) / 3600000) * HOUR_PX - 2);
+          // a booking partly or fully outside the shown hours is clamped to the edge, so it never disappears
+          let top = ((s - s0) / 3600000 - H0) * HOUR_PX; let h = Math.max(18, ((en - s) / 3600000) * HOUR_PX - 2);
+          if (top < 0) { h += top; top = 0; }
+          h = Math.max(18, Math.min(h, GRID_H - top)); top = Math.min(top, GRID_H - 18);
           const lane = laneOf.get(e.id) || 0;
           return evChip(e, `style="top:${top}px;height:${h}px;left:calc(${(lane * 100) / lanes}% + 2px);width:calc(${100 / lanes}% - 4px);right:auto"`);
         })}</div>`;
@@ -86,7 +92,7 @@ export async function render(ctx) {
         <button class="icon-btn" data-act="prev" aria-label="Föregående">${icon('prev')}</button><button class="icon-btn" data-act="next" aria-label="Nästa">${icon('next')}</button>
         <h2>${title}</h2><span class="grow"></span>
         <label class="field" style="min-width:170px"><span class="sr">Maskin</span><select id="mf"><option value="">Alla maskiner</option>${machines.map((m) => html`<option value="${m.id}" ${m.id === state.machine ? 'selected' : ''}>${m.number}</option>`)}</select></label>
-        <div class="seg"><button data-act="view" data-v="month" aria-pressed="${state.view === 'month'}">Månad</button><button data-act="view" data-v="week" aria-pressed="${state.view === 'week'}">Vecka</button></div>
+        ${state.view === 'week' ? html`<button class="btn" data-act="fullday" aria-pressed="${fullDay}" title="Visa veckan som arbetsdag (07-19) eller hela dygnet">${fullDay ? 'Visa 07-19' : 'Hela dygnet'}</button>` : ''}<div class="seg"><button data-act="view" data-v="month" aria-pressed="${state.view === 'month'}">Månad</button><button data-act="view" data-v="week" aria-pressed="${state.view === 'week'}">Vecka</button></div>
       </div>
       <div class="legend"><span><i style="background:var(--rental)"></i>Uthyrning</span><span><i style="background:var(--service)"></i>Service</span><span><i class="striped"></i>Reserverad (randig)</span><span style="color:var(--danger)"><i style="background:var(--danger)"></i>Röd dag / helgdag</span><span>Dra över dagar eller timmar för att boka · klicka på ett veckonummer för hela veckan</span></div>
       ${state.view === 'month' ? monthHtml : weekHtml}
@@ -100,6 +106,7 @@ export async function render(ctx) {
         today: () => { state.anchor = todayStockholm(); reload(); },
         prev: () => step(-1), next: () => step(1),
         view: (el) => { state.view = el.dataset.v; reload(); },
+        fullday: () => { fullDay = !fullDay; try { localStorage.setItem(FULL_KEY, fullDay ? '1' : '0'); } catch { /* not remembered */ } reload(); },
         new: () => book(null),
         more: (el, e) => { e.stopPropagation(); state.view = 'week'; state.anchor = el.dataset.d; reload(); },
         ev: async (el, e) => { e.stopPropagation(); const ev = byId.get(el.dataset.id); if (await openEventDialog({ api, machines, event: ev })) reload(); },
@@ -156,15 +163,14 @@ export async function render(ctx) {
           if (b.dataset.bar === 'book' && r) book({ start: r.start, end: r.end, weeks: !!r.weeks });
         });
       } else {
-        const wrap = grid.parentElement; wrap.style.maxHeight = '68vh'; wrap.style.maxHeight = '68dvh'; wrap.style.overflowY = 'auto';
-        wrap.scrollTop = 7 * HOUR_PX;
+        const wrap = grid.parentElement; if (fullDay) { wrap.style.maxHeight = '68vh'; wrap.style.maxHeight = '68dvh'; wrap.style.overflowY = 'auto'; wrap.scrollTop = 7 * HOUR_PX; }
         let col = null; let y0 = 0; let y1 = 0; let box = null;
-        const snap = (py) => Math.min(24 * 60, Math.max(0, Math.round(((py / HOUR_PX) * 60) / 30) * 30));
+        const snap = (py) => Math.min(H1 * 60, Math.max(H0 * 60, H0 * 60 + Math.round(((py / HOUR_PX) * 60) / 30) * 30));
         const mm = (min) => `${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
         const draw = () => {
           if (!box) { box = document.createElement('div'); box.className = 'sel'; col.appendChild(box); }
-          const a = Math.min(y0, y1); const b = Math.max(y0, y1, a + 30);
-          box.style.top = `${(a / 60) * HOUR_PX}px`; box.style.height = `${((b - a) / 60) * HOUR_PX}px`;
+          const a = Math.min(y0, y1); const b = Math.min(H1 * 60, Math.max(y0, y1, a + 30));
+          box.style.top = `${((a - H0 * 60) / 60) * HOUR_PX}px`; box.style.height = `${((b - a) / 60) * HOUR_PX}px`;
         };
         // mouse / pen: drag over hours.   touch: tap a time - the dialog opens with a one-hour block there to adjust
         grid.addEventListener('pointerdown', (e) => {
@@ -175,7 +181,7 @@ export async function render(ctx) {
         grid.addEventListener('pointermove', (e) => { if (!col) return; const rect = col.getBoundingClientRect(); y1 = snap(e.clientY - rect.top); draw(); });
         grid.addEventListener('pointerup', () => {
           if (!col) return;
-          const d = col.dataset.d; const a = Math.min(y0, y1); const b = Math.max(y0, y1, a + 60);
+          const d = col.dataset.d; const a = Math.min(y0, y1); const b = Math.min(H1 * 60, Math.max(y0, y1, a + 60));
           if (box) box.remove(); box = null; col = null;
           book({ start: d, end: d, startTime: mm(a), endTime: b >= 24 * 60 ? '23:59' : mm(b) });
         });
@@ -183,7 +189,7 @@ export async function render(ctx) {
         grid.addEventListener('click', (e) => {
           if (lastType !== 'touch' || e.target.closest('.ev')) return;
           const c = e.target.closest('.col'); if (!c) return;
-          const a = snap(e.clientY - c.getBoundingClientRect().top); const b = Math.min(24 * 60, a + 60);
+          const a = snap(e.clientY - c.getBoundingClientRect().top); const b = Math.min(H1 * 60, a + 60);
           book({ start: c.dataset.d, end: c.dataset.d, startTime: mm(Math.min(a, 23 * 60)), endTime: b >= 24 * 60 ? '23:59' : mm(b) });
         });
       }

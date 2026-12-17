@@ -179,3 +179,45 @@ test('a page that cannot load after an app update reloads itself once and otherw
   assert.match(main, /mp_stale_reload/);
   assert.match(main, /id="reload-btn"/);
 });
+
+test('the Betongåkuten logo is the page icon and the files exist', () => {
+  const idx = read('index.html');
+  for (const f of ['img/brand/favicon.svg', 'img/brand/favicon.ico', 'img/brand/apple-touch-icon.png']) { assert.ok(idx.includes(f), f); assert.ok(fs.existsSync(path.join(root, f)), f + ' missing'); }
+  assert.doesNotMatch(idx, /rel="icon" href="data:image/);
+});
+
+test('the map only talks to OpenStreetMap, and the policy allows exactly that', () => {
+  const idx = read('index.html'); const csp = idx.match(/Content-Security-Policy" content="([^"]+)"/)[1];
+  assert.match(csp, /img-src [^;]*https:\/\/tile\.openstreetmap\.org/);
+  assert.match(csp, /connect-src [^;]*https:\/\/nominatim\.openstreetmap\.org/);
+  const map = read('js/osm-map.js');
+  assert.match(map, /referrerPolicy = 'origin'/);                        // OSM asks for the site, never the page or hash
+  assert.match(map, /openstreetmap\.org\/copyright/);                    // attribution
+  assert.doesNotMatch(read('js/pages/machine.js').split('mount(root)')[0], /createMap\(/);   // nothing is fetched until the button is pressed
+});
+
+test('where a machine is: text and point are saved through the machine update in both backends', () => {
+  for (const f of ['js/api/supabase.js', 'js/api/local.js']) { const s = read(f); assert.match(s, /location_text: 200/); assert.match(s, /cleanPoint/); }
+  assert.match(read('supabase/schema.sql'), /grant update \([^)]*location_text, lat, lng\) on public\.machines/);
+});
+
+test('back goes back: history numbers, scroll, view state, tabs replace the entry', () => {
+  const nav = read('js/nav-history.js'); const main = read('js/main.js');
+  assert.match(nav, /scrollRestoration = 'manual'/); assert.match(nav, /history\.back\(\)/); assert.match(nav, /location\.replace/);
+  assert.match(main, /navHistory\.arrive\(\)/); assert.match(main, /navHistory\.restoreScroll\(\)/); assert.match(main, /navHistory\.retargetBack/);
+  assert.match(read('js/pages/dashboard.js'), /ctx\.mem\.get\('filter'/); assert.match(read('js/pages/catalog.js'), /ctx\.mem\.get\('q'/);
+});
+
+test('preloading is idle-time, skipped on data saver and warms the manual from the machine page', () => {
+  const p = read('js/prefetch.js');
+  assert.match(p, /requestIdleCallback/); assert.match(p, /saveData/);
+  assert.match(read('js/pages/machine.js'), /warmManual\(api, m\.model_code\)/);
+  assert.match(read('js/pages/login.js'), /warmApp\(\)/);
+});
+
+test('the login wait animation respects reduced motion and the week view defaults to 07-19', () => {
+  const css = read('css/app.css');
+  assert.match(css, /prefers-reduced-motion: reduce\) \{ \.lw-arc/);
+  const cal = read('js/pages/calendar.js');
+  assert.match(cal, /H0 = fullDay \? 0 : 7/); assert.match(cal, /H1 = fullDay \? 24 : 19/);
+});

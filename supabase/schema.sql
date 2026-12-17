@@ -221,6 +221,29 @@ create table if not exists public.machines (
 );
 create index if not exists machines_workshop_idx on public.machines (workshop_id);
 
+-- Where the machine is: a free-text place and an optional point on the map (OpenStreetMap in the app). Written by hand today
+-- (location_source 'manual'); a GPS tracker integration later writes the same columns with source 'gps' through its own function.
+alter table public.machines add column if not exists location_text text not null default '' check (char_length(location_text) <= 200);
+alter table public.machines add column if not exists lat double precision check (lat between -90 and 90);
+alter table public.machines add column if not exists lng double precision check (lng between -180 and 180);
+alter table public.machines add column if not exists location_source text not null default 'manual' check (location_source in ('manual', 'gps'));
+alter table public.machines add column if not exists location_at timestamptz;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'machines_lat_lng_pair') then
+    alter table public.machines add constraint machines_lat_lng_pair check ((lat is null) = (lng is null));
+  end if;
+end $$;
+-- a change of place by hand is stamped by the database (the app cannot claim another time or a GPS source)
+create or replace function public.machines_location_stamp() returns trigger language plpgsql as $$
+begin
+  if new.location_text is distinct from old.location_text or new.lat is distinct from old.lat or new.lng is distinct from old.lng then
+    new.location_source := 'manual'; new.location_at := now();
+  end if;
+  return new;
+end $$;
+drop trigger if exists machines_location_stamp_trg on public.machines;
+create trigger machines_location_stamp_trg before update on public.machines for each row execute function public.machines_location_stamp();
+
 -- The address in the QR label holds a long random token, not the machine number: a customer can only open the machine whose
 -- label they hold and cannot walk through the fleet by editing the address. 24 hex characters = 96 random bits. An admin can
 -- replace a token (rotate_machine_token) if a label leaks; the old label then stops working.
@@ -1081,7 +1104,7 @@ grant select on public.subscriptions to authenticated;
 create policy admin_read on public.subscriptions for select to authenticated using (public.is_admin());
 
 -- machines: staff may change the everyday fields; structure (model, number, workshop, archiving) only through the admin functions
-grant update (name, serial, order_number, notes, accessories, assigned_to) on public.machines to authenticated;
+grant update (name, serial, order_number, notes, accessories, assigned_to, location_text, lat, lng) on public.machines to authenticated;
 create policy staff_update on public.machines for update to authenticated using (public.is_staff()) with check (public.is_staff());
 
 -- machine models, service tasks, products, workshops: admin writes

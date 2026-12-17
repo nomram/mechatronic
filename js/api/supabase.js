@@ -9,6 +9,7 @@
 import { publicKeyHeaders } from '../../modules/keys.js';
 import { ApiError, fromSupabase } from './errors.js';
 import { cleanText } from '../../modules/sanitize.js';
+import { cleanPoint } from '../../modules/geo.js';
 import { verifyChain } from '../../modules/hash-chain.js';
 import { availability, toApiShape } from '../../modules/availability.js';
 
@@ -41,6 +42,7 @@ export function createSupabaseApi(cfg) {
   };
 
   let me = null;
+  const keyMemo = new Map();                       // manual keys, 5 minutes (see manuals.get); cleared on sign-out and whenever a manual is changed
   const listeners = new Set();
   const emit = () => listeners.forEach((f) => f(me));
 
@@ -139,7 +141,8 @@ export function createSupabaseApi(cfg) {
       },
       async update(id, patch) {
         const row = {};
-        for (const [k, max] of Object.entries({ name: 80, serial: 80, order_number: 80, notes: 4000 })) if (k in patch) row[k] = cleanText(patch[k], { max, multiline: k === 'notes' });
+        for (const [k, max] of Object.entries({ name: 80, serial: 80, order_number: 80, notes: 4000, location_text: 200 })) if (k in patch) row[k] = cleanText(patch[k], { max, multiline: k === 'notes' });
+        if ('lat' in patch || 'lng' in patch) { const p = cleanPoint(patch.lat ?? null, patch.lng ?? null); row.lat = p.lat; row.lng = p.lng; }
         if ('accessories' in patch) row.accessories = patch.accessories.map((a) => cleanText(a, { max: 60 })).filter(Boolean).slice(0, 20);
         if ('assigned_to' in patch) row.assigned_to = patch.assigned_to || null;
         unwrap(await sb.from('machines').update(row).eq('id', id));
@@ -186,16 +189,21 @@ export function createSupabaseApi(cfg) {
     },
 
     manuals: {
-      // the key for a manual: staff for any, anyone only for a manual an admin made public (the database decides)
-      async get(model) { return unwrap(await sb.rpc('get_manual_key', { p_model: String(model || '').slice(0, 40) })); },
-      async set({ model, key, path, isPublic }) { unwrap(await sb.rpc('set_manual_key', { p_model: model, p_key: key || null, p_path: path, p_public: !!isPublic })); },
+      // the key for a manual: staff for any, anyone only for a manual an admin made public (the database decides).
+      // Remembered for 5 minutes (it is asked for when a machine page opens, to preload, and again when the manual opens).
+      async get(model) {
+        const k = String(model || '').slice(0, 40); const hit = keyMemo.get(k);
+        if (hit && Date.now() - hit.at < 300000) return hit.v;
+        const v = unwrap(await sb.rpc('get_manual_key', { p_model: k })); keyMemo.set(k, { v, at: Date.now() }); return v;
+      },
+      async set({ model, key, path, isPublic }) { unwrap(await sb.rpc('set_manual_key', { p_model: model, p_key: key || null, p_path: path, p_public: !!isPublic })); keyMemo.clear(); },
     },
 
     // extra documents of a model (spare parts list, circuits, remote control ...): same encrypted format as the manual, own code each
     documents: {
       async list(model) { return unwrap(await sb.from('model_documents').select('code,model_code,title,path,is_public,position').eq('model_code', model).is('archived_at', null).order('position').order('code')); },
-      async set({ code, model, title, key, path, isPublic, position }) { unwrap(await sb.rpc('set_model_document', { p_code: code, p_model: model, p_title: title, p_key: key || null, p_path: path, p_public: !!isPublic, p_position: position || 1 })); },
-      async archive(code) { unwrap(await sb.rpc('archive_model_document', { p_code: code, p_archive: true })); },
+      async set({ code, model, title, key, path, isPublic, position }) { keyMemo.clear(); unwrap(await sb.rpc('set_model_document', { p_code: code, p_model: model, p_title: title, p_key: key || null, p_path: path, p_public: !!isPublic, p_position: position || 1 })); },
+      async archive(code) { keyMemo.clear(); unwrap(await sb.rpc('archive_model_document', { p_code: code, p_archive: true })); },
     },
 
     workshops: {
@@ -376,6 +384,6 @@ export function createSupabaseApi(cfg) {
     },
   };
 
-  sb.auth.onAuthStateChange((event) => { if (event === 'SIGNED_OUT') { me = null; emit(); } });
+  sb.auth.onAuthStateChange((event) => { if (event === 'SIGNED_OUT') { me = null; keyMemo.clear(); emit(); } });
   return api;
 }

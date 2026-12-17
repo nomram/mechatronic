@@ -10,6 +10,7 @@
 import { ApiError } from './errors.js';
 import { uid, clone, sleep, newToken } from '../util.js';
 import { cleanText } from '../../modules/sanitize.js';
+import { cleanPoint } from '../../modules/geo.js';
 import { parseMachineNumber, nextMachineNumber, normalizeModelCode, isValidModelCode } from '../../modules/machine-number.js';
 import { availability, toApiShape } from '../../modules/availability.js';
 import { isLocked, itemLocked, isLive, maySign, resultOf, DEFAULT_TEMPLATES } from '../../modules/checklist.js';
@@ -40,7 +41,7 @@ function seed() {
   })));
   const templates = DEFAULT_TEMPLATES.map((d) => ({ id: uid(), kind: d.kind, name: d.name, items: [...d.items], created_by: users[0].id, created_at: iso(t), archived_at: null }));
   const mk = (model, seq, name, serial, extra = {}) => ({
-    id: uid(), workshop_id: W, model_code: model, seq, number: `${model}-${seq}`, name, serial, order_number: '', notes: '', accessories: [],
+    id: uid(), workshop_id: W, model_code: model, seq, number: `${model}-${seq}`, name, serial, order_number: '', notes: '', location_text: '', lat: null, lng: null, location_source: 'manual', location_at: null, accessories: [],
     assigned_to: null, archived_at: null, created_at: iso(t), public_token: newToken(), ...extra,
   });
   const machines = [
@@ -234,9 +235,11 @@ export function createLocalApi() {
       async update(id, patch) {
         needStaff();
         const m = db.machines.find((x) => x.id === id); if (!m) throw new ApiError('notfound', 'Maskinen finns inte.');
-        const allowed = { name: 80, serial: 80, order_number: 80, notes: 4000 };
+        const allowed = { name: 80, serial: 80, order_number: 80, notes: 4000, location_text: 200 };
         const changes = {};
         for (const [k, max] of Object.entries(allowed)) if (k in patch) { const v = cleanText(patch[k], { max, multiline: k === 'notes' }); if (v !== m[k]) { changes[k] = { from: m[k], to: v }; m[k] = v; } }
+        if ('lat' in patch || 'lng' in patch) { const p = cleanPoint(patch.lat ?? null, patch.lng ?? null); if (p.lat !== (m.lat ?? null) || p.lng !== (m.lng ?? null)) { changes.point = { to: p }; m.lat = p.lat; m.lng = p.lng; } }
+        if (changes.location_text || changes.point) { m.location_source = 'manual'; m.location_at = new Date().toISOString(); }
         if ('accessories' in patch) { m.accessories = patch.accessories.map((a) => cleanText(a, { max: 60 })).filter(Boolean).slice(0, 20); changes.accessories = { to: m.accessories }; }
         if ('assigned_to' in patch) { m.assigned_to = patch.assigned_to || null; changes.assigned_to = { to: m.assigned_to }; }
         if (Object.keys(changes).length) await audit('update', 'machines', id, { changes });
