@@ -205,7 +205,8 @@ test('back goes back: history numbers, scroll, view state, tabs replace the entr
   const nav = read('js/nav-history.js'); const main = read('js/main.js');
   assert.match(nav, /scrollRestoration = 'manual'/); assert.match(nav, /history\.back\(\)/); assert.match(nav, /location\.replace/);
   assert.match(main, /navHistory\.arrive\(\)/); assert.match(main, /navHistory\.restoreScroll\(\)/); assert.match(main, /navHistory\.retargetBack/);
-  assert.match(read('js/pages/dashboard.js'), /ctx\.mem\.get\('filter'/); assert.match(read('js/pages/catalog.js'), /ctx\.mem\.get\('q'/);
+  assert.match(read('js/pages/dashboard.js'), /ctx\.mem \|\|/); assert.match(read('js/pages/catalog.js'), /ctx\.mem \|\|/);   // pages cope with an old main.js that gives no memory
+  assert.match(main, /reloadOnceIfStale\(e, e instanceof TypeError/);
 });
 
 test('preloading is idle-time, skipped on data saver and warms the manual from the machine page', () => {

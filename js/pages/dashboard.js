@@ -39,7 +39,8 @@ export async function render(ctx) {
   const link = (i) => { const mm = mById.get(i.machine_id); return mm ? '#/m/' + encodeURIComponent(mm.number) + '/besiktning/' + (i.inspection_id || i.id) : '#/'; };
   const live = boardOrder(board.filter(isLive)); const doneToday = boardOrder(board.filter((i) => i.status === 'done'));
 
-  let filter = ctx.mem.get('filter', 'alla'); let q = ctx.mem.get('q', '');      // kept when you open a machine and come back
+  const mem = ctx.mem || { get: (k, d) => d, set() {} };          // (an old main.js in a stale tab has none)
+  let filter = mem.get('filter', 'alla'); let q = mem.get('q', '');      // kept when you open a machine and come back
   const stateOf = (m) => (m.availability || { state: 'ledig' }).state;
   const stateClass = (s) => (s === 'ledig' ? 'ok' : s === 'service' ? 'service' : 'rental');
 
@@ -124,7 +125,7 @@ export async function render(ctx) {
         $('#showall', root).classList.toggle('hidden', filter === 'alla');
         $('#tiles', root).querySelectorAll('[data-k]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === filter)));
       };
-      $('#q', root).addEventListener('input', (e) => { q = e.target.value.trim(); ctx.mem.set('q', q); redraw(); });
+      $('#q', root).addEventListener('input', (e) => { q = e.target.value.trim(); mem.set('q', q); redraw(); });
       const guard = async (fn) => { try { await fn(); } catch (e) { toast(e.message, { error: true }); } finally { ctx.refresh(); } };
       const insp = (id) => board.find((i) => i.id === id);
       delegate(root, {
@@ -139,8 +140,8 @@ export async function render(ctx) {
           guard(() => finishInspection(ctx, { machine: mById.get(i.machine_id), id: i.id }));
         },
         'bd-svc': async (el) => { const i = insp(el.dataset.id); const mm = i && mById.get(i.machine_id); if (mm && await openStartService(ctx, { machine: mm, inspection: i })) ctx.refresh(); },
-        tile: (el) => { filter = el.dataset.k; ctx.mem.set('filter', filter); redraw(); $('#fleet', root).scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); },
-        showall: () => { filter = 'alla'; ctx.mem.set('filter', filter); redraw(); },
+        tile: (el) => { filter = el.dataset.k; mem.set('filter', filter); redraw(); $('#fleet', root).scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); },
+        showall: () => { filter = 'alla'; mem.set('filter', filter); redraw(); },
         export: () => {
           const cols = [{ label: 'Nummer', key: 'number' }, { label: 'Namn', key: 'name' }, { label: 'Modell', key: 'model_name' }, { label: 'Serienummer', key: 'serial' },
             { label: 'Ordernummer', key: 'order_number' }, { label: 'Status', get: (m) => (m.availability ? m.availability.state : '') }, { label: 'Dagar kvar', get: (m) => (m.availability ? m.availability.days_remaining : '') },

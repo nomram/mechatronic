@@ -42,6 +42,16 @@ function parseHash() {
 const isStaff = () => !!user && user.active && ['mechanic', 'admin'].includes(user.role);
 const isAdmin = () => !!user && user.active && user.role === 'admin';
 
+/** A tab opened before an update holds old code in memory; one automatic reload (at most one a minute) brings it up to date. */
+function reloadOnceIfStale(e, looksStale) {
+  if (!looksStale) return false;
+  let last = 0; try { last = Number(sessionStorage.getItem('mp_stale_reload') || 0); } catch { /* no storage */ }
+  if (Date.now() - last < 60000) return false;
+  try { sessionStorage.setItem('mp_stale_reload', String(Date.now())); } catch { /* no storage */ }
+  logger.warn('Gammal version i fliken - laddar om en gång:', e && e.message);
+  location.reload(); return true;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 async function route() {
   const token = ++navToken;
@@ -77,9 +87,7 @@ async function route() {
     logger.error('Sidan kunde inte laddas:', e);
     // A tab that was open while a new version was published still holds OLD modules in memory, and the page it now asks for is new: the two do
     // not fit ("does not provide an export named ..."). One automatic reload fixes it; if it happens again a button offers the same.
-    const stale = e instanceof SyntaxError || /does not provide an export|dynamically imported module|Importing a module script failed|error loading dynamically/i.test(String(e && e.message));
-    let reloaded = 0; try { reloaded = Number(sessionStorage.getItem('mp_stale_reload') || 0); } catch { /* no storage */ }
-    if (stale && Date.now() - reloaded > 60000) { try { sessionStorage.setItem('mp_stale_reload', String(Date.now())); } catch { /* no storage */ } location.reload(); return; }
+    if (reloadOnceIfStale(e, e instanceof SyntaxError || /does not provide an export|dynamically imported module|Importing a module script failed|error loading dynamically/i.test(String(e && e.message)))) return;
     app.innerHTML = '<div class="main"><div class="empty stack" style="align-items:center"><div>Sidan kunde inte laddas. Det kan bero på att appen just har uppdaterats.</div><button class="btn primary" id="reload-btn" type="button">Ladda om sidan</button></div></div>';
     const rb = document.getElementById('reload-btn'); if (rb) rb.addEventListener('click', () => location.reload());
     return;
@@ -88,6 +96,8 @@ async function route() {
   let out;
   try { out = await page.render(ctx); } catch (e) {
     logger.error('Fel när sidan skulle visas:', e);
+    // a TypeError / ReferenceError here is typically a tab that still runs the OLD main.js while the page file is the NEW one (it expects something the old one does not give it)
+    if (reloadOnceIfStale(e, e instanceof TypeError || e instanceof ReferenceError)) return;
     out = html`<div class="empty">${e && e.code === 'forbidden' ? 'Du har inte behörighet till den här sidan.' : 'Något gick fel när sidan skulle visas.'}</div>`;
   }
   if (token !== navToken) return;           // a newer navigation started while this one was loading

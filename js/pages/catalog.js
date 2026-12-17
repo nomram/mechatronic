@@ -7,7 +7,8 @@ import * as logger from '../logger.js';
 
 export async function render(ctx) {
   const { api } = ctx;
-  const q0 = ctx.query.q || ctx.mem.get('q', '');          // a search made before opening something is still there when you come back
+  const mem = ctx.mem || { get: (k, d) => d, set() {} };
+  const q0 = ctx.query.q || mem.get('q', '');          // a search made before opening something is still there when you come back
   const count = await api.products.count();
 
   const row = (p, i) => html`<div data-act="open" data-i="${i}" style="cursor:pointer"><div class="grow"><b>${p.part_number}</b> <span>${p.name_sv || p.name_en}</span>
@@ -39,7 +40,7 @@ export async function render(ctx) {
         const q = input.value.trim();
         try { show(q ? await api.products.search(q) : { exact: [], similar: [], didYouMean: '' }, q); } catch (e) { toast(e.message, { error: true }); }
       };
-      input.addEventListener('input', debounce(() => { ctx.mem.set('q', input.value); run(); }, 180));
+      input.addEventListener('input', debounce(() => { mem.set('q', input.value); run(); }, 180));
       run();
 
       delegate(root, {
