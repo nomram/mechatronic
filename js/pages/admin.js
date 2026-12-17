@@ -2,7 +2,7 @@
 // the database / Edge Functions too - an admin screen shown to a non-admin would still get "forbidden" from the server.
 import { html, delegate, $, formField } from '../util.js';
 import { icon, openDialog, confirmDialog, toast } from '../ui.js';
-import { fmtDate } from '../util.js';
+import { fmtDate, modelPhoto } from '../util.js';
 import { openManualUpload } from '../manual-upload.js';
 
 const TABS = [['', 'Användare'], ['modeller', 'Modeller'], ['verkstader', 'Verkstäder'], ['installningar', 'Inställningar'], ['ai', 'AI'], ['utskick', 'Utskick']];
@@ -104,7 +104,7 @@ async function modelsTab(ctx) {
   };
   return {
     html: html`<div class="stack"><div class="row"><div class="grow muted">Modellkoden ingår i maskinnumret (IC325-1, IC325-2 ...). Manuallänken visas för kunder på QR-sidan.</div><button class="btn primary" data-act="add">${icon('add', 18)} Ny modell</button></div>
-      <div class="card"><div class="list">${models.map((m) => html`<div><div class="grow"><b>${m.code}</b> ${m.name !== m.code ? m.name : ''}<div class="muted">${m.manufacturer || '-'} ${m.manual_url ? '· manual' : ''}</div></div><button class="btn" data-act="edit" data-c="${m.code}">Ändra</button></div>`)}</div></div></div>`,
+      <div class="card"><div class="list">${models.map((m) => html`<div>${modelPhoto(m.code) ? html`<img class="model-thumb" src="${modelPhoto(m.code)}" alt="" width="48" height="48">` : ''}<div class="grow"><b>${m.code}</b> ${m.name !== m.code ? m.name : ''}<div class="muted">${m.manufacturer || '-'} ${m.manual_url ? '· manual' : ''}</div></div><button class="btn" data-act="edit" data-c="${m.code}">Ändra</button></div>`)}</div></div></div>`,
     mount(root) { delegate(root, { add: () => dlg(null), edit: (el) => dlg(models.find((x) => x.code === el.dataset.c)) }); },
   };
 }

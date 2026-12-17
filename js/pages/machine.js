@@ -1,6 +1,6 @@
 // The machine page for logged-in staff: overview, availability, history, service due, inspections. Reached by scanning
 // the QR label (#/m/IC325-1) or from the list. Tabs are routes: #/m/<number>/<tab>[/<id>].
-import { html, raw, delegate, $, formField, labelUrl, fmtDate, fmtDateTime } from '../util.js';
+import { html, raw, delegate, $, formField, labelUrl, modelPhoto, fmtDate, fmtDateTime } from '../util.js';
 import { icon, openDialog, confirmDialog, toast } from '../ui.js';
 import { stateLabel, daysRemainingLabel } from '../../modules/availability.js';
 import { formatRange, isoToStockholm, stockholmToIso } from '../../modules/calendar-range.js';
@@ -26,6 +26,7 @@ export async function render(ctx) {
   const header = html`<div class="stack" style="gap:14px">
     <a class="back" href="#/maskiner">${icon('back', 16)} Maskiner</a>
     <div class="page-head machine-head">
+      ${modelPhoto(m.model_code) ? html`<img class="model-thumb" src="${modelPhoto(m.model_code)}" alt="${m.model_code}" width="72" height="72">` : ''}
       <div class="grow"><div class="sub">${m.model ? m.model.name : m.model_code}${m.model && m.model.manufacturer ? ' · ' + m.model.manufacturer : ''}</div><h1>${m.number}</h1>${m.name ? html`<div class="muted">${m.name}</div>` : ''}</div>
       ${m.archived_at ? html`<span class="badge danger">Arkiverad</span>` : ''}
       <span class="badge ${m.availability.state === 'ledig' ? 'ok' : m.availability.state === 'service' ? 'service' : 'rental'}"><span class="dot"></span>${stateLabel(m.availability)}${m.availability.days_remaining ? ' · ' + daysRemainingLabel(m.availability.days_remaining) : ''}</span></div>
