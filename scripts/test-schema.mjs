@@ -134,6 +134,23 @@ await ok('mechanic can write notes', async () => {
   await as('authenticated', M, `update public.machines set notes='Läcker lite' where id=$1`, [m1.id]);
   assert.equal((await as('authenticated', M2, `select notes from public.machines where id=$1`, [m1.id])).rows[0].notes, 'Läcker lite');
 });
+// notifications: a personal mail choice, and bookkeeping nobody but the Edge Function can touch
+await ok('a staff member saves their own mail choice and reads only their own', async () => {
+  await as('authenticated', M, `select public.set_my_notify(true)`);
+  assert.equal((await as('authenticated', M, `select email from public.notify_prefs`)).rows[0].email, true);
+  assert.equal((await as('authenticated', M2, `select email from public.notify_prefs`)).rows.length, 0);
+  await as('authenticated', M, `select public.set_my_notify(false)`);
+  assert.equal((await as('authenticated', M, `select email from public.notify_prefs`)).rows[0].email, false);
+});
+await denied('a pending user cannot save a notification choice', () => as('authenticated', P, `select public.set_my_notify(true)`), /staff only/);
+await denied('nobody can write notification choices directly', () => as('authenticated', M, `insert into public.notify_prefs (user_id, email) values ($1, true)`, [M]));
+await denied('the status bookkeeping is closed to the API roles', () => as('authenticated', A, `select * from public.machine_status_state`));
+await denied('the round counter is closed to the API roles', () => as('authenticated', A, `select public.claim_status_tick()`));
+await ok('only one round at a time: the second claim within 5 seconds is refused', async () => {
+  await db.query(`update public.status_tick set last_at = 'epoch'`);
+  assert.equal((await db.query(`select public.claim_status_tick() as g`)).rows[0].g, true);
+  assert.equal((await db.query(`select public.claim_status_tick() as g`)).rows[0].g, false);
+});
 await ok('mechanic can set where a machine is, and the database stamps it', async () => {
   await as('authenticated', M, `update public.machines set location_text='Lager Solna', lat=59.36, lng=18.0 where id=$1`, [m1.id]);
   const r = (await as('authenticated', M2, `select location_text, lat, lng, location_source, location_at from public.machines where id=$1`, [m1.id])).rows[0];

@@ -26,6 +26,11 @@ export function createSupabaseApi(cfg) {
   const sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, {
     auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storage: store, storageKey: 'mp_auth' },
   });
+  let nudgeTimer = null;
+  const nudge = () => {
+    clearTimeout(nudgeTimer);
+    nudgeTimer = setTimeout(() => { try { fetch(fnUrl('status-notify'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"action":"tick"}', keepalive: true }).catch(() => {}); } catch { /* the schedule catches up */ } }, 6000);
+  };
   const fnUrl = (name) => `${cfg.supabaseUrl.replace(/\/$/, '')}/functions/v1/${name}`;
   // an expired / revoked login anywhere surfaces once as an event the shell turns into 'log in again'
   const expired = (error) => !!error && (error.code === 'PGRST301' || error.status === 401 || /JWT (expired|invalid)|invalid claim|not authenticated/i.test(String(error.message || '')));
@@ -220,16 +225,17 @@ export function createSupabaseApi(cfg) {
       },
       async create(p) {
         const { data: s } = await sb.auth.getSession();
-        return unwrap(await sb.from('calendar_events').insert({ machine_id: p.machine_id, kind: p.kind, title: cleanText(p.title, { max: 120 }), note: cleanText(p.note, { max: 2000, multiline: true }), starts_at: p.starts_at, ends_at: p.ends_at, all_day: !!p.all_day, created_by: s.session.user.id }).select().single());
+        const made = unwrap(await sb.from('calendar_events').insert({ machine_id: p.machine_id, kind: p.kind, title: cleanText(p.title, { max: 120 }), note: cleanText(p.note, { max: 2000, multiline: true }), starts_at: p.starts_at, ends_at: p.ends_at, all_day: !!p.all_day, created_by: s.session.user.id }).select().single());
+        nudge(); return made;
       },
       async update(id, p) {
         const row = {};
         for (const k of ['kind', 'starts_at', 'ends_at', 'all_day']) if (k in p) row[k] = p[k];
         if ('title' in p) row.title = cleanText(p.title, { max: 120 });
         if ('note' in p) row.note = cleanText(p.note, { max: 2000, multiline: true });
-        unwrap(await sb.from('calendar_events').update(row).eq('id', id));
+        unwrap(await sb.from('calendar_events').update(row).eq('id', id)); nudge();
       },
-      async cancel(id) { unwrap(await sb.from('calendar_events').update({ cancelled_at: new Date().toISOString() }).eq('id', id)); },
+      async cancel(id) { unwrap(await sb.from('calendar_events').update({ cancelled_at: new Date().toISOString() }).eq('id', id)); nudge(); },
     },
 
     service: {
@@ -267,11 +273,11 @@ export function createSupabaseApi(cfg) {
         const names = await staffNames();
         return { ...i, started_by_name: names.get(i.started_by) || '', cancelled_by_name: names.get(i.cancelled_by) || '', items: items.map((x) => ({ ...x, done_by_name: names.get(x.done_by) || '', note_by_name: names.get(x.note_by) || '' })) };
       },
-      async setStatus(id, status) { unwrap(await sb.from('inspections').update({ status }).eq('id', id)); },
+      async setStatus(id, status) { unwrap(await sb.from('inspections').update({ status }).eq('id', id)); nudge(); },
       async cancel(id, reason) {
         const why = cleanText(reason, { max: 300 });
         if (!why) throw new ApiError('invalid', 'Skriv varför besiktningen avbryts.');
-        unwrap(await sb.from('inspections').update({ status: 'cancelled', cancel_reason: why }).eq('id', id));
+        unwrap(await sb.from('inspections').update({ status: 'cancelled', cancel_reason: why }).eq('id', id)); nudge();
       },
       async board() {
         const day = new Date(); day.setHours(0, 0, 0, 0);
@@ -290,7 +296,7 @@ export function createSupabaseApi(cfg) {
         const names = await staffNames();
         return items.map((x) => ({ id: x.id, inspection_id: x.inspection_id, machine_id: by.get(x.inspection_id).machine_id, label: x.label, note: x.note, by_name: names.get(x.note_by) || '', at: x.note_at, fault: x.done && x.result === 'fault' }));
       },
-      async start(machineId, templateId) { return unwrap(await sb.rpc('start_inspection', { p_machine: machineId, p_template: templateId })); },
+      async start(machineId, templateId) { const r = unwrap(await sb.rpc('start_inspection', { p_machine: machineId, p_template: templateId })); nudge(); return r; },
       async setItem(id, patch) {
         const row = {};
         if ('done' in patch) row.done = !!patch.done;
@@ -298,7 +304,7 @@ export function createSupabaseApi(cfg) {
         if ('note' in patch) row.note = cleanText(patch.note, { max: 1000, multiline: true });
         unwrap(await sb.from('inspection_items').update(row).eq('id', id));
       },
-      async complete(id) { unwrap(await sb.from('inspections').update({ status: 'done' }).eq('id', id)); },
+      async complete(id) { unwrap(await sb.from('inspections').update({ status: 'done' }).eq('id', id)); nudge(); },
     },
 
     parts: {
@@ -353,6 +359,9 @@ export function createSupabaseApi(cfg) {
       async list() { return (await invoke('admin-users', { action: 'list' })).users; },
       async invite(p) { return invoke('admin-users', { action: 'invite', ...p }); },
       async myPhone() { const { data } = await sb.from('staff_phones').select('phone,sms_optin').maybeSingle(); return data || null; },
+      // mail about machine status: the stored choice, or null when none is stored (administrators then get mail by default)
+      async myNotify() { const { data } = await sb.from('notify_prefs').select('email').maybeSingle(); return data || null; },
+      async setMyNotify(email) { unwrap(await sb.rpc('set_my_notify', { p_email: !!email })); },
       async setMyPhone(phone, optin) { unwrap(await sb.rpc('set_my_phone', { p_phone: phone || '', p_optin: !!optin })); },
       async setRole(id, role, active = true) { await invoke('admin-users', { action: 'set_role', user_id: id, role, active }); },
       async reset(id) { await invoke('admin-users', { action: 'reset', user_id: id }); return true; },
@@ -380,6 +389,7 @@ export function createSupabaseApi(cfg) {
       async broadcast(subject, text) { return invoke('fleet-mail', { action: 'broadcast', subject, text }); },
       async sms(phone, text) { return invoke('fleet-mail', { action: 'sms', phone, text }); },
       async smsMe() { return invoke('fleet-mail', { action: 'sms_me' }); },
+      async testNotifyMail() { return invoke('status-notify', { action: 'test_me' }); },
       async smsStaff(text) { return invoke('fleet-mail', { action: 'sms_staff', text }); },
     },
   };

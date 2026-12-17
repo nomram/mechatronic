@@ -1,0 +1,31 @@
+name: status-tick
+
+# Machine status notifications for the changes that happen WITHOUT anyone touching the app: a rental period that starts or ends.
+# (Changes made in the app trigger the same round themselves within seconds.) This asks the status-notify function to compare every machine
+# with the state it last told people about and send the difference. The call carries no secret and decides nothing: what is sent and to whom
+# is worked out by the function. GitHub runs scheduled workflows on a best-effort basis, so a round can come a few minutes late.
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: status-tick
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SUPABASE_URL: ${{ vars.SUPABASE_URL || 'https://ieokzyjyyxzvymtvuych.supabase.co' }}
+    steps:
+      - name: Ask for a round
+        run: |
+          code=$(curl -sS -m 60 --retry 2 --retry-all-errors --retry-delay 10 -o /tmp/body -w '%{http_code}' -X POST "${SUPABASE_URL%/}/functions/v1/status-notify" -H 'Content-Type: application/json' -d '{"action":"tick"}') || true
+          echo "HTTP $code: $(head -c 300 /tmp/body)"
+          case "$code" in 2*) exit 0 ;; *) exit 1 ;; esac

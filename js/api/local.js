@@ -531,6 +531,8 @@ export function createLocalApi() {
     users: {
       async list() { needAdmin(); return db.users.map(pub); },
       async myPhone() { needStaff(); return clone((db.phones || {})[me.id] || null); },
+      async myNotify() { needStaff(); return clone((db.notify || {})[me.id] || null); },
+      async setMyNotify(email) { needStaff(); db.notify = db.notify || {}; db.notify[me.id] = { email: !!email }; save(); },
       async setMyPhone(phone, optin) {
         needStaff(); const ph = String(phone || '').trim(); db.phones = db.phones || {};
         if (!ph) { delete db.phones[me.id]; return; }
@@ -573,6 +575,7 @@ export function createLocalApi() {
       async broadcast() { needStaff(); throw new ApiError('unknown', 'Mejl skickas inte i demoläge.'); },
       async sms() { needStaff(); throw new ApiError('unknown', 'SMS skickas inte i demoläge.'); },
       async smsMe() { needStaff(); throw new ApiError('unknown', 'SMS skickas inte i demoläge.'); },
+      async testNotifyMail() { needStaff(); throw new ApiError('unknown', 'Mejl skickas inte i demoläge.'); },
       async smsStaff() { needAdmin(); throw new ApiError('unknown', 'SMS skickas inte i demoläge.'); },
     },
 

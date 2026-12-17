@@ -250,3 +250,15 @@ test('new accounts: invited or confirmed users start as mechanics, never admins 
   assert.match(fn, /new\.invited_at is not null or new\.email_confirmed_at is not null then r := 'mechanic'/);
   assert.doesNotMatch(fn, /'admin'/);
 });
+
+test('notifications: preferences dialog, nudge after changes, function, schedule', () => {
+  const main = read('js/main.js'); const sup = read('js/api/supabase.js'); const fn = read('supabase/functions/status-notify/index.ts');
+  assert.match(main, /name="mail"/); assert.match(main, /setMyNotify/); assert.match(main, /data-act="mailtest"/); assert.match(main, /Notiser och mobilnummer/);
+  assert.equal((sup.match(/nudge\(\);/g) || []).length, 7);       // inspection: start, pause/resume, cancel, complete; calendar: create, update, cancel
+  assert.match(sup, /status-notify/);
+  for (const imp of fn.matchAll(/from '(\.\.\/_shared\/[^']+)'/g)) assert.ok(fs.existsSync(path.join(root, 'supabase/functions/status-notify', imp[1])), imp[1]);
+  assert.match(read('supabase/config.toml'), /\[functions\.status-notify\]\s+verify_jwt = false/);
+  assert.match(read('.github/workflows/status-tick.yml'), /cron: '\*\/10 \* \* \* \*'/);
+  assert.doesNotMatch(read('.github/workflows/status-tick.yml'), /secrets\./);                       // the schedule needs no secret
+  assert.match(fn, /claim_status_tick/); assert.match(fn, /First sight|first sight/i);                // one round at a time; the first look sends nothing
+});
