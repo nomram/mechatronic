@@ -1,0 +1,165 @@
+// Usability checks that need no browser: the UI source is scanned for dead buttons, unknown icons and links to nowhere, and the demo
+// backend (same interface as the real one) is driven through the flows a non-technical user relies on.
+//   Run: node --test scripts/tests/ux.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
+const uiFiles = ['js/main.js', 'js/ui.js', 'js/tour.js', 'js/machine-gallery.js', 'js/manual-upload.js', ...fs.readdirSync(path.join(root, 'js/pages')).map((f) => `js/pages/${f}`)];
+
+// --- static checks -------------------------------------------------------------------------------------------------------------
+test('every button with data-act has a handler in the same file', () => {
+  const missing = [];
+  for (const f of uiFiles) {
+    const src = read(f);
+    const acts = new Set([...src.matchAll(/data-act="([a-z0-9-]+)"/gi)].map((m) => m[1]));
+    for (const a of acts) {
+      if (a === 'close') continue;                                                          // handled by every dialog
+      const key = a.replace(/[-]/g, '\\-');
+      const handler = new RegExp(`(^|[\\s,{(])(${key}|'${key}'|"${key}")\\s*[:(]`, 'm');
+      const camel = a.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+      if (!handler.test(src) && !new RegExp(`(^|[\\s,{(])${camel}\\s*[:(]`, 'm').test(src)) missing.push(`${f}: data-act="${a}"`);
+    }
+  }
+  assert.deepEqual(missing, [], 'buttons without a handler:\n' + missing.join('\n'));
+});
+
+test('every icon used exists', () => {
+  const ui = read('js/ui.js');
+  const block = ui.slice(ui.indexOf('const P = {'), ui.indexOf('export const icon'));
+  const known = new Set([...block.matchAll(/^\s+([a-z0-9]+):/gm)].map((m) => m[1]));
+  const bad = [];
+  for (const f of uiFiles) for (const m of read(f).matchAll(/icon\('([a-z0-9]+)'/g)) if (!known.has(m[1])) bad.push(`${f}: ${m[1]}`);
+  assert.deepEqual(bad, []);
+});
+
+test('icon-only buttons have an accessible name', () => {
+  const bad = [];
+  for (const f of uiFiles) for (const m of read(f).matchAll(/<button[^>]*class="[^"]*icon-btn[^"]*"[^>]*>/g)) if (!/aria-label=|title=/.test(m[0])) bad.push(`${f}: ${m[0].slice(0, 80)}`);
+  assert.deepEqual(bad, []);
+});
+
+test('links point at routes that exist', () => {
+  const main = read('js/main.js');
+  const routes = new Set([...main.matchAll(/'([a-z]+)':\s*['"`]/g)].map((m) => m[1]));
+  const firstSegments = new Set(['', 'login', 'm', 'q', 'maskiner', 'kalender', 'katalog', 'skanna', 'assistent', 'loggar', 'admin', 'manual', 'anteckningar']);
+  const bad = [];
+  for (const f of uiFiles) for (const m of read(f).matchAll(/href="#\/([a-z]*)/g)) if (!firstSegments.has(m[1]) && !routes.has(m[1])) bad.push(`${f}: #/${m[1]}`);
+  assert.deepEqual(bad, []);
+});
+
+test('the offline shell lists every script the app imports', () => {
+  const sw = read('sw.js');
+  const missing = [];
+  for (const f of fs.readdirSync(path.join(root, 'js'))) if (f.endsWith('.js') && !sw.includes(`'js/${f}'`)) missing.push(`js/${f}`);
+  assert.deepEqual(missing, []);
+});
+
+test('forms that can lose work are guarded, and dialogs offer a way out', () => {
+  assert.match(read('js/pages/machine.js'), /id="mf"[^>]*data-warn/);
+  const ui = read('js/ui.js');
+  assert.match(ui, /Escape/);                                                                 // Esc closes dialogs and menus
+  assert.match(read('js/main.js'), /Escape[\s\S]{0,300}main a\.back/);                        // Esc = back
+});
+
+// --- the demo backend, as a user would use it ----------------------------------------------------------------------------------
+const store = new Map();
+globalThis.localStorage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
+globalThis.sessionStorage = { ...globalThis.localStorage, getItem: () => null, setItem() {}, removeItem() {} };
+globalThis.window = globalThis.window || globalThis;
+const { createLocalApi } = await import('../../js/api/local.js');
+const jpeg = (n = 1) => `data:image/jpeg;base64,/9j/${'A'.repeat(40 + n)}`;
+
+async function loggedIn(role = 'admin') {
+  store.clear();
+  const api = createLocalApi();
+  await api.auth.init();
+  await api.auth.login({ email: role === 'admin' ? 'admin@demo.local' : 'mekaniker@demo.local', password: 'demo', remember: false });
+  return api;
+}
+
+test('a picture that was removed by mistake can be put back (undo)', async () => {
+  const api = await loggedIn();
+  const m = (await api.machines.list({}))[0];
+  const before = (await api.machines.images(m.id)).length;
+  await api.machines.addImage(m.id, { photo: jpeg(1), thumb: jpeg(1) });
+  await api.machines.addImage(m.id, { photo: jpeg(2), thumb: jpeg(2) });
+  const list = await api.machines.images(m.id);
+  const gone = list[list.length - 1];
+  const full = await api.machines.image(gone.id);
+  await api.machines.removeImage(gone.id);
+  assert.equal((await api.machines.images(m.id)).length, before + 1);
+  await api.machines.addImage(m.id, { photo: full.photo, thumb: gone.thumb });               // what the Ångra button does
+  assert.equal((await api.machines.images(m.id)).length, before + 2);
+});
+
+test('at most five pictures, and a sixth is refused with a readable message', async () => {
+  const api = await loggedIn();
+  const m = (await api.machines.list({}))[0];
+  for (let i = (await api.machines.images(m.id)).length; i < 5; i++) await api.machines.addImage(m.id, { photo: jpeg(i), thumb: jpeg(i) });
+  await assert.rejects(() => api.machines.addImage(m.id, { photo: jpeg(9), thumb: jpeg(9) }), (e) => /\S/.test(e.message) && !/undefined|\[object/.test(e.message));
+});
+
+test('a mobile number: wrong ones are refused in Swedish, good ones saved and removable', async () => {
+  const api = await loggedIn('mechanic');
+  await assert.rejects(() => api.users.setMyPhone('abc', true), /telefonnummer/);
+  await api.users.setMyPhone('070-123 45 67', true);
+  assert.equal((await api.users.myPhone()).phone, '070-123 45 67');
+  await api.users.setMyPhone('', false);
+  assert.equal(await api.users.myPhone(), null);
+});
+
+test('extra documents: only admins add them, staff see them, removing hides them', async () => {
+  const admin = await loggedIn('admin');
+  await admin.documents.set({ code: 'IC325-SPARE', model: 'IC325', title: 'Reservdelslista', key: 'A'.repeat(43), path: 'manuals/IC325-SPARE', isPublic: false, position: 1 });
+  assert.equal((await admin.documents.list('IC325')).length, 1);
+  await assert.rejects(() => admin.documents.set({ code: 'IC325', model: 'IC325', title: 'x', key: 'A'.repeat(43), path: 'manuals/X' }), /modell/);
+  await assert.rejects(() => admin.documents.set({ code: 'IC325-NEW', model: 'IC325', title: 'x', path: 'manuals/IC325-NEW' }), /nyckel/i);
+  await admin.documents.archive('IC325-SPARE');
+  assert.equal((await admin.documents.list('IC325')).length, 0);
+  const mech = await loggedIn('mechanic');
+  await assert.rejects(() => mech.documents.set({ code: 'IC325-X', model: 'IC325', title: 'x', key: 'A'.repeat(43), path: 'manuals/IC325-X' }));
+});
+
+test('the public page never shows a private document', async () => {
+  const api = await loggedIn('admin');
+  await api.documents.set({ code: 'IC325-PRIV', model: 'IC325', title: 'Intern', key: 'A'.repeat(43), path: 'manuals/IC325-PRIV', isPublic: false, position: 1 });
+  await api.documents.set({ code: 'IC325-PUB', model: 'IC325', title: 'Öppen', key: 'A'.repeat(43), path: 'manuals/IC325-PUB', isPublic: true, position: 2 });
+  const m = (await api.machines.list({})).find((x) => x.model_code === 'IC325');
+  const detail = await api.machines.get(m.number);
+  const page = await api.public.machine(detail.public_token);
+  assert.deepEqual(page.documents, [{ code: 'IC325-PUB', title: 'Öppen' }]);
+});
+
+test('a booking can be made with the kind already chosen (Hyr ut / Service buttons)', async () => {
+  const api = await loggedIn('mechanic');
+  const m = (await api.machines.list({}))[0];
+  const start = new Date(Date.now() + 40 * 86400000); const end = new Date(start.getTime() + 2 * 86400000);
+  const ev = await api.events.create({ machine_id: m.id, kind: 'rental', title: 'Test', starts_at: start.toISOString(), ends_at: end.toISOString(), all_day: false });
+  assert.equal(ev.kind, 'rental');
+});
+
+// --- regressions found by clicking through the app on a phone ------------------------------------------------------------------
+test('every model that claims a photo has the file, and the site build ships the folder', () => {
+  const util = read('js/util.js');
+  const codes = [...util.match(/MODEL_PHOTOS = new Set\(\[([^\]]*)\]/)[1].matchAll(/'([A-Z0-9]+)'/g)].map((m) => m[1]);
+  assert.ok(codes.length >= 4);
+  for (const c of codes) assert.ok(fs.existsSync(path.join(root, 'img/models', `${c}.webp`)), `img/models/${c}.webp`);
+  assert.match(read('scripts/build-site.mjs'), /INCLUDE = \[[^\]]*'img'/);
+});
+
+test('phone layout: long buttons wrap, role dropdown and picture cross are big enough to use', () => {
+  const css = read('css/app.css');
+  assert.match(css, /\.btn\.big \{[^}]*white-space: normal/);                                   // "Maskin inkommen - starta besiktning" ran off the screen in large text
+  assert.match(css, /\.t select \{[^}]*min-width: 1\d\dpx/);                                    // the role dropdown was 27px wide
+  assert.match(css, /\.gal-x \{ width: 36px/);                                                  // touch size
+});
+
+test('large text is a whole-page zoom that is switched on at start-up', () => {
+  assert.match(read('css/app.css'), /html\[data-size="large"\] body \{ zoom/);
+  assert.match(read('js/main.js'), /applySize\(\);/);
+});

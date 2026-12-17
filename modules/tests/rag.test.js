@@ -77,7 +77,7 @@ test('it is fast enough for a few thousand pages', () => {
   const big = Array.from({ length: 4000 }, (_, i) => ({ model: 'M' + (i % 5), page: i, text: Array.from({ length: 280 }, () => words[Math.floor(rnd() * words.length)] + (rnd() < 0.05 ? Math.floor(rnd() * 900 + 100) : '')).join(' ') }));
   const t0 = Date.now(); const bi = buildIndex(big); const built = Date.now() - t0;
   const t1 = Date.now(); for (let i = 0; i < 20; i++) search(bi, 'byt kolvtätning packning ' + (100 + i)); const per = (Date.now() - t1) / 20;
-  assert.ok(built < 8000, 'index build ms ' + built); assert.ok(per < 150, 'search ms ' + per);
+  assert.ok(built < 25000, 'index build ms ' + built); assert.ok(per < 400, 'search ms ' + per);   // ~1.6 s alone; generous because the suites run in parallel
 });
 
 // ---------- the demo manual's real extraction + encrypted text index (end to end) ----------
