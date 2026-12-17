@@ -362,7 +362,8 @@ function setDraft(key, text) {
   try { localStorage.setItem(DRAFTS, JSON.stringify(d)); } catch { /* storage blocked: the field still holds the text */ }
 }
 
-let lastNext = 0;       // the big button signs one point per press, however fast it is hammered
+let lastNext = 0;       // the big button / Enter signs one point per press, however fast it is hammered
+let selState = { insp: null, id: null };   // the selected point of the running inspection: survives the redraw that follows a signature
 
 async function inspectionView(ctx, m, id) {
   const { api } = ctx;
@@ -374,6 +375,9 @@ async function inspectionView(ctx, m, id) {
   const running = insp.status === 'open'; const paused = insp.status === 'paused'; const finished = insp.status === 'done'; const cancelled = insp.status === 'cancelled';
   const live = isLive(insp);
   const cur = running ? nextOpenIndex(insp.items) : null;
+  // the selected point (arrow keys move it; it starts at the first unsigned one)
+  const selIdx = running ? (() => { const i = selState.insp === insp.id ? insp.items.findIndex((x) => x.id === selState.id) : -1; return i >= 0 ? i : cur; })() : null;
+  const nextText = (i) => (i === null ? ['', ''] : [resultOf(insp.items[i]) ? 'Gå till nästa punkt' : i === cur ? 'OK på nästa punkt' : 'OK på vald punkt', insp.items[i].label]);
   const drafts = allDrafts();
   const key = (itemId) => `${ctx.user.id}:${itemId}`;
   const me = ctx.user.display_name || ctx.user.email;
@@ -382,7 +386,7 @@ async function inspectionView(ctx, m, id) {
     const ed = itemEditable(insp, it); const mine = maySign(it, ctx.user); const r = resultOf(it);
     const draft = drafts[key(it.id)]; const unsaved = draft !== undefined && draft !== it.note;
     const otherAuthor = it.note && it.note_by_name && it.note_by !== it.done_by;
-    return html`<div class="cl-item ${r ? 'done r-' + r : ''} ${idx === cur ? 'current' : ''}">
+    return html`<div class="cl-item ${r ? 'done r-' + r : ''} ${idx === selIdx ? 'current' : ''}">
       <button class="circle" data-act="tog" data-id="${it.id}" aria-label="${it.done ? 'Ångra' : 'OK'}: ${it.label}" aria-pressed="${it.done}" ${ed && mine ? '' : 'disabled'}>${icon(r === 'fault' ? 'warn' : r === 'na' ? 'minus' : 'check', 22)}</button>
       <div class="grow"><div class="label">${it.label}</div>
         ${r ? html`<div class="sig">${RESULT_LABEL[r]} · ${it.done_by_name || 'Okänd'} · ${fmtDateTime(it.done_at)}${itemLocked(it) ? html` <span class="muted">${icon('lock', 12)} låst</span>` : ''}</div>` : ''}
@@ -412,8 +416,9 @@ async function inspectionView(ctx, m, id) {
       <div class="card">${insp.items.map(itemRow)}</div>
       ${parts.length ? html`<div class="card flat"><div class="row"><h3 class="grow">Delar för den här besiktningen</h3><button class="btn text" data-act="orders">Beställningslistan</button></div>
         <div class="list">${parts.map((r) => html`<div><div class="grow"><b>${r.qty} ×</b> ${r.part_number ? r.part_number + ' ' : ''}${r.name}<div class="muted" style="font-size:12px">${r.requested_by_name || ''} ${fmtDateTime(r.created_at)}</div></div><span class="badge ${r.status === 'received' ? 'ok' : ''}">${PARTS_STATUS[r.status]}</span></div>`)}</div></div>` : ''}
-      ${running ? html`<div class="row wrap">${cur === null ? '' : html`<button class="btn primary big next-btn" data-act="next"><span>OK på nästa punkt<small>${insp.items[cur].label}</small></span></button>`}
-        <button class="btn big ${cur === null ? 'primary' : ''}" data-act="finish" ${canFinish(insp.items) ? '' : 'disabled'}>Avsluta besiktningen</button></div>` : ''}
+      ${running ? html`<div class="cl-bar"><div class="row wrap">${selIdx === null ? '' : html`<button class="btn primary big next-btn" data-act="next"><span><span class="nb-t">${nextText(selIdx)[0]}</span><small class="nb-s">${nextText(selIdx)[1]}</small></span></button>`}
+        <button class="btn big ${cur === null ? 'primary' : ''}" data-act="finish" ${canFinish(insp.items) ? '' : 'disabled'}>Avsluta besiktningen</button></div>
+        <div class="muted small kbd-hint">Tangentbord: Enter = OK och nästa punkt · pil ned/höger = nästa · pil upp/vänster = föregående</div></div>` : ''}
       ${live ? html`<div><button class="btn text danger-text" data-act="cancel">Startad av misstag? Avbryt besiktningen</button></div>` : ''}
     </div>`,
     mount(root) {
@@ -450,6 +455,43 @@ async function inspectionView(ctx, m, id) {
         return saved;
       };
 
+      // the cursor: which point Enter / the big button acts on. Arrow keys move it without signing anything.
+      let cursor = selIdx;
+      const canSign = (it) => itemEditable(insp, it) && maySign(it, ctx.user) && !resultOf(it);
+      const after = (i) => { const n = nextOpenIndex(insp.items, i); return n === null || n === i ? Math.min(i + 1, insp.items.length - 1) : n; };
+      const setSel = (i, { focus = false } = {}) => {
+        if (i === null || i < 0 || i >= insp.items.length) return;
+        cursor = i; selState = { insp: insp.id, id: insp.items[i].id };
+        const rows = root.querySelectorAll('.cl-item'); rows.forEach((r, k) => r.classList.toggle('current', k === i));
+        const [t, l] = nextText(i); const bt = root.querySelector('.nb-t'); const bs = root.querySelector('.nb-s'); if (bt) bt.textContent = t; if (bs) bs.textContent = l;
+        const row = rows[i]; if (row) row.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+        if (focus) { const f = field(insp.items[i].id); if (f && !f.disabled) f.focus({ preventScroll: true }); }
+      };
+      // sign the point under the cursor as OK (unless it already has a result) and move on to the next one
+      const advance = async () => {
+        if (cursor === null || Date.now() - lastNext < 600) return;
+        lastNext = Date.now();
+        const it = insp.items[cursor]; const to = after(cursor);
+        if (canSign(it)) { selState = { insp: insp.id, id: insp.items[to].id }; await sign(it, 'ok'); } else setSel(to);
+      };
+      const onKey = (e) => {
+        if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || cursor === null || document.querySelector('dialog[open], .ctx-menu')) return;
+        const t = e.target; const inNote = t && t.matches && t.matches('input.note');
+        if (t && t.closest && t.closest('button, a, select, textarea, [contenteditable], input:not(.note)')) return;
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          if (inNote) {                                            // Enter in a note: keep the note, sign the point, go on
+            const i = insp.items.findIndex((x) => x.id === t.dataset.id); if (i < 0) return; cursor = i;
+            const note = t.value.trim();
+            if (note !== (insp.items[i].note || '')) saveNote(t.dataset.id, note).then(() => advance()); else advance();
+          } else advance();
+        } else if (e.key === 'ArrowDown' || (!inNote && e.key === 'ArrowRight')) { e.preventDefault(); setSel(Math.min(cursor + 1, insp.items.length - 1), { focus: inNote }); }
+        else if (e.key === 'ArrowUp' || (!inNote && e.key === 'ArrowLeft')) { e.preventDefault(); setSel(Math.max(cursor - 1, 0), { focus: inNote }); }
+      };
+      if (running) document.addEventListener('keydown', onKey);
+      // clicking a point's text selects it too (so a tap and the keyboard agree)
+      root.addEventListener('click', (e) => { const row = e.target.closest('.cl-item'); if (!row || !running || e.target.closest('button, a, input')) return; setSel([...root.querySelectorAll('.cl-item')].indexOf(row)); });
+
       delegate(root, {
         tog: (el) => (el.getAttribute('aria-pressed') === 'true' ? guard(() => api.inspections.setItem(el.dataset.id, { done: false })) : sign(item(el), 'ok')),
         find: async (el) => {
@@ -458,11 +500,7 @@ async function inspectionView(ctx, m, id) {
           if (k === 'na') return sign(it, 'na');
           if (await reportFault(it)) ctx.refresh();
         },
-        next: () => {
-          if (cur === null || Date.now() - lastNext < 1500) return;
-          lastNext = Date.now();
-          sign(insp.items[cur], 'ok');
-        },
+        next: () => advance(),
         savenote: async (el) => saveNote(el.dataset.id, field(el.dataset.id).value),
         finish: () => guard(() => finishInspection(ctx, { machine: m, id: insp.id })),
         cancel: async () => { if (await cancelInspection(ctx, { machine: m, inspection: insp })) ctx.refresh(); },
@@ -481,6 +519,8 @@ async function inspectionView(ctx, m, id) {
       });
       root.addEventListener('input', (e) => { const f = e.target.closest('.note'); if (f) setDraft(key(f.dataset.id), f.value); });
       root.addEventListener('change', (e) => { const f = e.target.closest('.note'); if (f) saveNote(f.dataset.id, f.value); });
+      if (running && selState.insp === insp.id && selIdx !== null) { const row = root.querySelectorAll('.cl-item')[selIdx]; if (row) row.scrollIntoView({ block: 'nearest' }); }   // after a signature the redraw keeps the next point in view
+      return () => document.removeEventListener('keydown', onKey);
     },
   };
 }

@@ -222,3 +222,12 @@ test('the login wait animation respects reduced motion and the week view default
   const cal = read('js/pages/calendar.js');
   assert.match(cal, /H0 = fullDay \? 0 : 7/); assert.match(cal, /H1 = fullDay \? 24 : 19/);
 });
+
+test('the checklist: sticky next button, Enter signs and moves on, arrows move without signing', () => {
+  const m = read('js/pages/machine.js'); const css = read('css/app.css');
+  assert.match(css, /\.cl-bar \{ position: sticky; bottom: 12px/);
+  assert.match(css, /@media \(max-width: 860px\) \{ \.cl-bar \{ bottom: calc\(72px/);               // above the phone's bottom menu
+  assert.match(m, /e\.key === 'Enter'/); assert.match(m, /ArrowDown/); assert.match(m, /ArrowUp/); assert.match(m, /ArrowLeft/); assert.match(m, /ArrowRight/);
+  assert.match(m, /document\.removeEventListener\('keydown', onKey\)/);                           // no leaked listener when the page is left
+  assert.match(m, /input:not\(\.note\)/);                                                          // typing in other fields is never hijacked
+});
