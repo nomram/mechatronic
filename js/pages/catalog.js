@@ -6,6 +6,8 @@ import { html, delegate, $, debounce, esc } from '../util.js';
 import { icon, openDialog, toast, confirmDialog } from '../ui.js';
 import { mapProductRows } from '../../modules/product-import.js';
 import * as logger from '../logger.js';
+import { add as basketAdd, setQty as basketSetQty, remove as basketRemove, units as basketUnits, toOrderLines, clampQty, MAX_QTY, MAX_LINES } from '../../modules/basket.js';
+import { loadBasket, saveBasket } from '../basket.js';
 
 export async function render(ctx) {
   const { api } = ctx;
@@ -19,16 +21,18 @@ export async function render(ctx) {
   const stockText = (n) => (n === null || n === undefined ? '' : n > 0 ? `${n} i lager` : 'slut i lager');
   const thumb = (u) => (https(u) ? html`<img src="${u}" alt="" loading="lazy" decoding="async" style="width:48px;height:48px;object-fit:cover;border-radius:8px;flex:none;background:var(--surface-2,#eee)">` : '');
   const row = (p, i) => html`<div data-act="open" data-i="${i}" style="cursor:pointer">${thumb(p.image_thumb_url)}<div class="grow"><b>${p.part_number}</b> <span>${p.name_sv || p.name_en}</span>
-      <div class="muted">${[p.manufacturer, p.btk, p.name_sv && p.name_en && p.name_en !== p.name_sv ? p.name_en : '', p.alt_numbers, stockText(p.stock), p.location].filter(Boolean).join(' · ')}</div></div>${icon('next', 20)}</div>`;
+      <div class="muted">${[p.manufacturer, p.btk, p.name_sv && p.name_en && p.name_en !== p.name_sv ? p.name_en : '', p.alt_numbers, stockText(p.stock), p.location].filter(Boolean).join(' · ')}</div></div><button class="icon-btn" data-act="addb" data-i="${i}" aria-label="Lägg i korg" title="Lägg i korg">${icon('cart', 20)}</button>${icon('next', 20)}</div>`;
 
   return {
     title: 'Katalog',
     html: html`<div class="stack">
       <div class="row wrap"><h1 class="grow">Katalog</h1><span class="muted">${count} artiklar</span>
+        <button class="btn primary hidden" id="basketbtn" data-act="basket" type="button">${icon('cart', 18)} <span id="basketlabel">Korg</span></button>
         ${ctx.isAdmin ? html`<button class="btn" data-act="sync">${icon('upload', 18)} Hämta från lagret</button>` : ''}
         ${ctx.isAdmin ? html`<label class="btn" style="cursor:pointer">${icon('upload', 18)} Importera CSV<input id="csv" type="file" accept=".csv,text/csv" class="sr"></label>` : ''}</div>
       <div class="search" style="max-width:none;margin:0"><span class="ico">${icon('search')}</span>
         <input id="q" type="search" placeholder="Artikelnummer eller namn - t.ex. 714.842 eller kolvtätning" value="${q0}" autocomplete="off" autofocus></div>
+      <div class="muted small">Obs: antalet i lager kan vara felaktigt. Kontrollera på hyllan innan du lovar något.</div>
       <div id="filters" class="filters" aria-label="Filter och sortering"></div>
       <div id="syncbox" class="card stack hidden" role="status" aria-live="polite" style="gap:8px"></div>
       <div id="out" class="stack"></div>
@@ -99,6 +103,8 @@ export async function render(ctx) {
       run();
 
       delegate(root, {
+        addb: async (el) => { const p = shown[Number(el.dataset.i)]; if (p) await addToBasket(p); },
+        basket: () => openBasket(),
         dym: (el) => { input.value = el.dataset.q; run(); },
         more: async () => { try { await loadBrowse(true); } catch (e) { toast(e.message, { error: true }); } },
         clearf: () => { Object.assign(f, { mf: '', loc: '', stock: '', img: false, machine: '', sort: '' }); fbox.querySelectorAll('select').forEach((x) => { x.value = ''; }); const c = fbox.querySelector('[data-f="img"]'); if (c) c.checked = false; fbox.querySelector('[data-act="clearf"]').hidden = true; run(); },
@@ -141,6 +147,86 @@ export async function render(ctx) {
         },
       });
 
+      // ---- the basket: pick articles, say how many, change or remove them, send them to the warehouse
+      const uid = ctx.user && ctx.user.id;
+      let basket = loadBasket(uid);
+      const refreshBasketBtn = () => {
+        const b = root.querySelector('#basketbtn'); if (!b) return;
+        b.classList.toggle('hidden', basket.length === 0);
+        const l = root.querySelector('#basketlabel'); if (l) l.textContent = `Korg (${basket.length} ${basket.length === 1 ? 'rad' : 'rader'}, ${basketUnits(basket)} st)`;
+      };
+      refreshBasketBtn();
+      const nameOf2 = (p) => p.name_sv || p.name_en || p.name || '';
+      async function askQty(p) {
+        const have = (basket.find((x) => x.id === p.id) || {}).qty || 0;
+        return openDialog({
+          body: html`<h2>Lägg i korg</h2>
+            <div><b>${p.part_number}</b> ${nameOf2(p)}</div>
+            <div class="muted">${[p.manufacturer, p.btk, stockText(p.stock), p.location ? 'hylla ' + p.location : ''].filter(Boolean).join(' · ')}</div>
+            <div class="banner">Obs: antalet i lager kan vara felaktigt.</div>
+            <form class="stack" id="qf"><label class="field"><span>Hur många?</span>
+              <div class="row"><button type="button" class="btn" data-act="dec" aria-label="Minska">−</button><input name="qty" type="number" inputmode="numeric" min="1" max="${MAX_QTY}" value="1" style="width:96px;text-align:center" autofocus><button type="button" class="btn" data-act="inc" aria-label="Öka">+</button></div></label>
+              ${have ? html`<div class="muted">Redan i korgen: ${have} st. Antalet läggs till.</div>` : ''}
+              <div class="actions"><button type="button" class="btn text" data-act="close">Avbryt</button><button class="btn primary" type="submit">Lägg i korg</button></div></form>`,
+          on: {
+            dec: (el, e, c) => { const i = c.dlg.querySelector('[name=qty]'); i.value = clampQty(Number(i.value) - 1); },
+            inc: (el, e, c) => { const i = c.dlg.querySelector('[name=qty]'); i.value = clampQty(Number(i.value) + 1); },
+          },
+          onSubmit: (form, c) => { c.close(clampQty(form.elements.qty.value)); },
+        });
+      }
+      async function addToBasket(p) {
+        const qty = await askQty(p); if (!qty) return;
+        const r = basketAdd(basket, { id: p.id, part_number: p.part_number, name: nameOf2(p), manufacturer: p.manufacturer, btk: p.btk }, qty);
+        if (r.full) { toast(`Korgen är full (${MAX_LINES} rader). Skicka den eller ta bort något först.`, { error: true }); return; }
+        basket = r.list; saveBasket(uid, basket); refreshBasketBtn();
+        toast(`${qty} × ${p.part_number} ligger i korgen`);
+      }
+      async function openBasket() {
+        let sending = false; let note = '';
+        const view = () => html`<div class="row"><h2 class="grow">Korg</h2><button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div>
+          <div class="banner">Obs: antalet i lager kan vara felaktigt. Lagerpersonalen kontrollerar när de plockar.</div>
+          ${basket.length ? html`<div class="card flat"><div class="list">${basket.map((x) => html`<div style="align-items:center"><div class="grow"><b>${x.part_number}</b> ${x.name}
+              <div class="muted">${[x.manufacturer, x.btk].filter(Boolean).join(' · ')}</div></div>
+              <div class="row" style="gap:4px;flex:none"><button class="icon-btn" data-act="dec" data-id="${x.id}" aria-label="Minska antal">−</button>
+                <input type="number" data-qty="1" data-id="${x.id}" value="${x.qty}" min="1" max="${MAX_QTY}" inputmode="numeric" style="width:64px;text-align:center" aria-label="Antal ${x.part_number}">
+                <button class="icon-btn" data-act="inc" data-id="${x.id}" aria-label="Öka antal">+</button>
+                <button class="icon-btn" data-act="del" data-id="${x.id}" aria-label="Ta bort ${x.part_number} ur korgen">${icon('trash', 18)}</button></div></div>`)}</div></div>
+            <label class="field"><span>Meddelande till lagret (valfritt)</span><input id="bnote" maxlength="200" value="${note}" placeholder="t.ex. behövs till fredag"></label>`
+            : html`<div class="empty">Korgen är tom.</div>`}
+          <div class="actions"><button class="btn text" data-act="close">Till katalogen</button>${basket.length ? html`<button class="btn" data-act="clear">Töm korgen</button><button class="btn primary" data-act="send" ${sending ? 'disabled' : ''}>${icon('cart', 18)} ${sending ? 'Skickar…' : `Skicka till lagret (${basket.length})`}</button>` : ''}</div>
+          <p class="muted" style="margin:6px 0 0">Beställningen mejlas till lagret och du får ett SMS som bekräftar den (om ditt mobilnummer är sparat).</p>`;
+        const draw = (dlg) => { if (dlg.isConnected) dlg.querySelector('.dlg').innerHTML = view().__raw; };
+        const save = (dlg) => { saveBasket(uid, basket); refreshBasketBtn(); draw(dlg); };
+        await openDialog({
+          body: view(),
+          on: {
+            dec: (el, e, c) => { const x = basket.find((b) => b.id === el.dataset.id); if (x) { basket = basketSetQty(basket, x.id, x.qty - 1); save(c.dlg); } },
+            inc: (el, e, c) => { const x = basket.find((b) => b.id === el.dataset.id); if (x) { basket = basketSetQty(basket, x.id, x.qty + 1); save(c.dlg); } },
+            del: (el, e, c) => { basket = basketRemove(basket, el.dataset.id); save(c.dlg); },
+            clear: async (el, e, c) => { if (!(await confirmDialog({ title: 'Töm korgen?', text: 'Alla rader tas bort.', ok: 'Töm', danger: true }))) return; basket = []; save(c.dlg); },
+            send: async (el, e, c) => {
+              if (sending || !basket.length) return;
+              sending = true; draw(c.dlg);
+              try {
+                const r = await api.mail.orderParts(toOrderLines(basket), note);
+                basket = []; saveBasket(uid, basket); refreshBasketBtn(); sending = false; c.close();
+                toast(`Beställningen ${r.ref} är skickad till lagret${r.sms ? ' och en SMS-bekräftelse är på väg till dig' : ' (inget SMS: spara ditt mobilnummer för att få bekräftelse)'}.`, { ms: 6000 });
+                return;
+              } catch (err) { toast(err.message, { error: true }); }
+              sending = false; draw(c.dlg);
+            },
+          },
+          onOpen: (dlg) => {
+            dlg.addEventListener('input', (e) => { if (e.target && e.target.id === 'bnote') note = e.target.value; });
+            dlg.addEventListener('change', (e) => {
+              const t = e.target; if (!t || !t.dataset || !t.dataset.qty) return;
+              basket = basketSetQty(basket, t.dataset.id, t.value); save(dlg);
+            });
+          },
+        });
+      }
+
       // one article: photo(s), numbers (tap to search), kits, the same article under other numbers, numbers that look alike
       async function showArticle(id, fallback) {
         let d = null;
@@ -163,8 +249,9 @@ export async function render(ctx) {
             ${related.length ? html`<div><h3>Samma artikel</h3><div class="row wrap" style="margin-top:6px">${related.map((x, i) => mini(x, i, 'rel'))}</div></div>` : ''}
             ${kits.length ? html`<div><h3>Ingår i kit</h3><div class="row wrap" style="margin-top:6px">${kits.map((k) => html`<button class="chip" data-act="kit" data-id="${k.id}" data-name="${k.name}">${k.name}${k.kitnumber ? ' (' + k.kitnumber + ')' : ''} · ${k.quantity} st av ${k.size} delar</button>`)}</div></div>` : ''}
             ${similar.length ? html`<div><h3>Liknande nummer</h3><div class="row wrap" style="margin-top:6px">${similar.map((x, i) => mini(x, i, 'sim'))}</div></div>` : ''}
-            <div class="actions">${p.link ? html`<a class="btn" href="${p.link}" target="_blank" rel="noopener noreferrer">Öppna länk</a>` : ''}<button class="btn primary" data-act="copy">${icon('copy', 18)} Kopiera artikelnummer</button></div>`,
+            <div class="actions">${p.link ? html`<a class="btn" href="${p.link}" target="_blank" rel="noopener noreferrer">Öppna länk</a>` : ''}<button class="btn" data-act="copy">${icon('copy', 18)} Kopiera artikelnummer</button><button class="btn primary" data-act="tobasket">${icon('cart', 18)} Lägg i korg</button></div>`,
           on: {
+            tobasket: (el, e, c) => { next = { basket: true }; c.close(); },
             copy: async () => { try { await navigator.clipboard.writeText(p.part_number); toast('Kopierat'); } catch { toast(p.part_number); } },
             img: (el, e, c) => { const b = c.dlg.querySelector('#bigimg'); if (b && https(el.dataset.src)) b.src = el.dataset.src; },
             num: (el, e, c) => { next = { q: el.dataset.q }; c.close(); },
@@ -173,6 +260,7 @@ export async function render(ctx) {
           },
         });
         if (!next) return;
+        if (next.basket) { await addToBasket({ ...p, id: p.id || id }); return; }
         if (next.q) { input.value = next.q; mem.set('q', next.q); run(); window.scrollTo({ top: 0 }); }
         else if (next.id) await showArticle(next.id);
         else if (next.kit) await showKit(Number(next.kit), next.name, id);
