@@ -1,0 +1,17 @@
+{
+ "v": 1,
+ "name": "Jean Lutz DPV V4.05 (Häny), FR/EN",
+ "bytes": 3561474,
+ "blockSize": 65536,
+ "blocks": 55,
+ "fileId": "12b994be",
+ "sha256": "c6219c2e04ed2d4d91c7cf3efc0d4e79ce5c4727017bdb4e4a13ce984addee75",
+ "created": "2026-12-18T23:43:05.422Z",
+ "volumes": [
+  {
+   "file": "vol-001.bin",
+   "blocks": 55,
+   "bytes": 3562354
+  }
+ ]
+}

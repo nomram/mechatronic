@@ -1,0 +1,17 @@
+{
+ "v": 1,
+ "name": "ST-5 – Vågutrustning",
+ "bytes": 1285337,
+ "blockSize": 65536,
+ "blocks": 20,
+ "fileId": "ba6faf9e",
+ "sha256": "b13d9c153666a113dd7bd381d4f734609779dc0d07125aa315e4135505ab8eaf",
+ "created": "2026-12-18T23:43:02.281Z",
+ "volumes": [
+  {
+   "file": "vol-001.bin",
+   "blocks": 20,
+   "bytes": 1285657
+  }
+ ]
+}

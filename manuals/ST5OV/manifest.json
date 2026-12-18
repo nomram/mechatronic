@@ -1,0 +1,17 @@
+{
+ "v": 1,
+ "name": "ST-5 O – Elstyrning",
+ "bytes": 989436,
+ "blockSize": 65536,
+ "blocks": 16,
+ "fileId": "218dc5af",
+ "sha256": "86749f60b142e3a5f68062c068fbf78763ca1542893fb83c8e8161ba996636bd",
+ "created": "2026-12-18T23:43:09.833Z",
+ "volumes": [
+  {
+   "file": "vol-001.bin",
+   "blocks": 16,
+   "bytes": 989692
+  }
+ ]
+}
