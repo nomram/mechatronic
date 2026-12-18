@@ -2,6 +2,14 @@
 // what only an administrator gets - administrator improvements are one general line). Plain Swedish, short, no technical words.
 // To release: put a new entry FIRST with a new `id` (the date) - people who have not seen that id get the notice once.
 export const CHANGELOG = [
+  { id: '2026-12-19', title: 'Fler saker på samma maskin och finare bilder', items: [
+    'Du kan koppla flera saker till en maskin i samma veva: välj flera i listan och tryck Koppla.',
+    'Plusknappen för utrustning sitter nu under maskinens namn och beskrivning.',
+    'ST-5 VC Vågcell går bara att koppla till ST-5-maskiner.',
+    'Maskinkorten är rättade när en maskin har utrustning, och ST-5 visas hel med nya bilder från 3D-modellen.',
+    'Mörkt läge: bilderna ligger på mörk botten med en tunn vit kant.',
+    'Knappen på utrustningens sida heter nu "Hyr ut med …".',
+  ] },
   { id: '2026-12-18', title: 'Utrustning, meddelanden och en klokare assistent', items: [
     'Utrustning (dataloggare, flödesmätare och vågcell) visas under maskinerna och kan kopplas till en maskin med plusknappen vid maskinens bild. Sitter utrustningen redan på en annan maskin får du veta vilken och kan flytta den.',
     'Du kan hyra en maskin direkt från utrustningens sida: "Passar bra med" visar maskinerna den hör ihop med.',

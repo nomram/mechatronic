@@ -48,7 +48,7 @@ export async function render(ctx) {
   const card = (m) => {
     const a = m.availability || { state: 'ledig' };
     return html`<a class="card click fleet-card plain" href="#/m/${encodeURIComponent(m.number)}">
-      <div class="row" style="align-items:flex-start"><span class="fleet-pics">${modelPic(m.model_code, { cls: 'fleet-photo', size: 64 })}${equipmentOn(machines, m.id).map((g) => html`<span class="fleet-plus" aria-hidden="true">+</span>${modelPic(g.model_code, { cls: 'fleet-gear', size: 40 })}`)}</span><div class="grow"><div class="no">${m.number}</div><div class="muted">${m.name || m.model_name}</div></div>
+      <div class="row fleet-head${equipmentOn(machines, m.id).length ? ' geared' : ''}" style="align-items:flex-start"><span class="fleet-pics">${modelPic(m.model_code, { cls: 'fleet-photo', size: 64 })}${equipmentOn(machines, m.id).map((g) => html`<span class="fleet-plus" aria-hidden="true">+</span>${modelPic(g.model_code, { cls: 'fleet-gear', size: 40 })}`)}</span><div class="grow"><div class="no">${m.number}</div><div class="muted">${m.name || m.model_name}</div></div>
         <span class="badge ${stateClass(a.state)}"><span class="dot"></span>${stateLabel(a)}</span></div>
       ${a.state !== 'ledig' && a.days_remaining ? html`<div class="small">${daysRemainingLabel(a.days_remaining)}</div>` : ''}
       ${(() => { const on = equipmentOn(machines, m.id); const host = hostOf(machines, m); return on.length ? html`<div class="small equip-note">Utrustad med ${on.map((g) => g.model_name || g.model_code).join(' + ')}</div>` : host ? html`<div class="small equip-note">Sitter på ${host.number}</div>` : ''; })()}

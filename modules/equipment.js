@@ -4,6 +4,11 @@
 // A machine row carries `host_id`: for a piece of equipment, the machine it is on (null = free). A machine can have several pieces of
 // equipment, but not two of the same model. A piece of equipment is on one machine at a time.
 
+// Some equipment only fits some machines: the ST-5 VC weigh cell is for ST-5 machines only (same rule in connect_equipment).
+const ONLY_ON = { ST5VC: ['ST5OV'] };
+/** does this piece of equipment fit that machine? */
+export const fits = (equipment, host) => { const only = ONLY_ON[equipment && equipment.model_code]; return !only || only.includes(host && host.model_code); };
+
 const isGear = (m) => m && m.model_category === 'utrustning';
 const live = (m) => m && !m.archived_at;
 
@@ -28,6 +33,7 @@ export function planConnect(machines, equipmentId, hostId, replace = false) {
   if (!e || !h) return { ok: false, conflict: 'invalid', message: 'Maskinen finns inte.' };
   if (!isGear(e)) return { ok: false, conflict: 'invalid', message: 'Bara utrustning kan kopplas till en maskin.' };
   if (isGear(h)) return { ok: false, conflict: 'invalid', message: 'Utrustning kan inte kopplas till annan utrustning.' };
+  if (!fits(e, h)) return { ok: false, conflict: 'invalid', message: 'ST-5 VC vågcell passar bara på ST-5-maskiner.' };
   if (e.host_id === h.id) return { ok: true, unchanged: true, set: [], equipment: e.number, host: h.number };
   const cur = hostOf(machines, e);
   if (cur && !replace) return { ok: false, conflict: 'elsewhere', equipment: e.number, host_id: cur.id, host: cur.number, new_host: h.number };

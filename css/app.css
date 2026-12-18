@@ -1264,3 +1264,26 @@ html.is-m3dmax, html.is-m3dmax body{ overflow: hidden; }
 
 .whatsnew section h3 { margin: 6px 0 6px; font-size: 16px; }
 .whatsnew ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+
+/* a machine with equipment: the pictures get a row of their own so the number and the status keep their width */
+.fleet-head.geared { flex-wrap: wrap; }
+.fleet-head.geared .fleet-pics { flex: 1 0 100%; }
+.fleet-head .grow { min-width: 0; overflow-wrap: anywhere; }
+.fleet-head.geared .grow { min-width: 8ch; }
+.fleet-head { flex-wrap: wrap; }
+.fleet-head .grow { min-width: 12ch; }
+.fleet-head.geared .grow { min-width: 12ch; }
+.fleet-head .badge { margin-left: auto; }
+.machine-head .equip-plus { margin-top: 10px; }
+.pick-list .item.pick.sel { outline: 2px solid var(--primary); background: var(--primary-soft); }
+
+/* model pictures: the 3D stills are 4:3 with space around the object, so they fill a square frame (the flow meter looked small); in the dark theme
+   every picture sits on a dark ground with a thin white outline, like the favicon */
+/* never cut the object: the whole still is shown; only the flow meter, which is drawn small in its picture, is enlarged a little */
+.model-still[data-still="FMH"] img { transform: scale(1.3); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .model-thumb, :root:not([data-theme="light"]) .model-still { background: #161a22; box-shadow: 0 0 0 1.5px rgba(255,255,255,.88); border: 0; }
+  :root:not([data-theme="light"]) .model-thumb { filter: invert(1) hue-rotate(180deg) brightness(.95) contrast(1.05); }
+}
+:root[data-theme="dark"] .model-thumb, :root[data-theme="dark"] .model-still { background: #161a22; box-shadow: 0 0 0 1.5px rgba(255,255,255,.88); border: 0; }
+:root[data-theme="dark"] .model-thumb { filter: invert(1) hue-rotate(180deg) brightness(.95) contrast(1.05); }

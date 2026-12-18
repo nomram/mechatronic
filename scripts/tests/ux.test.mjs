@@ -405,6 +405,10 @@ test('demo equipment: connect to a machine, one machine at a time, ask before br
   const r = await api.machines.connectEquipment(dpv.id, ic2.id, { replace: true });
   assert.equal(r.ok, true); assert.equal(r.was, 'IC310-1');
   assert.equal((await by('DPV-H-1')).host_id, ic2.id); assert.equal((await by('FM-H-1')).host_id, ic1.id);   // the old pair is broken, the other pair stays
+  // the weigh cell fits ST-5 machines only; several things can sit on one machine
+  const [st5, vc] = [await by('ST5OV-1'), await by('ST5VC-1')];
+  await assert.rejects(() => api.machines.connectEquipment(vc.id, ic1.id), /passar bara på ST-5/);
+  assert.equal((await api.machines.connectEquipment(vc.id, st5.id)).ok, true);
   // only equipment goes on a machine, never the other way round
   await assert.rejects(() => api.machines.connectEquipment(ic1.id, ic2.id), /Bara utrustning/);
   await assert.rejects(() => api.machines.connectEquipment(dpv.id, fm.id), /annan utrustning/);

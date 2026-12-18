@@ -58,7 +58,7 @@ export function modelPic(v, { cls = '', size = 72, alt = '', wide = false } = {}
   const a2 = esc(alt);
   if (typeof p === 'string') return wide ? html`<img class="pub-photo model-photo" src="${p}" alt="${alt}" style="margin-bottom:12px">` : html`<img class="model-thumb ${cls}" src="${p}" alt="${alt}" width="${size}" height="${size}" loading="lazy">`;
   return wide ? raw(`<span class="model-still wide"><img class="pub-photo still-l" src="${p.l}" alt="${a2}"><img class="pub-photo still-d" src="${p.d}" alt=""></span>`)
-    : raw(`<span class="model-still ${esc(cls)}" style="width:${Number(size)}px;height:${Number(size)}px"><img class="still-l" src="${p.l}" alt="${a2}" width="${Number(size)}" height="${Number(size)}" loading="lazy"><img class="still-d" src="${p.d}" alt="" width="${Number(size)}" height="${Number(size)}" loading="lazy"></span>`);
+    : raw(`<span class="model-still ${esc(cls)}" data-still="${esc(norm(v))}" style="width:${Number(size)}px;height:${Number(size)}px"><img class="still-l" src="${p.l}" alt="${a2}" width="${Number(size)}" height="${Number(size)}" loading="lazy"><img class="still-d" src="${p.d}" alt="" width="${Number(size)}" height="${Number(size)}" loading="lazy"></span>`);
 }
 export const labelUrl = (token) => `${location.origin}${location.pathname}#/q/${encodeURIComponent(token)}`;
 /** 24 hex characters = 96 random bits, same shape as the database's machines.public_token */

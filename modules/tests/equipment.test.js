@@ -36,3 +36,11 @@ test('only equipment goes on a machine; unknown or archived things are refused',
   assert.equal(planConnect([ic1, dpv], 'd', 'zzz').conflict, 'invalid');
   assert.equal(planConnect([{ ...ic1, archived_at: 'x' }, dpv], 'd', 'a').conflict, 'invalid');
 });
+
+test('the ST-5 VC weigh cell only fits ST-5 machines; the rest goes on any machine', async () => {
+  const { fits } = await import('../equipment.js');
+  const st5 = mk('s', 'ST5OV-1', 'ST5OV', 'maskin'), vc = mk('v', 'ST5VC-1', 'ST5VC', 'utrustning');
+  assert.equal(fits(vc, st5), true); assert.equal(fits(vc, ic1), false); assert.equal(fits(dpv, ic1), true); assert.equal(fits(dpv, st5), true);
+  assert.equal(planConnect([st5, vc], 'v', 's').ok, true);
+  const no = planConnect([ic1, vc], 'v', 'a'); assert.deepEqual([no.ok, no.conflict], [false, 'invalid']); assert.match(no.message, /ST-5/);
+});

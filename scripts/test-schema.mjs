@@ -937,6 +937,11 @@ await ok('connect_equipment: staff only; equipment goes on a machine; asks befor
   await assert.rejects(() => call(M, ic1, ic2), /Bara utrustning/);
   await assert.rejects(() => call(M, dpv, fm), /annan utrustning/);
   await assert.rejects(() => as('authenticated', M, `update public.machines set host_id = $1 where id = $2`, [ic1, dpv]), /permission denied/);   // not directly
+  // the weigh cell is for ST-5 machines only
+  const [vc, st5] = [await id('ST5VC-1'), await id('ST5OV-1')];
+  await assert.rejects(() => call(M, vc, ic1), /passar bara på ST-5/);
+  assert.equal((await call(M, vc, st5)).ok, true);
+  await as('authenticated', M, `select public.disconnect_equipment($1)`, [vc]);
   await as('authenticated', M, `select public.disconnect_equipment($1)`, [dpv]);
   assert.equal((await db.query(`select host_id from public.machines where id = $1`, [dpv])).rows[0].host_id, null);
   const log = (await db.query(`select count(*) n from public.audit_log where entity = 'machines' and details::text like '%host_id%'`)).rows[0].n;

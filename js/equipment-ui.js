@@ -5,7 +5,7 @@
 // and asked whether to break that pair and make the new one. All the rules are in the database (connect_equipment) and modules/equipment.js.
 import { html, modelPic } from './util.js';
 import { icon, openDialog, toast } from './ui.js';
-import { gearList, hostOf } from '../modules/equipment.js';
+import { gearList, hostOf, fits } from '../modules/equipment.js';
 
 const stateText = (a) => ({ ledig: 'Ledig', uthyrd: 'Uthyrd', service: 'På service' }[(a || {}).state] || '');
 
@@ -14,9 +14,9 @@ export async function openConnectDialog({ api, machines, machine }) {
   const asHost = machine.model_category !== 'utrustning';
   const gear = machine.model_category === 'utrustning';
   const rows = asHost
-    ? gearList(machines).map(({ gear: g, host }) => ({ m: g, note: host ? `sitter på ${host.number}` : 'ledig att koppla', busy: !!host && host.id !== machine.id, here: !!host && host.id === machine.id }))
-    : machines.filter((x) => !x.archived_at && x.model_category !== 'utrustning').map((h) => ({ m: h, note: stateText(h.availability), busy: false, here: machine.host_id === h.id }));
-  let done = false;
+    ? gearList(machines).filter(({ gear: g }) => fits(g, machine)).map(({ gear: g, host }) => ({ m: g, note: host ? `sitter på ${host.number}` : 'ledig att koppla', busy: !!host && host.id !== machine.id, here: !!host && host.id === machine.id }))
+    : machines.filter((x) => !x.archived_at && x.model_category !== 'utrustning' && fits(machine, x)).map((h) => ({ m: h, note: stateText(h.availability), busy: false, here: machine.host_id === h.id }));
+  let done = false; const picked = new Set();
 
   const connect = async (equipment, host, replace) => {
     const r = await api.machines.connectEquipment(equipment.id, host.id, { replace });
@@ -46,16 +46,25 @@ export async function openConnectDialog({ api, machines, machine }) {
     wide: true,
     body: html`<div class="stack">
       <div class="row"><h2 class="grow">${icon('add', 22)} ${asHost ? `Koppla utrustning till ${machine.number}` : `Koppla ${machine.number} till en maskin`}</h2><button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div>
-      <p class="muted">${asHost ? 'Välj det som ska sitta på maskinen. Utrustning kan sitta på en maskin i taget.' : 'Välj maskinen den ska sitta på.'}</p>
-      <div class="list pick-list">${rows.length ? rows.map((r, i) => html`<button type="button" class="item pick ${r.here ? 'on' : ''}" data-act="pick" data-i="${i}">
+      <p class="muted">${asHost ? 'Välj en eller flera saker som ska sitta på maskinen. Varje sak kan sitta på en maskin i taget.' : 'Välj maskinen den ska sitta på.'}</p>
+      <div class="list pick-list">${rows.length ? rows.map((r, i) => html`<button type="button" class="item pick ${r.here ? 'on' : ''}" data-act="pick" data-i="${i}" aria-pressed="false">
           ${modelPic(r.m.model_code, { size: 44 })}<span class="grow"><b>${r.m.number}</b> <span class="muted">${r.m.name || r.m.model_name}</span><br><span class="muted small">${r.here ? 'sitter redan här' : r.note}</span></span>
-          ${r.busy ? html`<span class="badge service">sitter på annan maskin</span>` : ''}${r.here ? html`<span class="badge ok">kopplad</span>` : ''}</button>`) : html`<div class="empty">${asHost ? 'Det finns ingen utrustning inlagd än.' : 'Det finns inga maskiner.'}</div>`}</div></div>`,
+          ${r.busy ? html`<span class="badge service">sitter på annan maskin</span>` : ''}${r.here ? html`<span class="badge ok">kopplad</span>` : ''}</button>`) : html`<div class="empty">${asHost ? 'Det finns ingen utrustning som passar den här maskinen.' : 'Det finns inga maskiner.'}</div>`}</div>
+      ${asHost && rows.length ? html`<div class="row" style="justify-content:flex-end;gap:8px"><button type="button" class="btn" data-act="close">Avbryt</button><button type="button" class="btn primary" data-act="go" disabled>Koppla valda</button></div>` : ''}</div>`,
     on: {
       close: (el, e, c) => c.close(),
+      // on a machine: tick one or more, then connect them all; on a piece of equipment: the machine you pick is the one
       pick: async (el, e, c) => {
-        const r = rows[Number(el.dataset.i)]; if (!r || r.here) return;
-        const ok = asHost ? await ask(r.m, machine) : await ask(machine, r.m);
-        if (ok) { done = true; c.close(); }
+        const i = Number(el.dataset.i); const r = rows[i]; if (!r || r.here) return;
+        if (!asHost) { if (await ask(machine, r.m)) { done = true; c.close(); } return; }
+        const on = !picked.has(i); if (on) picked.add(i); else picked.delete(i);
+        el.classList.toggle('sel', on); el.setAttribute('aria-pressed', String(on));
+        const go = c.dlg.querySelector('[data-act=go]'); go.disabled = !picked.size; go.textContent = picked.size ? `Koppla ${picked.size} valda` : 'Koppla valda';
+      },
+      go: async (el, e, c) => {
+        el.disabled = true;
+        for (const i of [...picked].sort((a, b) => a - b)) { if (await ask(rows[i].m, machine)) done = true; }
+        if (done) c.close(); else el.disabled = !picked.size;
       },
     },
   });
