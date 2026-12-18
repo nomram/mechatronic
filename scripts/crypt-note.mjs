@@ -25,7 +25,7 @@ if (mode === 'encrypt') {
   const salt = crypto.randomBytes(16), iv = crypto.randomBytes(12);
   const c = crypto.createCipheriv('aes-256-gcm', key(pass, salt, ITER), iv);
   const data = Buffer.concat([c.update(fs.readFileSync(a, 'utf8'), 'utf8'), c.final()]);
-  const out = { about: 'Encrypted note (Maskinpark repo): an overview of the sibling project "Webware" for another Claude / developer. Read how_to_decrypt.', how_to_decrypt: HOW_TO,
+  const out = { about: 'Encrypted note (Maskinpark repo): a note for another Claude / developer (see the file name for the topic). Read how_to_decrypt.', how_to_decrypt: HOW_TO,
     format: 'mp-note-v1', cipher: 'AES-256-GCM', kdf: 'PBKDF2-HMAC-SHA256', iterations: ITER, salt: b64(salt), iv: b64(iv), tag: b64(c.getAuthTag()), data: b64(data) };
   fs.writeFileSync(b, JSON.stringify(out, null, 2) + '\n');
   console.log(`encrypted ${a} -> ${b} (${data.length} bytes)`);
