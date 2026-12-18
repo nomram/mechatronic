@@ -17,7 +17,9 @@ export const EXTRA_MODELS = [
     notes: 'Borrigg på larvband från Marini (vi är återförsäljare). 3D-modell finns på maskinsidan: vrid, flytta och gå runt i den, med hög kvalitet på begäran.', options: [] },
   { code: 'ST5OV', name: 'ST-5 OV', manufacturer: 'AHLM', category: 'maskin', units: 1,
     notes: 'Säcktömmare med transportskruv för dammfri hantering av torrbruk och pulver (AHLM), med omrörare (OV). Kapacitet 200-400 kg/min, behållare ca 2,5 ton torrpulver, skruvmotor 2,2 kW, vikt 450 kg, mått 1 980 x 3 050 x 1 450 mm. Tillval: vibrator (0,16 kW), flödesmätare för vatten. Kan hyras med eller utan vågcell.',
-    options: [{ kind: 'choice', label: 'Vågcell', choices: ['Med vågcell', 'Utan vågcell'], default: 'Med vågcell' }] },
+    options: [{ kind: 'choice', label: 'Vågcell', choices: ['Med vågcell', 'Utan vågcell'], default: 'Med vågcell' }, { kind: 'item', label: 'ST-5 VC vågcell', model: 'ST5VC' }] },
+  { code: 'ST5VC', name: 'ST-5 VC Vågcell', manufacturer: 'AHLM', category: 'utrustning', units: 1,
+    notes: 'Vågcell till ST-5 (AHLM): väger behållaren så att uttaget av torrbruk kan följas. Hyrs tillsammans med ST-5 OV (välj "Med ST-5 VC vågcell" när ST-5 bokas) eller på egen hand.', options: [] },
 ];
 
 /** the pumps' technical facts, written to a model's notes only while its notes are empty */

@@ -21,7 +21,7 @@ const countHolidaysPref = () => { try { return localStorage.getItem('mp_count_ho
  */
 const minute = (iso) => Math.floor(new Date(iso).getTime() / 60000);       // the form knows minutes, not seconds: a booking is only 'moved' when its minute changes
 
-export async function openEventDialog({ api, machines, event = null, machineId = '', range = null, kind = '' }) {
+export async function openEventDialog({ api, machines, event = null, machineId = '', range = null, kind = '', withItems = [] }) {
   let v;
   if (event) {
     const a = isoToStockholm(event.starts_at); const b = isoToStockholm(event.ends_at);
@@ -39,6 +39,7 @@ export async function openEventDialog({ api, machines, event = null, machineId =
   let saved = false;
   // what is booked together with this machine: the model's choices ("Med vågcell"), pieces of equipment it can be booked with (DPV-H ...), and anything else you add
   const pick = { choice: {}, items: new Set(), extras: [] };
+  if (!event) for (const c of withItems) pick.items.add(String(c).toUpperCase());          // started from a piece of equipment: it is ticked from the start
   const machineOf = (id) => machines.find((m) => m.id === id) || null;
 
   await openDialog({

@@ -36,7 +36,9 @@ export function openImageViewer({ items = [], index = 0, title = '' } = {}) {
     const $ = (s) => dlg.querySelector(s);
     const stage = $('#v-stage'), img = $('#v-img'), msg = $('#v-msg'), count = $('#v-count');
 
-    const bounds = () => ({ x: Math.max(0, (img.clientWidth * scale - stage.clientWidth) / 2), y: Math.max(0, (img.clientHeight * scale - stage.clientHeight) / 2) });
+    // the picture fills the stage box and is drawn "contain": its real on-screen size is the fitted size, which is what limits the panning
+    const fitted = () => { const w = img.naturalWidth || 1, h = img.naturalHeight || 1, k = Math.min(stage.clientWidth / w, stage.clientHeight / h); return { w: w * k, h: h * k }; };
+    const bounds = () => { const f = fitted(); return { x: Math.max(0, (f.w * scale - stage.clientWidth) / 2), y: Math.max(0, (f.h * scale - stage.clientHeight) / 2) }; };
     const apply = () => {
       const b = bounds(); tx = clamp(tx, -b.x, b.x); ty = clamp(ty, -b.y, b.y);
       if (scale === 1) { tx = 0; ty = 0; }

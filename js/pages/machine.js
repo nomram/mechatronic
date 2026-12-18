@@ -12,6 +12,7 @@ import { REQ_STATUS as PARTS_STATUS } from '../../modules/parts-order.js';
 import { activeService, endService, openStartService, openPartRequest, openOrderDialog, startInspection, finishInspection, cancelInspection } from '../inspection-actions.js';
 import { shareLinks } from '../../modules/contact-links.js';
 import { openEventDialog } from './event-dialog.js';
+import { optionsOf } from '../../modules/booking-extras.js';
 import { galleryPanel } from '../machine-gallery.js';
 import { model3dPanel } from '../model3d.js';
 import { warmManual } from '../prefetch.js';
@@ -60,13 +61,17 @@ async function overview(ctx, m) {
   const f = (k) => m[k] || '';
   // everything this page shows is asked at the same time (it used to be six waits in a row); the model's spare parts list, circuits ... are `docs`.
   // For mechanics only (the public QR page never loads these): notes from the running inspection and parts waiting to be ordered for this machine
-  const [users, gallery, docs, notes, wanted, running] = await Promise.all([
+  const [users, gallery, docs, notes, wanted, running, fleet] = await Promise.all([
     ctx.isAdmin ? api.users.list().catch(() => []) : [],
     galleryPanel(ctx, m),
     api.documents.list(m.model_code).catch(() => []),
     api.inspections.notes().then((l) => l.filter((n) => n.machine_id === m.id)).catch(() => []),
     api.parts.list({ status: ['requested', 'ordered'] }).then((l) => l.filter((p) => p.machine_id === m.id)).catch(() => []),
-    api.inspections.board().then((l) => l.filter((i) => i.machine_id === m.id && isLive(i))).catch(() => [])]);
+    api.inspections.board().then((l) => l.filter((i) => i.machine_id === m.id && isLive(i))).catch(() => []),
+    api.machines.list().catch(() => [])]);
+  // a piece of equipment (tillbehör) lists the machines it goes with - the ones whose model can be booked together with it - and can start a booking of such a machine with it ticked
+  const self = fleet.find((x) => x.id === m.id);
+  const partners = self && self.model_category === 'utrustning' ? fleet.filter((x) => x.model_category !== 'utrustning' && !x.archived_at && optionsOf({ options: x.model_options }).items.some((i) => i.model === m.model_code)) : [];
   const inspUrl = (id) => `#/m/${encodeURIComponent(m.number)}/besiktning/${id}`;
   const model3d = model3dPanel(m.model_code);                // a picture with a 3D button for models that have a 3D model; nothing is fetched until it is pressed
   return {
@@ -81,6 +86,9 @@ async function overview(ctx, m) {
         <button class="btn big" data-act="share">${icon('share', 20)} Dela</button>
         <a class="btn big" href="#/m/${encodeURIComponent(m.number)}/etikett">${icon('qr', 20)} QR-etikett</a>
       </div>
+      ${partners.length ? html`<section class="panel" id="fits"><div class="panel-head">${icon('machine', 20)}<h2>Passar bra med</h2><span class="count">${partners.length}</span><span class="grow"></span><span class="muted small">Hyr maskinen tillsammans med ${m.number}</span></div>
+        ${partners.map((p) => html`<div class="item"><a class="grow plain" href="#/m/${encodeURIComponent(p.number)}"><span class="title">${p.number}</span> <span class="muted">${p.name || p.model_name}</span> <span class="badge ${(p.availability || {}).state === 'ledig' ? 'ok' : (p.availability || {}).state === 'service' ? 'service' : 'rental'}"><span class="dot"></span>${stateLabel(p.availability || { state: 'ledig' })}</span></a>
+          <button class="btn sm primary" data-act="rentwith" data-id="${p.id}">${icon('basket', 16)} Hyr med ${m.number}</button></div>`)}</section>` : ''}
       ${running.length || notes.length || wanted.length ? html`<section class="panel"><div class="panel-head">${icon('wrench', 20)}<h2>Pågående arbete</h2><span class="grow"></span><span class="muted small">Syns bara för mekaniker</span></div>
         ${running.map((i) => html`<a class="item" href="${inspUrl(i.id)}">${icon('checklist', 20)}<span class="grow"><span class="title">${i.name}</span> <span class="badge ${i.status === 'paused' ? 'service' : ''}">${INSP_STATUS[i.status]}</span>${i.faults ? html` <span class="badge danger">${i.faults} fel</span>` : ''}<br><span class="muted small">Mottagen ${fmtDateTime(i.created_at)}${i.started_by_name ? ' av ' + i.started_by_name : ''} · ${i.done}/${i.total} signerade</span></span>${icon('next', 16)}</a>`)}
         ${notes.map((n) => html`<a class="item top" href="${inspUrl(n.inspection_id)}">${icon(n.fault ? 'warn' : 'note', 20)}<span class="grow"><div class="title">${n.fault ? html`<span class="badge danger">Fel</span> ` : ''}${n.note}</div><div class="muted small">${n.label}</div><div class="muted small">${n.by_name || ''} ${n.at ? fmtDateTime(n.at) : ''}</div></span></a>`)}
@@ -173,6 +181,7 @@ async function overview(ctx, m) {
         },
         book: async () => { const ms = await api.machines.list(); if (await openEventDialog({ api, machines: ms, machineId: m.id })) ctx.refresh(); },
         rent: async () => { const ms = await api.machines.list(); if (await openEventDialog({ api, machines: ms, machineId: m.id, kind: 'rental' })) ctx.refresh(); },
+        rentwith: async (el) => { const ms = await api.machines.list(); const p = ms.find((x) => x.id === el.dataset.id); if (p && await openEventDialog({ api, machines: ms, machineId: p.id, kind: 'rental', withItems: [m.model_code] })) ctx.refresh(); },
         svc: async () => { const ms = await api.machines.list(); if (await openEventDialog({ api, machines: ms, machineId: m.id, kind: 'service' })) ctx.refresh(); },
         share: async () => {
           const s = shareLinks({ number: m.number, url });

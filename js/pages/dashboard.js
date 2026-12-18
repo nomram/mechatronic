@@ -1,5 +1,6 @@
 // Maskiner: the fleet at a glance - filter by state, search, add a machine (admin).
-import { html, delegate, $, formField, downloadText, fmtDateTime } from '../util.js';
+import { html, raw, delegate, $, formField, downloadText, fmtDateTime } from '../util.js';
+import { isoArt } from '../../modules/iso-art.js';
 import { icon, openDialog, toast } from '../ui.js';
 import { stateLabel, daysRemainingLabel } from '../../modules/availability.js';
 import { nextMachineNumber, compactNumber } from '../../modules/machine-number.js';
@@ -47,7 +48,7 @@ export async function render(ctx) {
   const card = (m) => {
     const a = m.availability || { state: 'ledig' };
     return html`<a class="card click fleet-card plain" href="#/m/${encodeURIComponent(m.number)}">
-      <div class="row" style="align-items:flex-start"><div class="grow"><div class="no">${m.number}</div><div class="muted">${m.name || m.model_name}</div></div>
+      <div class="row" style="align-items:flex-start"><span class="fleet-art">${raw(isoArt(m.model_code, m.model_category, 88))}</span><div class="grow"><div class="no">${m.number}</div><div class="muted">${m.name || m.model_name}</div></div>
         <span class="badge ${stateClass(a.state)}"><span class="dot"></span>${stateLabel(a)}</span></div>
       ${a.state !== 'ledig' && a.days_remaining ? html`<div class="small">${daysRemainingLabel(a.days_remaining)}</div>` : ''}
       <div class="meta"><span class="grow">${m.model_name}${m.serial ? ` · ${m.serial}` : ''}</span>${(m.accessories || []).map((x) => html`<span class="badge">${x}</span>`)}</div>
@@ -58,7 +59,8 @@ export async function render(ctx) {
     const ql = q.toLowerCase();
     const rows = machines.filter((m) => (filter === 'alla' || stateOf(m) === filter)
       && (!ql || `${m.number} ${m.name} ${m.serial} ${m.order_number} ${m.model_name}`.toLowerCase().includes(ql) || (compactNumber(ql) && compactNumber(m.number).includes(compactNumber(ql)))));
-    return rows.length ? html`<div class="grid">${rows.map(card)}</div>` : html`<div class="empty">${machines.length ? 'Inga maskiner matchar.' : 'Inga maskiner än.'}${ctx.isAdmin && !machines.length ? html`<br>Lägg till den första med knappen <b>Ny maskin</b>.` : ''}</div>`;
+    const gear = rows.filter((m) => m.model_category === 'utrustning'), mach = rows.filter((m) => m.model_category !== 'utrustning');     // machines and their equipment (tillbehör) apart
+    return rows.length ? html`${mach.length ? html`<div class="grid">${mach.map(card)}</div>` : ''}${gear.length ? html`<h3 class="fleet-sub">Tillbehör och utrustning <span class="count">${gear.length}</span></h3><div class="grid">${gear.map(card)}</div>` : ''}` : html`<div class="empty">${machines.length ? 'Inga maskiner matchar.' : 'Inga maskiner än.'}${ctx.isAdmin && !machines.length ? html`<br>Lägg till den första med knappen <b>Ny maskin</b>.` : ''}</div>`;
   };
 
   const counts = { alla: machines.length, ledig: 0, uthyrd: 0, service: 0 };

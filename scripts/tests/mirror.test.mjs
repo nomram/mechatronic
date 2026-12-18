@@ -29,7 +29,7 @@ test('first sync copies the log and every table; a second sync is a no-op', asyn
   assert.ok(r1.auditNew >= 5); assert.equal(r1.auditTotal, r1.auditNew);
   const snap = (await dst.query('select table_name, count(*) n from mirror.snapshot group by 1')).rows;
   assert.ok(snap.find((x) => x.table_name === 'service_tasks' && Number(x.n) === 120));
-  assert.ok(snap.find((x) => x.table_name === 'machine_models' && Number(x.n) === 8));
+  assert.ok(snap.find((x) => x.table_name === 'machine_models' && Number(x.n) === 9));
   assert.equal(snap.length, 7);   // only tables that have rows: workshops, models, machines (the two pieces of equipment), documents, service tasks, templates, settings
   const r2 = await syncMirror(src, dst);
   assert.equal(r2.auditNew, 0);
