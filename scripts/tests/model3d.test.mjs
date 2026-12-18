@@ -108,3 +108,7 @@ test('the 3D viewer: only the page and the models it needs are allowed by the po
   assert.match(v, /BKM3/); assert.doesNotMatch(v, /document\.querySelectorAll\("\.m3d"\)/);      // nothing is picked up by itself: the page mounts it
   assert.doesNotMatch(v, /https?:\/\//);                        // the viewer itself talks to nobody
 });
+
+test('the models folder is part of the published site (the deploy only ships listed folders)', () => {
+  assert.match(read('scripts/build-site.mjs'), /export const INCLUDE = \[[^\]]*'models'/);
+});
