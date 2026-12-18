@@ -73,13 +73,19 @@ export async function render(ctx) {
         if (!box.classList.contains('hidden') && !slider.done()) return show('Dra reglaget först.');
         btn.disabled = true; btn.textContent = 'Loggar in…';
         const wait = loginWait(form.closest('.box') || form);
+        let arriving = false;                                         // true once the check mark has played: the app page replaces this one, so the form must NOT come back
         try {
           const u = await api.auth.login({ email: f.email.trim(), password: f.password, remember: f.remember, challenge, trace: slider.trace() });
           form.elements.password.value = '';
+          if (!u) { const e = new Error('Inloggningen gick igenom men din profil kunde inte läsas. Försök igen om en stund, eller kontakta en administratör.'); e.code = 'profile'; throw e; }
           armIdleLock(!f.remember); sessionStorage.removeItem('mp_idled');
           const back = sessionStorage.getItem('mp_return'); sessionStorage.removeItem('mp_return');
           try { sessionStorage.setItem('mp_welcome', '1'); } catch { /* the arrival animation is a courtesy */ }
           await wait.success(firstName(u));                       // the check mark and "welcome" while the first pages are fetched in the background
+          arriving = true;
+          // the box stays lifted away (no flash of the form with the typed e-mail) until the app has replaced this page; if that somehow does
+          // not happen within 10 s the form comes back, so nobody is left looking at an empty screen
+          setTimeout(() => { if (form.isConnected) { wait.stop(); btn.disabled = false; btn.textContent = 'Logga in'; show('Det tog för lång tid att öppna appen. Försök logga in igen.', 'warn'); } }, 10000);
           ctx.go(u.role === 'pending' ? '#/login' : (back && back.startsWith('#/') ? back : '#/'));
         } catch (err) {
           wait.stop();
@@ -88,7 +94,7 @@ export async function render(ctx) {
           else if (err.code === 'invalid') { show(err.message); if (err.needsSlider) needSlider(err.challenge); }
           else if (err.code === 'locked') show(`${err.message}${err.retryAfterSec ? ` (${Math.ceil(err.retryAfterSec / 60)} min)` : ''}`);
           else show(err.message || 'Inloggningen misslyckades.');
-        } finally { wait.stop(); btn.disabled = false; btn.textContent = 'Logga in'; }
+        } finally { if (!arriving) { wait.stop(); btn.disabled = false; btn.textContent = 'Logga in'; } }
       });
     },
   };

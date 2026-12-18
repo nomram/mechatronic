@@ -880,7 +880,7 @@ body:has(.cl-bar) .toasts { bottom: calc(150px + env(safe-area-inset-bottom)); }
 @media (prefers-reduced-motion: reduce) { .cmsg.pending { animation: none; } }
 
 /* ---------- theme switch: day / night pill (sun with clouds <-> moon with craters, rings and sparkles) ---------- */
-.theme-toggle { flex: none; position: relative; zoom: .85; width: 64px; height: 34px; padding: 0; border: 0; border-radius: 999px; background: none; cursor: pointer; margin: 0 4px; -webkit-tap-highlight-color: transparent; }
+.theme-toggle { flex: none; position: relative; zoom: .72; width: 64px; height: 34px; padding: 0; border: 0; border-radius: 999px; background: none; cursor: pointer; margin: 0 4px; -webkit-tap-highlight-color: transparent; }
 .theme-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
 .tt-track { position: absolute; inset: 0; border-radius: 999px; overflow: hidden; background: linear-gradient(180deg, #5eb2ff, #b9e1ff); box-shadow: inset 0 2px 4px rgba(5, 30, 70, .35), 0 0 0 1px rgba(5, 30, 70, .1); transition: background .7s ease, box-shadow .7s ease; }
 .theme-toggle[aria-checked="true"] .tt-track { background: linear-gradient(135deg, #070b22, #1f2f6b); box-shadow: inset 0 2px 5px rgba(0, 0, 0, .65), 0 0 0 1px rgba(255, 255, 255, .1); }
@@ -936,6 +936,10 @@ dialog > .incoming { position: sticky; top: 0; left: auto; transform: none; widt
 .icon-btn.on-duty { position: relative; } .icon-btn.on-duty::after { content: ''; position: absolute; right: 6px; top: 6px; width: 9px; height: 9px; border-radius: 50%; background: #22a35a; box-shadow: 0 0 0 2px var(--bg, #fff); }
 
 /* assistant: how much of today's free quota is left, and the model / thinking pickers */
+.filters { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; }
+.filters label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted, #667); min-width: 130px; flex: 1 1 130px; max-width: 220px; }
+.filters label.check { flex-direction: row; align-items: center; min-width: 0; flex: none; padding-bottom: 8px; }
+.filters select { font: inherit; font-size: 14px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line, #d0d5dd); background: var(--surface, #fff); color: var(--text, inherit); }
 .quota { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted, #667); margin-top: 2px; }
 .quota:empty { display: none; }
 .qbar { flex: 0 0 90px; height: 6px; border-radius: 3px; background: color-mix(in srgb, currentColor 18%, transparent); overflow: hidden; }

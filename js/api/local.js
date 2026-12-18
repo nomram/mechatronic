@@ -554,6 +554,19 @@ export function createLocalApi() {
         return { ...p, images: [], kits: [], related: same.slice(0, 12).map((x) => brief(x, 'samma nummer')), similar: alike.slice(0, 12).map((x) => brief(x)) };
       },
       async kit() { needStaff(); return []; },
+      async facets() {
+        needStaff(); const live = db.products.filter((p) => !p.archived_at); const tally = (f) => { const m = new Map(); for (const p of live) { const k = f(p); if (k) m.set(k, (m.get(k) || 0) + 1); } return [...m].map(([name, n]) => ({ name, n })); };
+        return { total: live.length, manufacturers: tally((p) => p.manufacturer).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name)), locations: tally((p) => (String(p.location || '').match(/^[A-Za-z]+/) || [''])[0].toUpperCase()).sort((a, b) => a.name.localeCompare(b.name)) };
+      },
+      async browse({ manufacturer = '', location = '', stock = '', image = false, text = '', sort = 'number', limit = 60, offset = 0 } = {}) {
+        needStaff(); const t = String(text || '').trim().toLowerCase();
+        let rows = db.products.filter((p) => !p.archived_at && (!manufacturer || p.manufacturer === manufacturer) && (!location || String(p.location || '').toUpperCase().startsWith(String(location).toUpperCase()))
+          && (!stock || (stock === 'in' ? (p.stock || 0) > 0 : (p.stock || 0) <= 0)) && (!image || p.image_thumb_url) && (!t || [p.part_number, p.name_sv, p.name_en, p.alt_numbers, p.comments, p.btk].join(' ').toLowerCase().includes(t)));
+        const nm = (p) => String(p.name_sv || p.name_en || '').toLowerCase();
+        const cmp = { name: (a, b) => nm(a).localeCompare(nm(b)), manufacturer: (a, b) => String(a.manufacturer).localeCompare(b.manufacturer), location: (a, b) => String(a.location || '').localeCompare(b.location || ''), stock: (a, b) => (b.stock ?? -1) - (a.stock ?? -1) }[sort];
+        rows = rows.slice().sort((a, b) => (cmp ? cmp(a, b) : 0) || String(a.part_number).toLowerCase().localeCompare(String(b.part_number).toLowerCase()));
+        return rows.slice(offset, offset + Math.min(Math.max(limit, 1), 200)).map((p) => ({ ...p, total: rows.length }));
+      },
       async syncWarehouse() { needAdmin(); throw new ApiError('invalid', 'Lagerappen kan bara hämtas från den riktiga databasen, inte i demoläge.'); },
       async count() { needStaff(); return db.products.length; },
       async import(rows) {

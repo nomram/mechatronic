@@ -361,3 +361,37 @@ grant select on public.products to service_role;
 -- where "Skicka till lagret" sends parts orders (set by an administrator in the app: Admin > Inställningar)
 insert into public.settings (key, value) values ('stock_email', '""') on conflict (key) do nothing;
 
+
+-- browse the catalogue without a search word: filter by manufacturer, shelf area, stock, photo and a word (a machine's name/number, say), and sort
+create or replace function public.product_facets() returns jsonb
+language sql stable security invoker set search_path = public, pg_temp as $$
+  select jsonb_build_object(
+    'total', (select count(*) from public.products where archived_at is null),
+    'manufacturers', coalesce((select jsonb_agg(jsonb_build_object('name', m, 'n', c) order by c desc, m)
+                                 from (select manufacturer m, count(*) c from public.products where archived_at is null and manufacturer <> '' group by 1) x), '[]'::jsonb),
+    'locations', coalesce((select jsonb_agg(jsonb_build_object('name', l, 'n', c) order by l)
+                             from (select upper(substring(location from '^[A-Za-z]+')) l, count(*) c from public.products
+                                    where archived_at is null and substring(coalesce(location, '') from '^[A-Za-z]+') is not null group by 1) y), '[]'::jsonb))
+$$;
+
+create or replace function public.browse_products(p_manufacturer text default '', p_location text default '', p_stock text default '', p_image boolean default false,
+                                                  p_text text default '', p_sort text default 'number', p_limit int default 60, p_offset int default 0)
+returns table (id uuid, manufacturer text, part_number text, name_sv text, name_en text, alt_numbers text, link text, btk text, image_thumb_url text, stock integer, location text, total bigint)
+language sql stable security invoker set search_path = public, extensions, pg_temp as $$
+  select p.id, p.manufacturer, p.part_number, p.name_sv, p.name_en, p.alt_numbers, p.link, p.btk, p.image_thumb_url, p.stock, p.location, count(*) over ()
+  from public.products p
+  where p.archived_at is null
+    and (coalesce(p_manufacturer, '') = '' or p.manufacturer = p_manufacturer)
+    and (coalesce(p_location, '') = '' or upper(coalesce(p.location, '')) like upper(left(p_location, 10)) || '%')
+    and (coalesce(p_stock, '') = '' or (p_stock = 'in' and coalesce(p.stock, 0) > 0) or (p_stock = 'out' and coalesce(p.stock, 0) <= 0))
+    and (not coalesce(p_image, false) or coalesce(p.image_thumb_url, '') <> '')
+    and (coalesce(trim(p_text), '') = '' or position(lower(trim(p_text)) in lower(p.part_number || ' ' || p.name_sv || ' ' || p.name_en || ' ' || p.alt_numbers || ' ' || p.comments || ' ' || p.btk)) > 0)
+  order by case when p_sort = 'name' then lower(coalesce(nullif(p.name_sv, ''), p.name_en)) end,
+           case when p_sort = 'manufacturer' then lower(p.manufacturer) end,
+           case when p_sort = 'location' then upper(coalesce(p.location, '')) end,
+           case when p_sort = 'stock' then p.stock end desc nulls last,
+           lower(p.part_number), p.id
+  limit least(greatest(coalesce(p_limit, 60), 1), 200) offset greatest(coalesce(p_offset, 0), 0)
+$$;
+revoke all on function public.product_facets(), public.browse_products(text, text, text, boolean, text, text, int, int) from public, anon;
+grant execute on function public.product_facets(), public.browse_products(text, text, text, boolean, text, text, int, int) to authenticated;

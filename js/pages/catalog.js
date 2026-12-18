@@ -2,7 +2,7 @@
 // Every article can show a photo, what is in stock and where it is, the other numbers it goes by (tap a number to search it), similar
 // numbers, the kits it is part of and what else is in a kit. Admins import the stock app's CSV here, or copy everything (photos and kits
 // too) from the warehouse app with one button; the database function does the writing.
-import { html, delegate, $, debounce } from '../util.js';
+import { html, delegate, $, debounce, esc } from '../util.js';
 import { icon, openDialog, toast, confirmDialog } from '../ui.js';
 import { mapProductRows } from '../../modules/product-import.js';
 import * as logger from '../logger.js';
@@ -29,6 +29,8 @@ export async function render(ctx) {
         ${ctx.isAdmin ? html`<label class="btn" style="cursor:pointer">${icon('upload', 18)} Importera CSV<input id="csv" type="file" accept=".csv,text/csv" class="sr"></label>` : ''}</div>
       <div class="search" style="max-width:none;margin:0"><span class="ico">${icon('search')}</span>
         <input id="q" type="search" placeholder="Artikelnummer eller namn - t.ex. 714.842 eller kolvtätning" value="${q0}" autocomplete="off" autofocus></div>
+      <div id="filters" class="filters" aria-label="Filter och sortering"></div>
+      <div id="syncbox" class="card stack hidden" role="status" aria-live="polite" style="gap:8px"></div>
       <div id="out" class="stack"></div>
     </div>`,
     mount(root) {
@@ -44,25 +46,98 @@ export async function render(ctx) {
           ${r.similar.length ? html`<div><h3>Liknande</h3><div class="card" style="margin-top:8px"><div class="list">${r.similar.map((p, i) => row(p, r.exact.length + i))}</div></div></div>` : ''}
           ${!hasAny ? html`<div class="empty">Inga artiklar matchar "${q}".</div>` : ''}`.__raw;
       };
+      // ---- filters and sorting: they narrow a search, and with no search word they browse the whole catalogue (60 at a time)
+      const f = { mf: '', loc: '', stock: '', img: false, machine: '', sort: '' };
+      const fbox = $('#filters', root);
+      let browsed = []; let browseTotal = 0;
+      const drawFilters = (facets, models) => {
+        const opt = (v, label, cur) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(label)}</option>`;
+        const mfs = (facets && facets.manufacturers) || []; const locs = (facets && facets.locations) || [];
+        fbox.innerHTML = `
+          <label><span>Tillverkare</span><select data-f="mf">${opt('', 'Alla', f.mf)}${mfs.map((m) => opt(m.name, `${m.name} (${m.n})`, f.mf)).join('')}</select></label>
+          <label><span>Maskin</span><select data-f="machine">${opt('', 'Alla', f.machine)}${(models || []).map((m) => opt(m.code, m.code + (m.name && m.name !== m.code ? ' - ' + m.name : ''), f.machine)).join('')}</select></label>
+          <label><span>Lagerplats</span><select data-f="loc">${opt('', 'Alla', f.loc)}${locs.map((l) => opt(l.name, `${l.name} (${l.n})`, f.loc)).join('')}</select></label>
+          <label><span>Lager</span><select data-f="stock">${opt('', 'Alla', f.stock)}${opt('in', 'I lager', f.stock)}${opt('out', 'Slut i lager', f.stock)}</select></label>
+          <label><span>Sortera</span><select data-f="sort">${opt('', 'Bäst träff / nummer', f.sort)}${opt('name', 'Namn', f.sort)}${opt('manufacturer', 'Tillverkare', f.sort)}${opt('location', 'Lagerplats', f.sort)}${opt('stock', 'Lagersaldo (mest först)', f.sort)}</select></label>
+          <label class="check"><input type="checkbox" data-f="img" ${f.img ? 'checked' : ''}> Bara med bild</label>
+          <button type="button" class="btn text" data-act="clearf" ${(f.mf || f.loc || f.stock || f.img || f.machine || f.sort) ? '' : 'hidden'}>Rensa filter</button>`;
+      };
+      drawFilters(null, null);
+      Promise.all([api.products.facets().catch(() => null), api.models.list().catch(() => [])]).then(([fa, ms]) => drawFilters(fa, ms));
+      fbox.addEventListener('change', (e) => {
+        const k = e.target && e.target.dataset && e.target.dataset.f; if (!k) return;
+        f[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+        const clear = fbox.querySelector('[data-act="clearf"]'); if (clear) clear.hidden = !(f.mf || f.loc || f.stock || f.img || f.machine || f.sort);
+        run();
+      });
+      const hay = (p) => [p.part_number, p.name_sv, p.name_en, p.alt_numbers, p.manufacturer, p.btk].join(' ').toLowerCase();
+      const pass = (p) => (!f.mf || p.manufacturer === f.mf) && (!f.loc || String(p.location || '').toUpperCase().startsWith(f.loc)) && (!f.stock || (f.stock === 'in' ? (p.stock || 0) > 0 : (p.stock || 0) <= 0))
+        && (!f.img || p.image_thumb_url) && (!f.machine || hay(p).includes(f.machine.toLowerCase()));
+      const nameOf = (p) => String(p.name_sv || p.name_en || '').toLowerCase();
+      const sorter = { name: (a, b) => nameOf(a).localeCompare(nameOf(b)), manufacturer: (a, b) => String(a.manufacturer).localeCompare(b.manufacturer), location: (a, b) => String(a.location || '').localeCompare(b.location || ''), stock: (a, b) => (b.stock ?? -1) - (a.stock ?? -1) };
+      const filtered = (r) => ({ ...r, exact: r.exact.filter(pass).sort(sorter[f.sort] || (() => 0)), similar: r.similar.filter(pass).sort(sorter[f.sort] || (() => 0)) });
+      const showBrowse = (q) => {
+        shown = browsed;
+        out.innerHTML = browsed.length ? html`<div><h3>${browseTotal} artiklar${(f.mf || f.loc || f.stock || f.img || f.machine) ? ' med de här filtren' : ''}</h3>
+            <div class="card" style="margin-top:8px"><div class="list">${browsed.map((p, i) => row(p, i))}</div></div>
+            ${browsed.length < browseTotal ? html`<div style="text-align:center;margin-top:10px"><button class="btn" data-act="more">Visa fler (${browsed.length} av ${browseTotal})</button></div>` : ''}</div>`.__raw
+          : html`<div class="empty">Inga artiklar matchar filtren.${f.machine ? html` Lagerappen har inget eget maskinfält, så "Maskin" söker efter ${f.machine} i artikelns nummer, namn och kommentar.` : ''}</div>`.__raw;
+      };
+      const loadBrowse = async (more) => {
+        const rows = await api.products.browse({ manufacturer: f.mf, location: f.loc, stock: f.stock, image: f.img, text: f.machine, sort: f.sort || 'number', limit: 60, offset: more ? browsed.length : 0 });
+        browsed = more ? browsed.concat(rows) : rows; browseTotal = rows.length ? Number(rows[0].total) : (more ? browseTotal : 0);
+        showBrowse();
+      };
       const run = async () => {
         const q = input.value.trim();
-        try { show(q ? await api.products.search(q) : { exact: [], similar: [], didYouMean: '' }, q); } catch (e) { toast(e.message, { error: true }); }
+        try {
+          if (!q) await loadBrowse(false);
+          else show(filtered(await api.products.search(q)), q);
+        } catch (e) { toast(e.message, { error: true }); }
       };
       input.addEventListener('input', debounce(() => { mem.set('q', input.value); run(); }, 180));
       run();
 
       delegate(root, {
         dym: (el) => { input.value = el.dataset.q; run(); },
+        more: async () => { try { await loadBrowse(true); } catch (e) { toast(e.message, { error: true }); } },
+        clearf: () => { Object.assign(f, { mf: '', loc: '', stock: '', img: false, machine: '', sort: '' }); fbox.querySelectorAll('select').forEach((x) => { x.value = ''; }); const c = fbox.querySelector('[data-f="img"]'); if (c) c.checked = false; fbox.querySelector('[data-act="clearf"]').hidden = true; run(); },
         open: async (el) => { const p = shown[Number(el.dataset.i)]; if (p) await showArticle(p.id, p); },
         sync: async () => {
           if (!(await confirmDialog({ title: 'Hämta artiklar från lagerappen?', text: 'Artiklar, bilder, lagersaldo och kit kopieras hit. Inget ändras i lagerappen.', ok: 'Hämta' }))) return;
-          toast('Hämtar från lagerappen - det kan ta en minut…');
+          const box = root.querySelector('#syncbox'); const btn = root.querySelector('[data-act="sync"]');
+          const show = (title, line, pct, kind) => {
+            box.classList.remove('hidden');
+            box.innerHTML = `<div class="row"><b class="grow">${esc(title)}</b>${kind ? '' : '<span class="muted small">Stäng inte sidan</span>'}</div>
+              ${pct === null ? '' : `<div class="qbar" style="flex:none;width:100%;height:8px"><i style="display:block;height:100%;width:${Math.max(2, Math.min(100, pct))}%;background:var(--primary)"></i></div>`}
+              <div class="${kind === 'err' ? 'banner err' : 'muted'}">${esc(line)}</div>`;
+          };
+          if (btn) btn.disabled = true;
+          const sum = { inserted: 0, updated: 0, kits: 0, images: 0 };
+          let step = 'Loggar in hos lagerappen';
           try {
-            const c = await api.products.syncWarehouse({ check: true });
-            const r = await api.products.syncWarehouse();
-            toast(`Klart: ${r.inserted} nya, ${r.updated} uppdaterade, ${r.kits} kit, ${r.images} bilder (av ${c.items} artiklar).`);
+            show('Hämtar från lagerappen', 'Loggar in hos lagerappen och räknar artiklar…', 3);
+            const c = await api.products.syncWarehouse({ stage: 'count' });
+            step = 'Hämtar artiklar';
+            let from = 0;
+            for (let guard = 0; guard < 400; guard++) {
+              const r = await api.products.syncWarehouse({ stage: 'items', from });
+              sum.inserted += r.inserted || 0; sum.updated += r.updated || 0; sum.images += r.images || 0;
+              from = r.next;
+              show('Hämtar från lagerappen', `Artiklar: ${Math.min(from, c.items)} av ${c.items} · ${sum.inserted} nya, ${sum.updated} uppdaterade, ${sum.images} bilder`, 5 + (c.items ? 85 * Math.min(from, c.items) / c.items : 85));
+              if (r.last) break;
+            }
+            step = 'Hämtar kit';
+            show('Hämtar från lagerappen', 'Hämtar kit och vad de innehåller…', 94);
+            const k = await api.products.syncWarehouse({ stage: 'kits' });
+            sum.kits = k.kits || 0;
+            show('Klart', `${sum.inserted} nya artiklar, ${sum.updated} uppdaterade, ${sum.images} bilder, ${sum.kits} kit (lagerappen har ${c.items} artiklar).`, 100, 'ok');
+            toast('Klart: artiklarna är hämtade.');
             run();
-          } catch (e) { toast(e.message, { error: true }); }
+          } catch (e) {
+            logger.error('Hämtning från lagerappen:', e);
+            show('Det gick inte att hämta', `Felade vid steget "${step}": ${e && e.message ? e.message : e}`, null, 'err');
+          } finally { if (btn) btn.disabled = false; }
         },
       });
 

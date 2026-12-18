@@ -346,13 +346,19 @@ export function createSupabaseApi(cfg) {
         return { exact, similar, didYouMean };
       },
       async detail(id) { return unwrap(await sb.rpc('product_detail', { p_id: id })); },
+      // browse without a search word: manufacturers and shelf areas with counts, then a filtered, sorted page (every row also carries the total)
+      async facets() { return unwrap(await sb.rpc('product_facets')); },
+      async browse({ manufacturer = '', location = '', stock = '', image = false, text = '', sort = 'number', limit = 60, offset = 0 } = {}) {
+        return unwrap(await sb.rpc('browse_products', { p_manufacturer: manufacturer, p_location: location, p_stock: stock, p_image: !!image, p_text: text, p_sort: sort, p_limit: limit, p_offset: offset })) || [];
+      },
       async kit(id) { return unwrap(await sb.rpc('kit_contents', { p_kit: id })) || []; },
       // copy items, photos and kits from the warehouse app (admin; the function holds that app's login)
-      async syncWarehouse({ check = false } = {}) {
-        const { data, error } = await sb.functions.invoke('webware-sync', { body: { check } });
+      // one step at a time: { stage: 'count' } | { stage: 'items', from } | { stage: 'kits' } (the page shows the progress between the steps)
+      async syncWarehouse(body = { stage: 'count' }) {
+        const { data, error } = await sb.functions.invoke('webware-sync', { body });
         if (error) {
           let j = {}; try { j = await error.context.json(); } catch { /* no body */ }
-          throw new ApiError(j.code || 'upstream', j.error || 'Det gick inte att nå lagerappen just nu.');
+          throw new ApiError(j.code || 'upstream', j.error || (error.context && error.context.status ? `Funktionen svarade ${error.context.status}. Är den utlagd (webware-sync) och är du inloggad som administratör?` : 'Det gick inte att nå funktionen webware-sync.'));
         }
         return data;
       },

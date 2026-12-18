@@ -440,6 +440,20 @@ await ok('warehouse sync: items with photos, stock and kits; related and similar
   assert.equal(again.updated, 3); assert.equal((await db.query(`select count(*) n from public.product_kits`)).rows[0].n, 1);       // running it again does not duplicate
 });
 await denied('a mechanic cannot run the warehouse sync', () => as('authenticated', M, `select public.import_webware('[]'::jsonb)`));
+await ok('browse: filter by manufacturer, shelf area, stock, photo and a word; sort; counts', async () => {
+  const f = (await as('authenticated', M, `select public.product_facets() as f`)).rows[0].f;
+  assert.ok(f.total >= 3); assert.ok(f.manufacturers.some((x) => x.name === 'HÄNY' && x.n >= 2), JSON.stringify(f.manufacturers)); assert.ok(f.locations.some((x) => x.name === 'A'), JSON.stringify(f.locations));
+  const b = async (...args) => (await as('authenticated', M, `select * from public.browse_products($1, $2, $3, $4, $5, $6)`, args)).rows;
+  assert.ok((await b('HÄNY', '', '', false, '', 'number')).every((x) => x.manufacturer === 'HÄNY'));
+  assert.deepEqual((await b('', 'a', '', false, '', 'number')).map((x) => x.part_number), ['714.850']);          // shelf area A (any case)
+  assert.deepEqual((await b('', '', 'in', false, '', 'number')).map((x) => x.part_number).sort(), ['714.850', 'X-5521']);
+  assert.ok((await b('', '', 'out', false, '', 'number')).every((x) => !x.stock));
+  assert.deepEqual((await b('', '', '', true, '', 'number')).map((x) => x.part_number), ['714.850']);           // only articles with a photo
+  assert.deepEqual((await b('', '', '', false, 'stuffing', 'number')).map((x) => x.part_number), ['X-5521']);  // a word in the name
+  const byStock = await b('', '', 'in', false, '', 'stock'); assert.equal(byStock[0].stock, 12);
+  const page = (await as('authenticated', M, `select * from public.browse_products('', '', '', false, '', 'number', 1, 1)`)).rows; assert.equal(page.length, 1); assert.ok(page[0].total >= 3);
+});
+await denied('anon cannot browse the catalogue', () => as('anon', '', `select * from public.browse_products()`));
 await denied('anon cannot read article details', () => as('anon', '', `select public.product_detail(gen_random_uuid())`));
 await denied('nobody reads the kit tables as anon', () => as('anon', '', `select * from public.product_kits`));
 await ok('search: exact part number however typed, similar, and "did you mean"', async () => {
