@@ -80,7 +80,8 @@ const load = () => {
   try { const raw = localStorage.getItem(KEY); if (raw) { const d = JSON.parse(raw); if (d && d.v === 2) { d.parts = d.parts || []; d.images = d.images || []; for (const m of d.machines) if (!m.public_token) m.public_token = newToken(); d.settings = { order_email: '', order_company: '', ...d.settings }; return d; } } } catch { /* corrupt or blocked: start fresh */ }
   return seed();
 };
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { /* storage full or blocked: keep working in memory */ } };
+let emergency = false;                                                  // opened from a backup file: nothing is ever stored
+const save = () => { if (emergency) return; try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { /* storage full or blocked: keep working in memory */ } };
 
 let me = null;
 const listeners = new Set();
@@ -124,17 +125,34 @@ const helpList = () => { helpSync(); return (db.help_requests = db.help_requests
 const dutyMap = () => { helpSync(); return (db.call_duty = db.call_duty || {}); };
 const anyoneOnDuty = () => Object.entries(dutyMap()).some(([uid, d]) => d.on && Date.now() - d.seen < DUTY_TTL && db.users.some((u) => u.id === uid && u.active && ['mechanic', 'admin'].includes(u.role)));
 
-export function createLocalApi() {
-  db = load();
+// Reads only. Every method that could change something is refused in emergency mode (the data is a copy; changes would be lost or mislead).
+const READ_ONLY = /^(list|get|search|detail|browse|facets|count|kit|byToken|history|status|quota|init|verify|user|onChange|machine|contact|helpAvailable|helpStatus|images|image|tasksAll|recordsAll|tasks|records|openAll|templates|itemsFor|board|notes|head|people|unread|orderInfo|myPhone|myNotify|duty|logout)$/;
+function readOnly(api) {
+  const refuse = () => { throw new ApiError('readonly', 'Nödläge: det går bara att läsa. Inget kan sparas förrän Supabase fungerar igen.'); };
+  const out = {};
+  for (const [k, v] of Object.entries(api)) {
+    if (v && typeof v === 'object') { out[k] = {}; for (const [n, f] of Object.entries(v)) out[k][n] = typeof f === 'function' && !READ_ONLY.test(n) ? async () => refuse() : f; } else out[k] = v;
+  }
+  // things the app asks in the background: answer quietly instead of showing an error every few seconds
+  if (out.audit) out.audit.clientEvent = async () => {};
+  if (out.calls) Object.assign(out.calls, { ping: async () => false, pending: async () => [], duty: async () => false });
+  if (out.public) out.public.helpAvailable = async () => false;
+  return out;
+}
+
+export function createLocalApi(opts = {}) {
+  emergency = !!opts.emergency;
+  db = emergency ? opts.data : load();
+  if (emergency) { me = pub(db.users.find((u) => u.id === opts.as && u.active)) || null; }
   // restore a remembered session
-  try {
+  else try {
     const id = localStorage.getItem(SESSION_KEY) || sessionStorage.getItem(SESSION_KEY);
     me = pub(db.users.find((u) => u.id === id && u.active)) || null;
   } catch { me = null; }
 
   const api = {
-    mode: 'local',
-    label: 'Demoläge: data sparas bara i den här webbläsaren och är inte säker.',
+    mode: emergency ? 'emergency' : 'local',
+    label: emergency ? 'NÖDLÄGE: du ser en säkerhetskopia' + (opts.at ? ' från ' + String(opts.at).slice(0, 16).replace('T', ' ') : '') + '. Det går bara att läsa.' : 'Demoläge: data sparas bara i den här webbläsaren och är inte säker.',
 
     auth: {
       async init() { return me; },
@@ -167,7 +185,7 @@ export function createLocalApi() {
         emit();
         return me;
       },
-      async logout() { me = null; try { localStorage.removeItem(SESSION_KEY); sessionStorage.removeItem(SESSION_KEY); } catch { /* nothing to clear */ } emit(); },
+      async logout() { me = null; if (emergency) { try { sessionStorage.removeItem('mp_emergency'); } catch { /* ignore */ } } try { localStorage.removeItem(SESSION_KEY); sessionStorage.removeItem(SESSION_KEY); } catch { /* nothing to clear */ } emit(); },
       async reset() { return true; },                                   // demo mode sends no mail
       async setPassword(pw) { needStaff(); const u = db.users.find((x) => x.id === me.id); if (String(pw).length < 8) throw new ApiError('invalid', 'Minst 8 tecken.'); u.password = pw; save(); },
     },
@@ -726,5 +744,5 @@ export function createLocalApi() {
     /** Demo only: wipes this browser's demo data and starts over. */
     async resetDemo() { db = seed(); save(); me = null; try { localStorage.removeItem(SESSION_KEY); sessionStorage.removeItem(SESSION_KEY); } catch { /* ignore */ } emit(); },
   };
-  return api;
+  return emergency ? readOnly(api) : api;
 }

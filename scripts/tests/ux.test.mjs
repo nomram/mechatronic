@@ -46,7 +46,7 @@ test('icon-only buttons have an accessible name', () => {
 test('links point at routes that exist', () => {
   const main = read('js/main.js');
   const routes = new Set([...main.matchAll(/'([a-z]+)':\s*['"`]/g)].map((m) => m[1]));
-  const firstSegments = new Set(['', 'login', 'm', 'q', 'maskiner', 'kalender', 'katalog', 'skanna', 'assistent', 'loggar', 'admin', 'manual', 'anteckningar', 'meddelanden']);
+  const firstSegments = new Set(['', 'login', 'nodlage', 'm', 'q', 'maskiner', 'kalender', 'katalog', 'skanna', 'assistent', 'loggar', 'admin', 'manual', 'anteckningar', 'meddelanden']);
   const bad = [];
   for (const f of uiFiles) for (const m of read(f).matchAll(/href="#\/([a-z]*)/g)) if (!firstSegments.has(m[1]) && !routes.has(m[1])) bad.push(`${f}: #/${m[1]}`);
   assert.deepEqual(bad, []);

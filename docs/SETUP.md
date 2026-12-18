@@ -118,6 +118,20 @@ Tell them, in person:
 4. GitHub **Settings > Secrets and variables > Actions > Secrets**: `SOURCE_DATABASE_URL` (from point 3) and `TARGET_DATABASE_URL` (from point 1).
 5. **Actions > mirror > Run workflow** and see that it turns green. Run **keepalive** and **anchor** once the same way.
 
+### Daily backup to a bucket at another provider (free)
+
+Every night (03:17 UTC) the job `backup` writes an **encrypted** copy of all data into a private bucket at a provider other than Supabase and GitHub. It goes to the **Nhost** Postgres (and, if you like, also to a bucket). Two files are kept and nothing else: **daily.bkp** (tonight's, replacing last night's) and **keep.bkp** (held 14 days, then replaced by the newest). The file is read back and opened before it is stored, downloaded again after the upload and compared, and a copy that is empty or less than half the size of the last good one is refused (the old files stay). A failed night opens a GitHub issue (an e-mail).
+
+1. **Nhost** (the same account as the mirror in section 7 can be used): create a project, copy its Postgres connection string into the secret `BACKUP_TARGET_DATABASE_URL`. The first run creates the table `backup.files`. *Optional second copy in a bucket:* **Backblaze B2** (10 GB free, no card needed): *Buckets > Create a Bucket*, **Private**, then *Application Keys > Add a New Application Key* limited to that bucket (read and write). Note the bucket's **S3 endpoint** (e.g. `https://s3.eu-central-003.backblazeb2.com`), the key id and the key. **Cloudflare R2** (10 GB free) works the same: endpoint `https://<account>.r2.cloudflarestorage.com`, region `auto`.
+2. Make the key: `node scripts/backup-key.mjs`. **Put it in the administrators' password manager** and in GitHub. Without it nobody can open the files, and we cannot recover it.
+3. GitHub **Settings > Secrets and variables > Actions > Secrets**: `BACKUP_KEY`, `BACKUP_TARGET_DATABASE_URL` and, only if you use a bucket, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_BUCKET`, `BACKUP_S3_KEY_ID`, `BACKUP_S3_SECRET` (and `BACKUP_S3_REGION` if the provider wants one). `SOURCE_DATABASE_URL` is the one the mirror already uses.
+4. Run `supabase/live-backup.sql` once (the read-only role may read a few more tables), then **Actions > backup > Run workflow**.
+5. **Try a restore now, not when you need it**: fetch `daily.bkp` (in Nhost: SQL editor, `select encode(data,'base64') from backup.files where name='daily.bkp'`, or from the bucket) and run `node scripts/restore.mjs --file daily.bkp --key <key> --info`.
+
+**Restore**: create a new Supabase project, apply `supabase/schema.sql`, then `TARGET_DATABASE_URL=<its connection string> node scripts/restore.mjs --file keep.bkp --key <key> --restore`. The backup holds the data, not the logins (Supabase Auth is not copied, and no passwords are stored anywhere in it): invite the users again.
+
+**If Supabase is down and you need the data now: Nödläge.** On the login page the link *Nödläge* opens the newest backup file in the browser (file + key), read only, so mechanics can still see machines, bookings, service history, parts and the catalogue. Only a person who holds the key can open it, nothing is saved, and the copy disappears when the tab is closed. It does not log anyone in to Supabase and it cannot change anything.
+
 ## 8. Later, when you like
 
 - Check the 120 service tasks against the manual pages and tap **Verifiera** on each (they are an unverified AI extract).

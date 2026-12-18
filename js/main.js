@@ -73,6 +73,7 @@ async function routeInner() {
   let page; let shell = 'staff';
   try {
     if (first === 'login') { page = await import('./pages/login.js'); shell = 'bare'; }
+    else if (first === 'nodlage') { page = await import('./pages/emergency.js'); shell = 'bare'; }
     else if (first === 'm' && parts[1]) {
       // by machine number: staff only. Customers never get here - their label holds a random token (#/q/<token>)
       if (!isStaff()) { sessionStorage.setItem('mp_return', location.hash); return go('#/login'); }
@@ -153,6 +154,7 @@ const NAV = [
 ];
 
 function demoBanner() {
+  if (api.mode === 'emergency') return html`<div class="banner err" role="status"><span>${api.label}</span> <button class="btn text" data-act="leave-emergency">Lämna nödläget</button></div>`;
   return api.mode === 'local'
     ? html`<div class="banner demo"><span>${api.label}</span> <button class="btn text" data-act="reset-demo">Återställ demodata</button></div>` : '';
 }
@@ -310,6 +312,7 @@ function wireGlobals() {
     theme: () => flipTheme(),
     usermenu: () => showUserMenu(),
     call: async () => { if (!isStaff()) return; const { openCallWindow } = await import('./call.js'); openCallWindow({ api, user }); },
+    'leave-emergency': () => { sessionStorage.removeItem('mp_emergency'); location.hash = '#/login'; location.reload(); },
     'reset-demo': async () => { await api.resetDemo(); toast('Demodata återställd'); user = null; go('#/'); },
   });
   document.addEventListener('click', (e) => { if (!e.target.closest('.search')) { const b = document.getElementById('gsuggest'); if (b) b.classList.add('hidden'); } });

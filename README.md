@@ -85,6 +85,8 @@ Each audit row stores `hash = sha256(previous hash + row text)`. Change, remove 
 - **Mirror** (second vendor): the nightly job refuses to copy if the mirror's newest row differs from the source – which catches even a *consistent* rewrite of the whole chain – and keeps its own append-only copy.
 - **Bitcoin anchor:** each day's head hash is timestamped (`anchors/*.ots`) and re-checked against the database every night. A rewrite cannot be back-dated past a Bitcoin block.
 
+**Backups:** a nightly encrypted copy goes to a bucket at another provider (daily + a 14-day copy, `.github/workflows/backup.yml`, setup in docs/SETUP.md). If Supabase is down, *Nödläge* on the login page opens that file read-only.
+
 **Incident** (a "TAMPERING DETECTED" issue appears): treat the primary as compromised, rotate the database password and API keys, restore from the mirror (see `mirror/mirror_schema.sql`), re-invite users, and keep the anchors as evidence.
 
 ## Development

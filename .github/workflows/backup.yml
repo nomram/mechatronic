@@ -1,0 +1,83 @@
+name: backup
+
+# A daily, encrypted copy of the database data, stored at ANOTHER provider: in the Nhost Postgres (BACKUP_TARGET_DATABASE_URL) and/or a bucket
+# (Backblaze B2, Cloudflare R2, any S3 service). Free tiers are enough: the file is a few MB. Two files are kept, nothing more:
+#   daily.bkp  tonight's copy; it REPLACES last night's
+#   keep.bkp   a copy that is held for 14 days and is then replaced by the newest
+# Before it is stored the file is read back and opened; after it is uploaded it is downloaded again and compared. A copy that is empty or much
+# smaller than the last good one is refused and the old files stay. A failed run opens a GitHub issue (an e-mail), which closes when a later run works.
+# Secrets (Settings > Secrets and variables > Actions > Secrets):
+#   SOURCE_DATABASE_URL  the same read-only pooler string the mirror uses (supabase/mirror_reader.sql)
+#   BACKUP_KEY           node scripts/backup-key.mjs  (also keep it in the administrators' password manager - without it the files cannot be opened)
+#   BACKUP_TARGET_DATABASE_URL  the Nhost project's Postgres connection string (table backup.files is created by the first run)
+#   Optional second destination, a bucket:
+#   BACKUP_S3_ENDPOINT   e.g. https://s3.eu-central-003.backblazeb2.com
+#   BACKUP_S3_BUCKET     the bucket's name (private)
+#   BACKUP_S3_KEY_ID / BACKUP_S3_SECRET   an access key limited to that bucket
+#   BACKUP_S3_REGION     optional, e.g. eu-central-003 (R2: auto)
+# See docs/SETUP.md > Backup.
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Replace the stored copy even if the new one is much smaller (only after you removed data on purpose)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Back up
+        env:
+          SOURCE_DATABASE_URL: ${{ secrets.SOURCE_DATABASE_URL }}
+          BACKUP_KEY: ${{ secrets.BACKUP_KEY }}
+          BACKUP_TARGET_DATABASE_URL: ${{ secrets.BACKUP_TARGET_DATABASE_URL }}
+          BACKUP_S3_ENDPOINT: ${{ secrets.BACKUP_S3_ENDPOINT }}
+          BACKUP_S3_BUCKET: ${{ secrets.BACKUP_S3_BUCKET }}
+          BACKUP_S3_KEY_ID: ${{ secrets.BACKUP_S3_KEY_ID }}
+          BACKUP_S3_SECRET: ${{ secrets.BACKUP_S3_SECRET }}
+          BACKUP_S3_REGION: ${{ secrets.BACKUP_S3_REGION }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          if [ -z "$BACKUP_S3_BUCKET" ] && [ -z "$BACKUP_TARGET_DATABASE_URL" ]; then echo "No destination secret is set (BACKUP_TARGET_DATABASE_URL or BACKUP_S3_*). See docs/SETUP.md > Backup."; exit 1; fi
+          if [ "$FORCE" = true ]; then node scripts/backup.mjs --force; else node scripts/backup.mjs; fi
+
+      - name: Open or update an issue when it fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Daily backup is failing"
+          body="The daily backup did not finish. The previous files at the destination are untouched. Open the run for details (it never prints keys or data)."$'\n\n'"Run: $RUN_URL"
+          n=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
+          if [ -n "$n" ]; then gh issue comment "$n" --body "$body"; else gh issue create --title "$title" --body "$body"; fi
+
+      - name: Close the issue when it works again
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          n=$(gh issue list --state open --search 'in:title "Daily backup is failing"' --json number --jq '.[0].number // empty')
+          if [ -n "$n" ]; then gh issue close "$n" --comment "The backup works again."; fi
