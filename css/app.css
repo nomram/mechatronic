@@ -910,3 +910,11 @@ body:has(.cl-bar) .toasts { bottom: calc(150px + env(safe-area-inset-bottom)); }
 /* the page fades between the two palettes instead of jumping */
 html.theme-fade, html.theme-fade body, html.theme-fade .topbar, html.theme-fade .nav, html.theme-fade .card, html.theme-fade .main { transition: background-color .45s ease, color .45s ease, border-color .45s ease; }
 @media (prefers-reduced-motion: reduce) { html.theme-fade, html.theme-fade * { transition: none !important; } }
+
+/* ---------- Samtal (video call window) ---------- */
+dialog.call-running { width: min(1040px, calc(100vw - 24px)); }
+.callstage { border-radius: var(--radius-m, 14px); overflow: hidden; background: #0b1020; }
+.callstage iframe { display: block; width: 100%; height: min(72vh, 680px); height: min(72dvh, 680px); border: 0; }
+.callsettings { border-top: 1px solid var(--border); padding-top: 10px; }
+.callsettings summary { cursor: pointer; color: var(--muted); font-weight: 550; min-height: 32px; display: flex; align-items: center; }
+@media (max-width: 640px) { .callstage iframe { height: 62vh; height: 62dvh; } }
