@@ -7,7 +7,7 @@ const idle = (fn) => (window.requestIdleCallback ? window.requestIdleCallback(fn
 const saveData = () => { const c = navigator.connection; return !!(c && (c.saveData || /(^|-)2g$/.test(c.effectiveType || ''))); };
 const once = new Set();
 
-const PAGES = ['dashboard', 'machine', 'calendar', 'catalog', 'scan', 'assistant', 'notes', 'manual', 'logs', 'admin'];
+const PAGES = ['dashboard', 'machine', 'calendar', 'catalog', 'scan', 'assistant', 'messages', 'notes', 'manual', 'logs', 'admin'];
 
 export function warmApp() {
   if (saveData() || once.has('app')) return; once.add('app');

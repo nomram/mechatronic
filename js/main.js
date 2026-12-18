@@ -23,7 +23,7 @@ window.__mp = { api };          // handy in the browser console while developing
 const app = document.getElementById('app');
 
 // route name -> page module (a fixed table: a URL can never choose which file gets imported)
-const PAGE_FILE = { maskiner: 'dashboard', kalender: 'calendar', katalog: 'catalog', skanna: 'scan', loggar: 'logs', assistent: 'assistant', anteckningar: 'notes', admin: 'admin' };
+const PAGE_FILE = { maskiner: 'dashboard', kalender: 'calendar', katalog: 'catalog', skanna: 'scan', loggar: 'logs', assistent: 'assistant', meddelanden: 'messages', anteckningar: 'notes', admin: 'admin' };
 const STAFF_ROUTES = new Set(Object.keys(PAGE_FILE));
 let user = null;
 let navToken = 0;
@@ -110,6 +110,7 @@ async function route() {
   const root = shell === 'bare' ? app : $('#page', app);
   if (shell !== 'bare') wireShell();
   if (shell !== 'bare') arriveAnimation();
+  if (shell !== 'bare') refreshMsgBadge();
   if (moved && shell !== 'bare' && root) root.classList.add('enter');
   if (out && typeof out.mount === 'function') { try { const c = out.mount(root, ctx); if (typeof c === 'function') currentCleanup = c; } catch (e) { logger.error('Fel i sidans funktioner:', e); } }
   if (shell !== 'bare') navHistory.retargetBack(root);
@@ -138,6 +139,7 @@ function topbar() {
     <a class="brand" href="#/">${logoMark(32)}<span class="name">${config.appName}</span></a>
     ${isStaff() ? html`<div class="search"><span class="ico">${icon('search')}</span>
       <input id="gsearch" type="search" placeholder="${matchMedia('(max-width: 520px)').matches ? 'Sök' : 'Sök maskin eller artikel'}" autocomplete="off" aria-label="Sök"><div id="gsuggest" class="suggest hidden"></div></div>` : html`<div class="grow"></div>`}
+    ${isStaff() ? html`<a class="icon-btn msg-btn" href="#/meddelanden" aria-label="Meddelanden" title="Meddelanden">${icon('chat', 22)}<span class="msg-badge hidden" id="msgbadge" aria-hidden="true"></span></a>` : ''}
     <button class="icon-btn" data-act="theme" title="Tema (system / ljust / mörkt)" aria-label="Byt tema">${icon('theme')}</button>
     ${user ? html`<button class="icon-btn" data-act="usermenu" aria-label="Konto" title="${user.display_name || user.email}">${icon('user')}</button>`
       : html`<a class="btn" href="#/login">Logga in</a>`}
@@ -242,6 +244,25 @@ function changePassword() {
     },
   });
 }
+
+// The unread count on the message icon: shown from the last known number at once, asked for again at most every 30 s (and right away when
+// something changes: a chat was read or new mail arrived, the tab got focus again).
+let unreadMsgs = 0; let unreadAt = 0;
+function showUnread() {
+  const b = document.getElementById('msgbadge'); if (!b) return;
+  b.textContent = unreadMsgs > 9 ? '9+' : String(unreadMsgs); b.classList.toggle('hidden', !unreadMsgs);
+  const a = b.closest('a'); if (a) a.setAttribute('aria-label', unreadMsgs ? `Meddelanden, ${unreadMsgs} olästa` : 'Meddelanden');
+}
+async function refreshMsgBadge(force = false) {
+  if (!isStaff()) return;
+  showUnread();
+  if (!force && Date.now() - unreadAt < 30000) return;
+  unreadAt = Date.now();
+  try { unreadMsgs = await api.messages.unread(); showUnread(); } catch { /* the number stays as it was */ }
+}
+window.addEventListener('mp:messages-changed', () => refreshMsgBadge(true));
+window.addEventListener('focus', () => refreshMsgBadge(true));
+setInterval(() => { if (document.visibilityState === 'visible') refreshMsgBadge(true); }, 60000);
 
 // Right after a login the app does not just appear: bar, menu and the first cards slide in one after another (css: body.welcome)
 function arriveAnimation() {

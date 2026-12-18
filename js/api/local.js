@@ -51,6 +51,11 @@ function seed() {
     mk('IC650712', 1, 'Demo-pump D', 'DEMO-0004'),
   ];
   const ev = (m, kind, fromD, toD, title) => ({ id: uid(), machine_id: m.id, kind, title, note: '', starts_at: iso(t + fromD * day), ends_at: iso(t + toD * day), all_day: false, created_by: users[1].id, created_at: iso(t), cancelled_at: null });
+  const msgs = [
+    { id: 1, sender_id: users[0].id, recipient_id: null, machine_id: null, body: 'Välkommen till Maskinpark! Skriv här när något gäller en maskin, så ser alla det.', created_at: iso(t - 2 * day) },
+    { id: 2, sender_id: users[1].id, recipient_id: users[0].id, machine_id: machines[0].id, body: 'Hej! IC325-1 är genomgången nu, hydrauloljan är fylld på.', created_at: iso(t - 3 * 3600000) },
+    { id: 3, sender_id: users[0].id, recipient_id: users[1].id, machine_id: null, body: 'Tack! Då kan den hyras ut i morgon.', created_at: iso(t - 2 * 3600000) },
+  ];
   const events = [ev(machines[0], 'rental', -3, 6.5, 'Hyra'), ev(machines[1], 'service', -1, 2, 'Service'), ev(machines[2], 'reserved', 10, 14, 'Bokad')];
   const products = [
     ['714.842', 'Kolvtätning 80 mm', 'Piston seal 80 mm'], ['714.900', 'O-ring 50x3', 'O-ring 50x3'], ['221.100', 'Hydraulolja HLP 46 (20 l)', 'Hydraulic oil HLP 46'],
@@ -58,7 +63,7 @@ function seed() {
     ['415.007', 'Ventilkula 38 mm', 'Valve ball 38 mm'], ['415.010', 'Ventilsäte', 'Valve seat'],
   ].map(([p, sv, en]) => ({ id: uid(), manufacturer: 'DEMO', part_number: p, btk: '', name_sv: sv, name_en: en, alt_numbers: '', comments: 'Demodata', link: '', archived_at: null }));
   return {
-    v: 2, manualKeys: { IC325: DEMO_MANUAL_KEY }, users, workshops: [{ id: W, name: 'Verkstad 1', created_at: iso(t), archived_at: null }], models, machines, events, tasks, records: [], templates,
+    v: 2, manualKeys: { IC325: DEMO_MANUAL_KEY }, messages: msgs, cursors: [], users, workshops: [{ id: W, name: 'Verkstad 1', created_at: iso(t), archived_at: null }], models, machines, events, tasks, records: [], templates,
     inspections: [], items: [], parts: [], images: [], products, audit: [], attempts: [], subs: [],
     settings: { contact_name: 'Demokontakt', contact_phone: '070-000 00 00', contact_email: 'kontakt@example.com', allowed_countries: ['SE', 'NO', 'DK', 'FI'], sms_gateways: [], order_email: '', order_company: '' },
   };
@@ -567,6 +572,37 @@ export function createLocalApi() {
         if ('allowed_countries' in patch) db.settings.allowed_countries = String(patch.allowed_countries).split(/[\s,;]+/).map((c) => c.toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c));
         if ('sms_gateways' in patch) db.settings.sms_gateways = String(patch.sms_gateways).split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 10);
         await audit('update', 'settings', null, { changes: Object.fromEntries(Object.keys(patch).map((k) => [k, { to: db.settings[k] }])) });
+      },
+    },
+
+    messages: {
+      // the demo version of the same thing: kept in this browser, one demo account at a time
+      async people() { needStaff(); return clone(db.users.filter((u) => u.active && ['mechanic', 'admin'].includes(u.role)).map((u) => ({ id: u.id, name: u.display_name || (u.role === 'admin' ? 'Administratör' : 'Mekaniker'), role: u.role }))); },
+      async list() {
+        needStaff();
+        const messages = (db.messages || []).filter((m) => m.sender_id === me.id || m.recipient_id === me.id || m.recipient_id === null);
+        return clone({ messages, cursors: (db.cursors || []).filter((c) => c.user_id === me.id || c.thread === me.id) });
+      },
+      async send(to, body, machineId) {
+        needStaff(); const b = String(body || '').trim();
+        if (b.length < 1 || b.length > 2000) throw new ApiError('invalid', 'Ett meddelande är 1 till 2000 tecken.');
+        if (!to && me.role !== 'admin') throw new ApiError('forbidden', 'Bara administratörer kan skriva till alla.');
+        if (to) { if (to === me.id) throw new ApiError('invalid', 'Du kan inte skriva till dig själv.'); if (!db.users.some((u) => u.id === to && u.active && ['mechanic', 'admin'].includes(u.role))) throw new ApiError('invalid', 'Den personen kan inte ta emot meddelanden.'); }
+        db.messages = db.messages || [];
+        const id = db.messages.reduce((n, m) => Math.max(n, m.id), 0) + 1;
+        db.messages.push({ id, sender_id: me.id, recipient_id: to || null, machine_id: machineId || null, body: b, created_at: new Date().toISOString() });
+        save(); return id;
+      },
+      async markRead(thread, upto) {
+        needStaff(); db.cursors = db.cursors || [];
+        const c = db.cursors.find((x) => x.user_id === me.id && x.thread === thread);
+        if (c) c.read_upto = Math.max(c.read_upto, upto); else db.cursors.push({ user_id: me.id, thread, read_upto: Math.max(0, upto) });
+        save();
+      },
+      async unread() {
+        needStaff();
+        return (db.messages || []).filter((m) => m.sender_id !== me.id && (m.recipient_id === null || m.recipient_id === me.id)
+          && m.id > ((db.cursors || []).find((c) => c.user_id === me.id && c.thread === (m.recipient_id === null ? 'all' : m.sender_id)) || { read_upto: 0 }).read_upto).length;
       },
     },
 

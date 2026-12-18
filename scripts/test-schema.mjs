@@ -151,6 +151,45 @@ await ok('only one round at a time: the second claim within 5 seconds is refused
   assert.equal((await db.query(`select public.claim_status_tick() as g`)).rows[0].g, true);
   assert.equal((await db.query(`select public.claim_status_tick() as g`)).rows[0].g, false);
 });
+// messages: private conversations, announcements only by administrators, "read" positions, no text in the audit log
+const M2id = M2; let dm1;
+await ok('a mechanic writes to a colleague; the colleague, and only the two of them, can read it', async () => {
+  dm1 = (await as('authenticated', M, `select public.send_message($1, 'Pumpen står vid port 2', null) as id`, [M2])).rows[0].id;
+  assert.equal((await as('authenticated', M2, `select body from public.messages where id = $1`, [dm1])).rows.length, 1);
+  assert.equal((await as('authenticated', M, `select body from public.messages where id = $1`, [dm1])).rows.length, 1);
+  assert.equal((await as('authenticated', A, `select body from public.messages where id = $1`, [dm1])).rows.length, 0);      // not even an administrator
+});
+await denied('a mechanic cannot write to everyone', () => as('authenticated', M, `select public.send_message(null, 'hej alla', null)`), /only administrators/);
+await ok('an administrator writes to everyone: every staff member sees it', async () => {
+  const id = (await as('authenticated', A, `select public.send_message(null, 'Mötet är flyttat till 9', null) as id`)).rows[0].id;
+  for (const u of [M, M2, A]) assert.equal((await as('authenticated', u, `select body from public.messages where id = $1`, [id])).rows.length, 1);
+});
+await denied('a pending user cannot write', () => as('authenticated', P, `select public.send_message($1, 'hej', null)`, [M]), /staff only/);
+await ok('a pending user sees no messages', async () => assert.equal((await as('authenticated', P, `select * from public.messages`)).rows.length, 0));
+await denied('nobody can insert a message directly', () => as('authenticated', M, `insert into public.messages (sender_id, recipient_id, body) values ($1, $2, 'x')`, [M, M2]));
+await denied('nobody can change a message', () => as('authenticated', M, `update public.messages set body = 'ändrat' where id = $1`, [dm1]));
+await denied('nobody can delete a message', () => as('authenticated', M, `delete from public.messages where id = $1`, [dm1]));
+await denied('you cannot write to yourself', () => as('authenticated', M, `select public.send_message($1, 'hej', null)`, [M]), /yourself/);
+await denied('an empty message is refused', () => as('authenticated', M, `select public.send_message($1, '   ', null)`, [M2]), /1 to 2000/);
+await denied('a message over 2000 characters is refused', () => as('authenticated', M, `select public.send_message($1, repeat('a', 2001), null)`, [M2]), /1 to 2000/);
+await denied('a message cannot go to someone who is not staff', () => as('authenticated', M, `select public.send_message($1, 'hej', null)`, [P]), /cannot receive/);
+await ok('unread counts and read positions: marking a chat read clears it, and the sender can see that it was read', async () => {
+  const unread = async (u) => (await as('authenticated', u, `select public.unread_messages() as n`)).rows[0].n;
+  assert.equal(await unread(M2), 2, 'M2 first');                                                              // the chat message and the announcement
+  assert.equal(await unread(M), 1, 'M');                                                               // only the announcement (own messages are never unread)
+  await as('authenticated', M2, `select public.mark_thread_read($1, $2)`, [M, dm1]);
+  assert.equal(await unread(M2), 1, 'M2 after read');
+  await as('authenticated', M2, `select public.mark_thread_read($1, 0)`, [M]);                  // a position never moves backwards
+  assert.equal(await unread(M2), 1, 'M2 after backwards');
+  assert.equal(Number((await as('authenticated', M, `select read_upto from public.message_cursors where user_id = $1 and thread = $2`, [M2, M])).rows[0].read_upto), Number(dm1), 'cursor');
+  assert.equal((await as('authenticated', A, `select read_upto from public.message_cursors where user_id = $1`, [M2])).rows.length, 0);
+});
+await denied('a bad thread name is refused', () => as('authenticated', M, `select public.mark_thread_read('whatever', 1)`), /violates|check/);
+await ok('the audit log says a message was sent, never what it said', async () => {
+  const r = await db.query(`select details::text d from public.audit_log where action = 'message.send' order by id desc limit 5`);
+  assert.ok(r.rows.length >= 2); assert.ok(r.rows.every((x) => !/Pumpen|Mötet|hej/.test(x.d)));
+});
+await denied('the mirror reader cannot read messages', async () => { const r = await as('mirror_reader', '', `select * from public.messages`); if (r.rows.length) throw new Error('permission denied: rows visible'); });
 await ok('mechanic can set where a machine is, and the database stamps it', async () => {
   await as('authenticated', M, `update public.machines set location_text='Lager Solna', lat=59.36, lng=18.0 where id=$1`, [m1.id]);
   const r = (await as('authenticated', M2, `select location_text, lat, lng, location_source, location_at from public.machines where id=$1`, [m1.id])).rows[0];

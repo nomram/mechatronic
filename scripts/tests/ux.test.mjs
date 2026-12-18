@@ -46,7 +46,7 @@ test('icon-only buttons have an accessible name', () => {
 test('links point at routes that exist', () => {
   const main = read('js/main.js');
   const routes = new Set([...main.matchAll(/'([a-z]+)':\s*['"`]/g)].map((m) => m[1]));
-  const firstSegments = new Set(['', 'login', 'm', 'q', 'maskiner', 'kalender', 'katalog', 'skanna', 'assistent', 'loggar', 'admin', 'manual', 'anteckningar']);
+  const firstSegments = new Set(['', 'login', 'm', 'q', 'maskiner', 'kalender', 'katalog', 'skanna', 'assistent', 'loggar', 'admin', 'manual', 'anteckningar', 'meddelanden']);
   const bad = [];
   for (const f of uiFiles) for (const m of read(f).matchAll(/href="#\/([a-z]*)/g)) if (!firstSegments.has(m[1]) && !routes.has(m[1])) bad.push(`${f}: #/${m[1]}`);
   assert.deepEqual(bad, []);
@@ -278,4 +278,14 @@ test('bookings: visible edit and remove, drag in the picker, holiday switches th
   assert.match(rp, /pointerdown/); assert.match(rp, /pointerup/); assert.match(rp, /justDragged/);
   assert.match(rp, /weekendFrom/); assert.match(rp, /rp-count/); assert.match(rp, /mp_count_holidays/);
   assert.match(mp, /lastStep\(selIdx\) \? 'ok' : 'primary'/); assert.match(css, /\.btn\.ok \{ background: var\(--ok\)/);
+});
+
+test('messages: page, badge in the header, API in both backends, offline shell, live SQL file', () => {
+  const m = read('js/main.js'); const p = read('js/pages/messages.js'); const sw = read('sw.js');
+  assert.match(m, /meddelanden: 'messages'/); assert.match(m, /id="msgbadge"/); assert.match(m, /mp:messages-changed/);
+  for (const f of ['js/api/supabase.js', 'js/api/local.js']) { const a = read(f); for (const fn of ['people', 'list', 'send', 'markRead', 'unread']) assert.match(a, new RegExp(`async ${fn}[(]`), `${f} ${fn}`); }
+  assert.match(sw, /js\/pages\/messages\.js/); assert.match(sw, /modules\/messages-view\.js/);
+  assert.match(p, /clearInterval\(timer\)/); assert.match(p, /visibilitychange/);                    // the polling stops when the page is left, and pauses while hidden
+  assert.ok(fs.existsSync(path.join(root, 'supabase/live-messages.sql')));
+  assert.match(read('supabase/live-messages.sql'), /create policy in_conversation/);
 });

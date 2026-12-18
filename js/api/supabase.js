@@ -378,6 +378,21 @@ export function createSupabaseApi(cfg) {
       },
     },
 
+    messages: {
+      // staff only. Conversations are between two people, or 'all' (announcements by administrators); see schema.sql
+      async people() { return unwrap(await sb.rpc('message_directory')) || []; },
+      async list() {
+        const [m, c] = await Promise.all([
+          sb.from('messages').select('id, sender_id, recipient_id, machine_id, body, created_at').order('id', { ascending: false }).limit(500),
+          sb.from('message_cursors').select('user_id, thread, read_upto'),
+        ]);
+        return { messages: unwrap(m).reverse(), cursors: unwrap(c) };
+      },
+      async send(to, body, machineId) { const r = unwrap(await sb.rpc('send_message', { p_to: to || null, p_body: String(body || ''), p_machine: machineId || null })); return r; },
+      async markRead(thread, upto) { unwrap(await sb.rpc('mark_thread_read', { p_thread: thread, p_upto: upto })); },
+      async unread() { return Number(unwrap(await sb.rpc('unread_messages'))) || 0; },
+    },
+
     mail: {
       async subscribe(email) {
         const res = await fetch(fnUrl('fleet-mail'), { method: 'POST', headers: { 'Content-Type': 'application/json', ...keyHeaders }, body: JSON.stringify({ action: 'subscribe', email }) }).catch(() => null);
