@@ -33,6 +33,7 @@ export async function render(ctx) {
       ${modelPhoto(m.model_code) ? html`<img class="model-thumb" src="${modelPhoto(m.model_code)}" alt="${m.model_code}" width="72" height="72">` : ''}
       <div class="grow"><div class="sub">${m.model ? m.model.name : m.model_code}${m.model && m.model.manufacturer ? ' · ' + m.model.manufacturer : ''}</div><h1>${m.number}</h1>${m.name ? html`<div class="muted">${m.name}</div>` : ''}</div>
       ${m.archived_at ? html`<span class="badge danger">Arkiverad</span>` : ''}
+      <button class="btn" data-act="callmachine">${icon('phone', 18)} Samtal</button>
       <span class="badge ${m.availability.state === 'ledig' ? 'ok' : m.availability.state === 'service' ? 'service' : 'rental'}"><span class="dot"></span>${stateLabel(m.availability)}${m.availability.days_remaining ? ' · ' + daysRemainingLabel(m.availability.days_remaining) : ''}</span></div>
     <nav class="tabs" aria-label="Maskinflikar">${TABS.map(([k, l]) => html`<a href="#/m/${encodeURIComponent(m.number)}${k ? '/' + k : ''}" aria-current="${(tab || '') === k || (k === 'besiktning' && tab === 'besiktning') ? 'page' : 'false'}">${l}</a>`)}</nav></div>`;
 
@@ -43,6 +44,7 @@ export async function render(ctx) {
     title: m.number,
     html: tab === 'etikett' ? done.html : html`<div class="stack"><a class="back sticky" href="#/maskiner" title="Tillbaka till maskinerna (Esc)">${icon('back', 16)} Maskiner</a>${header}${done.html}</div>`,
     mount: (root, c) => {
+      delegate(root, { callmachine: async () => { const { openCallWindow } = await import('../call.js'); openCallWindow({ api, user: ctx.user, machine: { id: m.id, number: m.number } }); } });
       // what is most likely tapped next is loaded now, in idle time: the model's manual (key, block list, reader) and its extra documents
       if (m.model && m.model.manual_path) warmManual(api, m.model_code);
       return done.mount && done.mount(root, c);

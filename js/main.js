@@ -140,6 +140,7 @@ function topbar() {
     <a class="brand" href="#/">${logoMark(32)}<span class="name">${config.appName}</span></a>
     ${isStaff() ? html`<div class="search"><span class="ico">${icon('search')}</span>
       <input id="gsearch" type="search" placeholder="${matchMedia('(max-width: 520px)').matches ? 'Sök' : 'Sök maskin eller artikel'}" autocomplete="off" aria-label="Sök"><div id="gsuggest" class="suggest hidden"></div></div>` : html`<div class="grow"></div>`}
+    ${isStaff() ? html`<button class="icon-btn" data-act="call" aria-label="Samtal" title="Samtal">${icon('phone', 22)}</button>` : ''}
     ${isStaff() ? html`<a class="icon-btn msg-btn" href="#/meddelanden" aria-label="Meddelanden" title="Meddelanden">${icon('chat', 22)}<span class="msg-badge hidden" id="msgbadge" aria-hidden="true"></span></a>` : ''}
     ${raw(themeToggleHtml())}
     ${user ? html`<button class="icon-btn" data-act="usermenu" aria-label="Konto" title="${user.display_name || user.email}">${icon('user')}</button>`
@@ -279,6 +280,7 @@ function wireGlobals() {
   delegate(app, {
     theme: () => flipTheme(),
     usermenu: () => showUserMenu(),
+    call: async () => { if (!isStaff()) return; const { openCallWindow } = await import('./call.js'); openCallWindow({ api, user }); },
     'reset-demo': async () => { await api.resetDemo(); toast('Demodata återställd'); user = null; go('#/'); },
   });
   document.addEventListener('click', (e) => { if (!e.target.closest('.search')) { const b = document.getElementById('gsuggest'); if (b) b.classList.add('hidden'); } });
