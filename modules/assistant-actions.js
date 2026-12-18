@@ -1,0 +1,78 @@
+// Actions the assistant may PROPOSE. The model writes them as lines  [[HANDLING {"action":"book", ...}]]  at the end of its answer
+// (the format is described to it in supabase/functions/_shared/assistant-core.js ACTIONS_PROMPT). Nothing here runs anything: this file
+// finds those lines, throws away everything that is not exactly an allowed action with sane values, and describes each one in Swedish for
+// the confirmation card. js/assistant-run.js runs a card only after the person presses "Bekräfta", through the same api methods and with
+// the same rights as the person's own clicks - so the database still decides what is allowed, and every write is audit-logged there.
+//
+// The model's text is untrusted (it may have been steered by something in the data it read), which is why nothing is trusted: unknown
+// actions, unknown fields, over-long text, impossible dates and too many actions are dropped, never repaired.
+
+const ONE = /[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
+const str = (v, max) => (typeof v === 'string' ? v.normalize('NFC').replace(ONE, ' ').replace(/\s+/g, ' ').trim().slice(0, max) : '');
+const number = (v) => str(v, 40).toUpperCase();
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const validDay = (d) => DAY.test(d) && !Number.isNaN(Date.parse(d + 'T00:00:00Z')) && new Date(d + 'T00:00:00Z').toISOString().slice(0, 10) === d;
+
+export const PAGES = { kalender: '#/kalender', katalog: '#/katalog', meddelanden: '#/meddelanden', loggar: '#/loggar', assistent: '#/assistent', skanna: '#/skanna' };
+export const MAX_ACTIONS = 5;
+const KIND_LABEL = { rental: 'Uthyrning', service: 'Service / besiktning', reserved: 'Reserverad' };
+
+/** @returns {object|null} a normalised action, or null when it is not a valid one */
+export function validateAction(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  switch (raw.action) {
+    case 'open_machine': { const n = number(raw.number); return n ? { action: 'open_machine', number: n } : null; }
+    case 'open_page': return Object.hasOwn(PAGES, raw.page) ? { action: 'open_page', page: raw.page } : null;
+    case 'search_products': { const q = str(raw.query, 80); return q ? { action: 'search_products', query: q } : null; }
+    case 'call': { const n = number(raw.number); return n ? { action: 'call', number: n } : null; }
+    case 'start_inspection': { const n = number(raw.number); return n ? { action: 'start_inspection', number: n } : null; }
+    case 'set_location': { const n = number(raw.number); const place = str(raw.place, 200); return n && place ? { action: 'set_location', number: n, place } : null; }
+    case 'book': {
+      const n = number(raw.number); const from = str(raw.from, 10); const to = str(raw.to || raw.from, 10);
+      if (!n || !Object.hasOwn(KIND_LABEL, raw.kind) || !validDay(from) || !validDay(to) || to < from) return null;
+      if ((Date.parse(to) - Date.parse(from)) / 864e5 > 366) return null;
+      return { action: 'book', number: n, kind: raw.kind, from, to, title: str(raw.title, 120) };
+    }
+    case 'record_service': { const n = number(raw.number); const task = str(raw.task, 400); return n && task ? { action: 'record_service', number: n, task, note: str(raw.note, 2000) } : null; }
+    case 'send_message': { const to = str(raw.to, 60); const body = str(raw.body, 1000); return to && body ? { action: 'send_message', to, body } : null; }
+    case 'order_parts': {
+      const n = number(raw.number); if (!n || !Array.isArray(raw.items)) return null;
+      const items = raw.items.slice(0, 20).map((i) => ({ part: str(i && i.part, 60), qty: Math.round(Number(i && i.qty)) })).filter((i) => i.part && i.qty >= 1 && i.qty <= 999);
+      return items.length ? { action: 'order_parts', number: n, items, note: str(raw.note, 300) } : null;
+    }
+    default: return null;
+  }
+}
+
+const BLOCK = /\[\[\s*HANDLING\s+(\{[\s\S]*?\})\s*\]\]/g;
+/**
+ * Splits an answer into the text to show and the valid proposed actions. At most MAX_ACTIONS are kept; `dropped` counts the rest.
+ * @returns {{ text: string, actions: object[], dropped: number }}
+ */
+export function extractActions(reply) {
+  const actions = []; let dropped = 0;
+  const text = String(reply ?? '').replace(BLOCK, (_, json) => {
+    let v = null; try { v = validateAction(JSON.parse(json)); } catch { v = null; }
+    if (v && actions.length < MAX_ACTIONS && !actions.some((a) => JSON.stringify(a) === JSON.stringify(v))) actions.push(v); else dropped++;
+    return '';
+  }).replace(/\[\[\s*HANDLING[^\]]*\]\]/g, () => { dropped++; return ''; }).replace(/\n{3,}/g, '\n\n').trim();   // a block that is not even JSON is dropped too
+  return { text, actions, dropped };
+}
+
+const fmtDay = (d) => d.slice(8) + '/' + d.slice(5, 7);
+/** the card: a title, the facts the person must check, whether it changes anything, and the button's wording */
+export function describeAction(a) {
+  switch (a.action) {
+    case 'open_machine': return { title: `Öppna ${a.number}`, lines: [], writes: false, button: 'Öppna' };
+    case 'open_page': return { title: `Öppna ${a.page}`, lines: [], writes: false, button: 'Öppna' };
+    case 'search_products': return { title: `Sök i katalogen: ${a.query}`, lines: [], writes: false, button: 'Sök' };
+    case 'call': return { title: `Ring om ${a.number}`, lines: ['Öppnar samtalsfönstret.'], writes: false, button: 'Öppna samtal' };
+    case 'start_inspection': return { title: `Starta besiktning på ${a.number}`, lines: ['Startar den mall som passar maskinen (eller öppnar en pågående besiktning).'], writes: true, button: 'Starta' };
+    case 'set_location': return { title: `Flytta ${a.number}`, lines: [`Plats: ${a.place}`], writes: true, button: 'Spara plats' };
+    case 'book': return { title: `Boka ${a.number}`, lines: [`${KIND_LABEL[a.kind]}${a.title ? ': ' + a.title : ''}`, a.from === a.to ? fmtDay(a.from) : `${fmtDay(a.from)} - ${fmtDay(a.to)}`], writes: true, button: 'Boka' };
+    case 'record_service': return { title: `Registrera service på ${a.number}`, lines: [a.task, a.note].filter(Boolean), writes: true, button: 'Registrera' };
+    case 'send_message': return { title: `Skriv till ${a.to}`, lines: [a.body], writes: true, button: 'Skicka' };
+    case 'order_parts': return { title: `Lägg delar i beställningslistan (${a.number})`, lines: a.items.map((i) => `${i.qty} × ${i.part}`).concat(a.note ? [a.note] : []), writes: true, button: 'Lägg till' };
+    default: return { title: 'Okänd handling', lines: [], writes: false, button: 'OK' };
+  }
+}

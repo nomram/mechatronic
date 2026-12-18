@@ -7,13 +7,17 @@
 //   3. ANSWER: if a Groq key is available (the shared one on the server, or your own), the model writes the answer from 1 + 2 and
 //      cites pages; the page links open the manual at that page. With no key - or when the free limit is hit - the best passages are
 //      shown directly, so the assistant never goes silent.
-// The assistant is read-only: it cannot change anything. It can draft a checklist (you decide to save it as a template) and write
-// message drafts (you decide to send them from your own mail / SMS app).
+// The assistant never changes anything by itself. It can PROPOSE what a person can do by hand - book a machine, record a service, set where
+// a machine stands, start an inspection, message a colleague, put parts on the order list, open a page or call - as cards that do nothing
+// until "Bekräfta" is pressed (modules/assistant-actions.js validates each one, js/assistant-run.js runs it with the person's own rights and
+// the database audit-logs it). It can also draft a checklist (you decide to save it) and message drafts (you send them from your own app).
 import { html, raw, delegate, $, fitHeight, uid } from '../util.js';
 import { icon, openDialog, toast, confirmDialog } from '../ui.js';
 import { createRagStore } from '../rag-store.js';
 import { askDirect, getPersonalKey, setPersonalKey, clearPersonalKey, getModel, setModel, getEffort, setEffort, personalQuota, getBackendPref, setBackendPref, MODEL_CATALOG, EFFORTS, AUTO, modelInfo, looksLikeGroqKey } from '../assistant-client.js';
 import { quotaSummary } from '../../supabase/functions/_shared/assistant-core.js';
+import { extractActions, describeAction } from '../../modules/assistant-actions.js';
+import { runAction } from '../assistant-run.js';
 import * as LLM from '../local-llm.js';
 import { LOCAL_LIMITS } from '../../modules/llm-tools.js';
 import { buildContext, mentionedMachines, mentionedModels, citationsIn, renderChat, listItems, wantsMessage, wantsChecklist, QUICK_PROMPTS } from '../../modules/assistant.js';
@@ -105,6 +109,16 @@ export async function render(ctx) {
         if (m.role === 'user') return `<div class="msg me"><div class="bub">${raw(renderChat(m.content, known())).__raw}</div></div>`;
         const cites = (m.cites || []).filter((c) => manualCodes.includes(c.model));
         const passages = (m.passages || []).map((p) => `<a class="pcard" href="#/manual/${encodeURIComponent(p.model)}?p=${Number(p.page)}"><b>${esc(p.model)} s.${Number(p.page)}</b><span>${esc(p.snippet)}</span></a>`).join('');
+        // what the assistant proposes to DO: each is a card, and nothing happens until "Bekräfta" is pressed
+        const cards = (m.acts || []).map((x, j) => {
+          const d = describeAction(x.a);
+          const foot = x.state === 'open' ? `<div class="row wrap" style="margin-top:8px"><button class="btn primary" data-act="act-ok" data-i="${i}" data-j="${j}">${esc(d.button)}</button><button class="btn" data-act="act-no" data-i="${i}" data-j="${j}">Avvisa</button></div>`
+            : x.state === 'running' ? '<div class="muted" style="margin-top:6px">Arbetar…</div>'
+            : x.state === 'done' ? `<div style="margin-top:6px"><b>Klart.</b> ${esc(x.msg)}</div>`
+            : x.state === 'no' ? '<div class="muted" style="margin-top:6px">Avvisad.</div>'
+            : `<div class="muted" style="margin-top:6px"><b>Det gick inte:</b> ${esc(x.msg)}</div><div class="row wrap" style="margin-top:6px"><button class="btn" data-act="act-ok" data-i="${i}" data-j="${j}">Försök igen</button></div>`;
+          return `<div class="card flat actcard" style="margin-top:8px"><div class="row"><b class="grow">${esc(d.title)}</b>${d.writes ? '<span class="chip">ändrar data</span>' : ''}</div>${d.lines.map((l) => `<div class="muted">${esc(l)}</div>`).join('')}${foot}</div>`;
+        }).join('');
         const actions = [
           `<button class="btn text" data-act="copy" data-i="${i}">Kopiera</button>`,
           m.items && m.items.length >= 3 ? `<button class="btn text" data-act="tpl" data-i="${i}">Spara som besiktningsmall</button>` : '',
@@ -112,6 +126,7 @@ export async function render(ctx) {
         ].join('');
         return `<div class="msg"><div class="bub ai">${m.text ? raw(renderChat(m.content, known())).__raw : esc(m.content)}${m.note || m.via ? `<div class="muted" style="margin-top:6px">${m.via === 'local' ? 'Offline-modell · ' : m.via === 'groq' ? 'Groq · ' : ''}${esc(m.note || '')}</div>` : ''}
           ${passages ? `<div class="pcards">${passages}</div>` : ''}${cites.length ? `<div class="row wrap" style="margin-top:8px">${cites.map((c) => `<a class="chip on" href="#/manual/${encodeURIComponent(c.model)}?p=${c.page}">${esc(c.model)} s.${c.page}</a>`).join('')}</div>` : ''}
+          ${cards}
           <div class="row wrap" style="margin-top:4px">${actions}</div></div></div>`;
       };
       const esc = (s) => String(s ?? '').replace(/[&<>"'`]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c]));
@@ -184,7 +199,7 @@ export async function render(ctx) {
             ].filter(Boolean).join('\n\n');
             typing('Skriver svar…');
             const personal = getPersonalKey();
-            const args = { messages: convo, context, model: getModel(), effort: getEffort() };
+            const args = { messages: convo, context, model: getModel(), effort: getEffort(), actions: true };
             try {
               const out = personal ? await askDirect({ key: personal, ...args }) : await api.assistant.chat(args);
               if (out.quota) { quota = out.quota; drawQuota(); } else loadQuota();
@@ -223,7 +238,8 @@ export async function render(ctx) {
           const passages = buildPassages(hits, { budget: 4800, perPage: 1 });
 
           const used = passages.slice(0, 5).map((p) => ({ model: p.model, page: p.page, snippet: snippet(p.text, text, 220) }));
-          if (out && out.reply) history.push({ role: 'assistant', content: out.reply, text: true, via, cites: citationsIn(out.reply), items: wantsChecklist(text) ? listItems(out.reply) : [], draft: wantsMessage(text), note });
+          const proposed = out && out.reply ? extractActions(out.reply) : null;
+          if (out && out.reply) history.push({ role: 'assistant', content: proposed.text || out.reply, text: true, via, acts: proposed.actions.map((a) => ({ a, state: 'open', msg: '' })), cites: citationsIn(proposed.text || out.reply), items: wantsChecklist(text) ? listItems(out.reply) : [], draft: wantsMessage(text), note });
           else {
             const fleetQ = /maskin|\binne\b|ledig|tillgäng|bokad|försen|service|besiktn|status/i.test(text);
             const lead = via === 'search' ? '' : 'Jag fick inget AI-svar just nu';
@@ -296,6 +312,14 @@ export async function render(ctx) {
       if (SR) $('#mic', root).classList.remove('hidden');
       delegate(root, {
         quick: (el) => ask(QUICK_PROMPTS[Number(el.dataset.i)].text),
+        'act-no': (el) => { const x = history[Number(el.dataset.i)]?.acts?.[Number(el.dataset.j)]; if (!x) return; x.state = 'no'; saveChat(history); draw(); },
+        'act-ok': async (el) => {
+          const x = history[Number(el.dataset.i)]?.acts?.[Number(el.dataset.j)]; if (!x || x.state === 'running') return;
+          x.state = 'running'; draw();
+          try { x.msg = await runAction(x.a, ctx); x.state = 'done'; snap.at = 0; }     // the fleet snapshot is stale after a change
+          catch (e) { x.state = 'failed'; x.msg = (e && e.message) || 'Okänt fel.'; logger.error('Handling:', e); }
+          saveChat(history); draw();
+        },
         clear: async () => { if (!history.length || await confirmDialog({ title: 'Rensa samtalet?', ok: 'Rensa' })) { history = []; saveChat(history); draw(); } },
         copy: async (el) => { const m = history[Number(el.dataset.i)]; try { await navigator.clipboard.writeText(m.content); toast('Kopierat'); } catch { toast('Kunde inte kopiera', { error: true }); } },
         tpl: async (el) => {
