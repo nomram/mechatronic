@@ -1224,8 +1224,12 @@ html.is-m3dmax, html.is-m3dmax body{ overflow: hidden; }
 .m3d__hq:hover, .m3d__hq:focus-visible { border-color: var(--primary); color: var(--primary); }
 .m3d__stage.has-hq.is-walk .m3d__hq { display: none; }
 
-/* fleet cards: a small isometric picture of the machine, and the equipment listed under its own heading */
-.fleet-art { flex: none; display: grid; place-items: center; width: 92px; height: 66px; }
-.fleet-art .iso { display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; }
-.fleet-sub { display: flex; align-items: center; gap: 8px; margin: 22px 0 10px; font: 600 15px/1.2 var(--font-display); letter-spacing: -.01em; color: var(--muted); }
+/* fleet cards: the model's photo, and the equipment listed under its own heading */
+.fleet-photo { width: 64px; height: 64px; flex: none; }
+.fleet-sub { display: flex; align-items: center; gap: 8px; margin: 26px 0 10px; padding-top: 18px; border-top: 1px solid var(--border); font: 600 16px/1.2 var(--font-display); letter-spacing: -.01em; }
 .fleet-sub .count { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); }
+.fleet-photo.still { display: block; border-radius: 12px; overflow: hidden; }
+.fleet-photo.still img { width: 64px; height: 64px; object-fit: contain; display: block; }
+.still-d { display: none !important; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .still-l { display: none !important; } :root:not([data-theme="light"]) .still-d { display: block !important; } }
+:root[data-theme="dark"] .still-l { display: none !important; } :root[data-theme="dark"] .still-d { display: block !important; }

@@ -1,6 +1,5 @@
 // Maskiner: the fleet at a glance - filter by state, search, add a machine (admin).
-import { html, raw, delegate, $, formField, downloadText, fmtDateTime } from '../util.js';
-import { isoArt } from '../../modules/iso-art.js';
+import { html, delegate, $, formField, downloadText, fmtDateTime, cardPhoto } from '../util.js';
 import { icon, openDialog, toast } from '../ui.js';
 import { stateLabel, daysRemainingLabel } from '../../modules/availability.js';
 import { nextMachineNumber, compactNumber } from '../../modules/machine-number.js';
@@ -45,10 +44,12 @@ export async function render(ctx) {
   const stateOf = (m) => (m.availability || { state: 'ledig' }).state;
   const stateClass = (s) => (s === 'ledig' ? 'ok' : s === 'service' ? 'service' : 'rental');
 
+  // the model's photo; models with stills of their 3D model show the light one on the light theme and the dark one on the dark theme
+  const photo = (code) => { const p = cardPhoto(code); if (!p) return ''; if (typeof p === 'string') return html`<img class="model-thumb fleet-photo" src="${p}" alt="" width="64" height="64" loading="lazy">`; return html`<span class="fleet-photo still"><img class="still-l" src="${p.l}" alt="" width="64" height="64" loading="lazy"><img class="still-d" src="${p.d}" alt="" width="64" height="64" loading="lazy"></span>`; };
   const card = (m) => {
     const a = m.availability || { state: 'ledig' };
     return html`<a class="card click fleet-card plain" href="#/m/${encodeURIComponent(m.number)}">
-      <div class="row" style="align-items:flex-start"><span class="fleet-art">${raw(isoArt(m.model_code, m.model_category, 88))}</span><div class="grow"><div class="no">${m.number}</div><div class="muted">${m.name || m.model_name}</div></div>
+      <div class="row" style="align-items:flex-start">${photo(m.model_code)}<div class="grow"><div class="no">${m.number}</div><div class="muted">${m.name || m.model_name}</div></div>
         <span class="badge ${stateClass(a.state)}"><span class="dot"></span>${stateLabel(a)}</span></div>
       ${a.state !== 'ledig' && a.days_remaining ? html`<div class="small">${daysRemainingLabel(a.days_remaining)}</div>` : ''}
       <div class="meta"><span class="grow">${m.model_name}${m.serial ? ` · ${m.serial}` : ''}</span>${(m.accessories || []).map((x) => html`<span class="badge">${x}</span>`)}</div>

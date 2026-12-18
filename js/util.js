@@ -45,6 +45,11 @@ export function formField(form) {
 // The address a QR label carries: a long random token (never the machine number), so a visitor cannot walk through the fleet.
 // product photos of the models (img/models/<CODE>.webp, taken from the company site); only listed codes have one, so no broken images
 const MODEL_PHOTOS = new Set(['IC310', 'IC311', 'IC325', 'IC650712', 'MRC30', 'DPV-H', 'ST5OV']);
+// pieces of equipment without their own photo use the still of their 3D model (light version, on the white tile)
+// (a light and a dark still: the one that matches the app's background is shown). The ST-5 uses the still of its 3D model instead of the photo.
+const MODEL_STILLS = { 'FM-H': 'FM-H', ST5OV: 'ST5OV-utan', ST5VC: 'ST5OV-vagcell' };
+/** @returns {{ l: string, d: string } | string} a light/dark pair of stills, or the one photo, or '' */
+export const cardPhoto = (code) => { const k = String(code || '').toUpperCase().trim(); return MODEL_STILLS[k] ? { l: `img/models/3d/${MODEL_STILLS[k]}-l.webp`, d: `img/models/3d/${MODEL_STILLS[k]}-d.webp` } : modelPhoto(k); };
 export const modelPhoto = (codeOrName) => { const c = String(codeOrName || '').toUpperCase().trim(); return MODEL_PHOTOS.has(c) ? `img/models/${c}.webp` : ''; };
 export const labelUrl = (token) => `${location.origin}${location.pathname}#/q/${encodeURIComponent(token)}`;
 /** 24 hex characters = 96 random bits, same shape as the database's machines.public_token */
