@@ -189,3 +189,30 @@ test('assistant: the quota meter counts questions left and multiplies with the n
   assert.equal(tokenBound.models[1].questions, 0);
   assert.ok(quotaSummary([{ model: MODELS[0], requests: 9999, tokens: 99999999 }], 1).models[0].questions === 0);   // never negative
 });
+
+// ---------- parts order mail + confirmation text ----------
+import { cleanOrderItems, orderRef, orderMail, orderSms, ORDER_LIMITS } from './order-parts.js';
+test('order: only sane lines are kept and every text is cleaned', () => {
+  const l = cleanOrderItems([{ qty: 2, part_number: '714.850', name: 'Packning\u202e 90\r\nBcc: x@evil.se' }, { qty: 0, name: 'noll' }, { qty: 1 }, { qty: 1000, name: 'för många' }, null, { qty: 3, name: 'x'.repeat(999) }]);
+  assert.equal(l.length, 2); assert.ok(!/[\r\n\u202e]/.test(l[0].name)); assert.equal(l[1].name.length, ORDER_LIMITS.name);
+  assert.deepEqual(cleanOrderItems('nope'), []);
+  assert.equal(cleanOrderItems(Array.from({ length: 200 }, () => ({ qty: 1, name: 'a' }))).length, ORDER_LIMITS.lines);
+});
+test('order: the reference is short and stable in shape', () => {
+  assert.equal(orderRef(new Date('2026-12-18T10:00:00Z'), () => 0x4f2a), 'B261218-4F2A');
+  assert.match(orderRef(), /^B\d{6}-[0-9A-F]{4}$/);
+});
+test('order: the warehouse mail names who, what, and where the part is', () => {
+  const items = cleanOrderItems([{ qty: 2, part_number: '714.850', name: 'Packning 90 mm', machine: 'IC325-1' }, { qty: 1, name: 'Slang 2"' }]);
+  const m = orderMail({ ref: 'B1', from: 'Anna Mekaniker', phone: '070-123 45 67', items, note: 'Behövs imorgon', stock: { '714.850': { btk: 'BTK000001', location: 'A 3-3 1-1', stock: 12 } } });
+  assert.match(m.subject, /^Reservdelsbeställning B1 - 2 rader$/); assert.match(m.text, /Beställning B1 från Anna Mekaniker \(070-123 45 67\)/);
+  assert.match(m.text, /- 2 st  714\.850  Packning 90 mm  \(IC325-1\)   \[BTK000001, hylla A 3-3 1-1, saldo 12\]/); assert.match(m.text, /Meddelande: Behövs imorgon/);
+});
+test('order: the confirmation text fits one SMS and always keeps the promise', () => {
+  const short = orderSms(cleanOrderItems([{ qty: 2, part_number: '714.850' }, { qty: 1, part_number: 'X-5521' }]));
+  assert.equal(short, 'Din beställning av 2 st 714.850, 1 st X-5521 är mottagen. Lagerpersonal kommer bearbeta ordern så fort de kan.');
+  const long = orderSms(cleanOrderItems(Array.from({ length: 30 }, (_, i) => ({ qty: 1, part_number: 'ART-' + (100000 + i) }))));
+  assert.ok(long.length <= 160, String(long.length)); assert.ok(long.endsWith('Lagerpersonal kommer bearbeta ordern så fort de kan.')); assert.match(long, /m\.fl\./);
+  const huge = orderSms([{ qty: 1, part_number: 'P'.repeat(60), name: '' }]);
+  assert.ok(huge.length <= 160 && huge.endsWith('så fort de kan.'));
+});

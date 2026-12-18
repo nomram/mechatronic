@@ -10,7 +10,7 @@ import { isLive, countResults, resultOf } from '../modules/checklist.js';
 import { compactNumber } from '../modules/machine-number.js';
 import { buildEventRange, todayStockholm, stockholmToIso } from '../modules/calendar-range.js';
 import { addDays } from '../modules/holidays-se.js';
-import { buildOrder, mailtoUrl, validEmail, REQ_STATUS } from '../modules/parts-order.js';
+import { buildOrder, mergeRequests, mailtoUrl, validEmail, REQ_STATUS } from '../modules/parts-order.js';
 
 const enc = encodeURIComponent;
 
@@ -187,7 +187,7 @@ export async function openOrderDialog(ctx) {
   const { api } = ctx; let changed = false;
   let list = []; let info = { order_email: '', order_company: '' }; let preview = null;
   const leaving = new Map();   // removed a moment ago: id -> timer. Nothing is sent until the "Ångra" time is over.
-  let box = null;
+  let box = null; let sending = false;
   const load = async () => { [list, info] = await Promise.all([api.parts.list({ status: ['requested', 'ordered'] }), api.settings.orderInfo().catch(() => info)]); };
   await load();
   const row = (r) => leaving.has(r.id) ? html`<div><div class="grow muted">Tar bort ${r.qty} × ${r.name}</div><button class="btn" data-act="undo" data-id="${r.id}">Ångra</button></div>` : html`<div><div class="grow"><b>${r.qty} ×</b> ${r.part_number ? html`<b>${r.part_number}</b> ` : ''}${r.name} <span class="muted">· ${r.machine_number}</span>
@@ -204,6 +204,8 @@ export async function openOrderDialog(ctx) {
         <textarea readonly rows="10" style="width:100%;font:13px/1.5 ui-monospace,Consolas,monospace" id="ptext">${preview.body}</textarea>
         <div class="row wrap" style="margin-top:8px">${mt.url ? html`<a class="btn primary" href="${mt.url}" data-act="opened" data-native="1">${icon('share', 18)} Öppna i e-post</a>` : ''}<button class="btn" data-act="copy">${icon('copy', 18)} Kopiera text</button><span class="grow"></span>
           <button class="btn" data-act="back">Tillbaka</button><button class="btn primary" data-act="mark">Markera som beställda (${preview.count})</button></div>
+        <div class="row wrap" style="margin-top:12px"><button class="btn primary big" data-act="tostock" ${sending ? 'disabled' : ''}>${icon('cart', 20)} ${sending ? 'Skickar…' : 'Skicka till lagret'}</button></div>
+        <p class="muted" style="margin:6px 0 0">Skickar beställningen som e-post till lagret och ett SMS med bekräftelse till dig (om ditt mobilnummer är sparat). Delarna markeras som beställda.</p>
         <p class="muted" style="margin:6px 0 0">Appen skickar inget själv: e-posten öppnas i ditt eget program. Tryck <b>Markera som beställda</b> när den är skickad.</p>`;
     }
     return html`<div class="stack" style="gap:12px">
@@ -238,6 +240,18 @@ export async function openOrderDialog(ctx) {
       back: (el, e, c) => { preview = null; draw(c.dlg); },
       copy: async (el, e, c) => { try { await navigator.clipboard.writeText(preview.body); toast('Texten är kopierad'); } catch { const t = c.dlg.querySelector('#ptext'); t.focus(); t.select(); toast('Markera och kopiera texten.'); } },
       opened: () => toast('E-posten öppnas i ditt program. Markera som beställda när den är skickad.', { ms: 4500 }),
+      tostock: async (el, e, c) => {
+        if (sending || !preview) return; sending = true; draw(c.dlg);
+        try {
+          const want = list.filter((r) => r.status === 'requested');
+          const lines = mergeRequests(want).map((r) => ({ qty: r.qty, part_number: r.part_number || '', name: r.name, machine: [...r.machines].filter(Boolean).join(', '), note: r.note || '' }));
+          const r = await api.mail.orderParts(lines);
+          for (const id of preview.ids) await api.parts.setStatus(id, 'ordered');
+          changed = true; preview = null; await load();
+          toast(`Beställningen ${r.ref} är skickad till lagret${r.sms ? ' och en SMS-bekräftelse är på väg till dig' : ' (inget SMS: spara ditt mobilnummer för att få bekräftelse)'}.`, { ms: 6000 });
+        } catch (err) { toast(err.message, { error: true }); }
+        sending = false; draw(c.dlg);
+      },
       mark: async (el, e, c) => {
         try { for (const id of preview.ids) await api.parts.setStatus(id, 'ordered'); changed = true; preview = null; await load(); draw(c.dlg); toast('Markerade som beställda'); }
         catch (err) { toast(err.message, { error: true }); }

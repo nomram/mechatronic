@@ -417,6 +417,31 @@ await ok('admin imports products; mechanic cannot', async () => {
 });
 await denied('mechanic cannot import products', () => as('authenticated', M, `select public.import_products('[]'::jsonb)`));
 await denied('mechanic cannot write products directly', () => as('authenticated', M, `insert into public.products (part_number) values ('x')`));
+await ok('warehouse sync: items with photos, stock and kits; related and similar numbers; staff only', async () => {
+  const items = [
+    { btk: 'BTK000001', manufacturer: 'HÄNY', itemnumber: '714.850', itemname_sv: 'Packning 90 mm', itemname_en: 'Gasket 90 mm', itemnumber2: 'X-5521', numberofitems: '12', location_code: 'A 3-3 1-1' },
+    { btk: 'BTK000002', manufacturer: 'Schwing', itemnumber: 'X-5521', itemname_sv: 'Packbox liten', itemname_en: 'Stuffing box', numberofitems: '4' },
+    { btk: 'BTK000003', manufacturer: 'HÄNY', itemnumber: '', itemname_sv: 'Utan nummer', itemname_en: '' },
+    { btk: '', manufacturer: 'HÄNY', itemnumber: 'Z', itemname_sv: 'Saknar BTK' },
+  ];
+  const images = [{ btk: 'BTK000001', full_url: 'https://img.example/a.jpg', thumb_url: 'https://img.example/a-t.jpg', is_main: true, sort_order: 0 }, { btk: 'BTK000001', full_url: 'http://insecure/b.jpg', is_main: false }];
+  const kits = [{ id: '7', kitnumber: 'K-7', name: 'Kolvservice', items: [{ btk: 'BTK000001', quantity: 2 }, { btk: 'BTK000002', quantity: 1 }] }];
+  const r = (await as('authenticated', A, `select public.import_webware($1::jsonb, $2::jsonb, $3::jsonb) as r`, [JSON.stringify(items), JSON.stringify(kits), JSON.stringify(images)])).rows[0].r;
+  assert.equal(r.inserted, 3); assert.equal(r.skipped, 1); assert.equal(r.kits, 1); assert.equal(r.images, 1);        // the http:// photo is refused
+  const hit = (await as('authenticated', M, `select * from public.search_products('BTK000001')`)).rows[0];
+  assert.equal(hit.part_number, '714.850'); assert.equal(hit.image_thumb_url, 'https://img.example/a-t.jpg'); assert.equal(hit.stock, 12); assert.equal(hit.location, 'A 3-3 1-1');
+  const d = (await as('authenticated', M, `select public.product_detail($1) as d`, [hit.id])).rows[0].d;
+  assert.equal(d.images.length, 1); assert.equal(d.kits.length, 1); assert.equal(d.kits[0].quantity, 2); assert.equal(d.kits[0].size, 2);
+  assert.ok(d.related.some((x) => x.part_number === 'X-5521'), JSON.stringify(d.related));                           // found through the alternative number
+  assert.ok(d.similar.some((x) => x.part_number === '714.842'), JSON.stringify(d.similar));                         // a number that looks alike
+  const kc = (await as('authenticated', M, `select * from public.kit_contents($1)`, [d.kits[0].id])).rows;
+  assert.deepEqual(kc.map((x) => [x.btk, x.quantity, x.part_number]), [['BTK000001', 2, '714.850'], ['BTK000002', 1, 'X-5521']]);
+  const again = (await as('authenticated', A, `select public.import_webware($1::jsonb, $2::jsonb, $3::jsonb) as r`, [JSON.stringify(items), JSON.stringify(kits), JSON.stringify(images)])).rows[0].r;
+  assert.equal(again.updated, 3); assert.equal((await db.query(`select count(*) n from public.product_kits`)).rows[0].n, 1);       // running it again does not duplicate
+});
+await denied('a mechanic cannot run the warehouse sync', () => as('authenticated', M, `select public.import_webware('[]'::jsonb)`));
+await denied('anon cannot read article details', () => as('anon', '', `select public.product_detail(gen_random_uuid())`));
+await denied('nobody reads the kit tables as anon', () => as('anon', '', `select * from public.product_kits`));
 await ok('search: exact part number however typed, similar, and "did you mean"', async () => {
   for (const q of ['714.842', '714 842', '714-842', '714842']) {
     const r = (await as('authenticated', M, `select * from public.search_products($1)`, [q])).rows;

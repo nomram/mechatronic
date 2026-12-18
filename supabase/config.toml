@@ -21,3 +21,6 @@ verify_jwt = false
 # status-notify: public by nature (the schedule and the app call it without a login) but it accepts no input that decides what is sent or to whom
 [functions.status-notify]
 verify_jwt = false
+
+[functions.webware-sync]
+verify_jwt = false

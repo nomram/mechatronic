@@ -5,6 +5,8 @@
 //   POST { action: 'broadcast', subject, text }    (staff)   mail every confirmed subscriber, each with its own unsubscribe link
 //   POST { action: 'sms_me' }                     (staff)   a test text to the caller's own saved number
 //   POST { action: 'sms_staff', text }            (admin)   a text to every staff member who opted in (max 50)
+//   POST { action: 'order_parts', items: [{qty, part_number, name, machine?, note?}], note? }  (staff)  mail the order to the warehouse (settings.stock_email)
+//                                                      and text the mechanic a confirmation (their saved number, email-to-SMS gateway)
 //   POST { action: 'sms', phone, text }            (staff)   text message through an admin-configured email-to-SMS gateway (settings.sms_gateways)
 //
 // Secrets: ALLOWED_ORIGINS, THROTTLE_SALT, FUNCTION_URL (this function's public URL), SITE_URL + the mail secrets (_shared/mail.js).
@@ -15,6 +17,7 @@ import { projectKeys } from '../_shared/keys.js';
 import { countryFrom, clientIp, hashIp, isCountryAllowed, normalizeCountries, DEFAULT_ALLOWED } from '../_shared/geo.js';
 import { sendMail, isPlainEmail } from '../_shared/mail.js';
 import { gatewayAddress, smsText } from '../_shared/sms-gateway.js';
+import { cleanOrderItems, orderRef, orderMail, orderSms } from '../_shared/order-parts.js';
 
 const env = (k: string) => Deno.env.get(k) ?? '';
 const keys = projectKeys(env);
@@ -114,6 +117,32 @@ Deno.serve(async (req) => {
       for (const a of addresses) { try { await sendMail({ to: a, subject: '', text }); sent++; } catch { /* try the next gateway */ } }
       return { addresses: addresses.length, sent };
     };
+
+    // a parts order: one mail to the warehouse (from the app's own mail account, Reply-To the mechanic) and a confirmation text to the mechanic
+    if (action === 'order_parts') {
+      const items = cleanOrderItems(body.items);
+      if (!items.length) return json(400, { error: 'Beställningen är tom.' }, cors);
+      const { data: se } = await service.from('settings').select('value').eq('key', 'stock_email').maybeSingle();
+      const to = typeof se?.value === 'string' ? se.value.trim() : '';
+      if (!isPlainEmail(to)) return json(400, { error: 'Lagrets e-postadress är inte inställd. En administratör lägger in den under Admin > Inställningar.', code: 'nostock' }, cors);
+      const { data: prof } = await service.from('profiles').select('email, display_name').eq('id', who!.user!.id).maybeSingle();
+      const { data: ph } = await service.from('staff_phones').select('phone').eq('user_id', who!.user!.id).maybeSingle();
+      // where each part sits in the warehouse, when the catalogue knows it
+      const numbers = [...new Set(items.map((i) => i.part_number).filter(Boolean))];
+      const stock: Record<string, { btk: string; location: string; stock: number | null }> = {};
+      if (numbers.length) {
+        const { data: found } = await service.from('products').select('part_number, btk, location, stock').in('part_number', numbers).is('archived_at', null).limit(200);
+        for (const f of found ?? []) stock[f.part_number] = { btk: f.btk, location: f.location, stock: f.stock };
+      }
+      const ref = orderRef();
+      const mail = orderMail({ ref, from: prof?.display_name || prof?.email || '', phone: ph?.phone || '', items, note: String(body.note ?? ''), stock });
+      try { await sendMail({ to, subject: mail.subject, text: mail.text, replyTo: prof?.email }); }
+      catch { return json(502, { error: 'Det gick inte att skicka e-posten till lagret. Försök igen om en stund.', code: 'upstream' }, cors); }
+      let sms = false;
+      if (ph?.phone) { const r = await sendSms(ph.phone, orderSms(items)); sms = r.sent > 0; }
+      await asUser.rpc('log_client_event', { p_action: 'parts.order', p_details: { ref, lines: items.length, sms } });
+      return json(200, { ok: true, ref, mailed: true, sms }, cors);
+    }
 
     if (action === 'sms') {
       const r = await sendSms(String(body.phone ?? ''), smsText('', String(body.text ?? '')));

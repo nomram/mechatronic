@@ -545,6 +545,16 @@ export function createLocalApi() {
         const r = searchProducts(db.products.filter((p) => !p.archived_at), q);
         return { exact: r.exact, similar: r.similar, didYouMean: r.didYouMean };
       },
+      async detail(id) {
+        needStaff(); const p = db.products.find((x) => x.id === id && !x.archived_at); if (!p) return null;
+        const c = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        const same = db.products.filter((x) => x.id !== id && !x.archived_at && c(p.part_number).length >= 3 && (c(x.part_number) === c(p.part_number) || c(x.alt_numbers).includes(c(p.part_number))));
+        const alike = db.products.filter((x) => x.id !== id && !x.archived_at && c(p.part_number).length >= 4 && c(x.part_number).slice(0, Math.max(c(p.part_number).length - 2, 3)) === c(p.part_number).slice(0, Math.max(c(p.part_number).length - 2, 3)));
+        const brief = (x, why) => ({ id: x.id, part_number: x.part_number, manufacturer: x.manufacturer, name: x.name_sv || x.name_en, thumb: x.image_thumb_url || '', stock: x.stock ?? null, ...(why ? { why } : {}) });
+        return { ...p, images: [], kits: [], related: same.slice(0, 12).map((x) => brief(x, 'samma nummer')), similar: alike.slice(0, 12).map((x) => brief(x)) };
+      },
+      async kit() { needStaff(); return []; },
+      async syncWarehouse() { needAdmin(); throw new ApiError('invalid', 'Lagerappen kan bara hämtas från den riktiga databasen, inte i demoläge.'); },
       async count() { needStaff(); return db.products.length; },
       async import(rows) {
         needAdmin();
@@ -669,6 +679,7 @@ export function createLocalApi() {
       async broadcast() { needStaff(); throw new ApiError('unknown', 'Mejl skickas inte i demoläge.'); },
       async sms() { needStaff(); throw new ApiError('unknown', 'SMS skickas inte i demoläge.'); },
       async smsMe() { needStaff(); throw new ApiError('unknown', 'SMS skickas inte i demoläge.'); },
+      async orderParts() { throw new ApiError('invalid', 'Att skicka beställningar till lagret kräver den riktiga databasen, inte demoläget. Använd Öppna i e-post.'); },
       async testNotifyMail() { needStaff(); throw new ApiError('unknown', 'Mejl skickas inte i demoläge.'); },
       async smsStaff() { needAdmin(); throw new ApiError('unknown', 'SMS skickas inte i demoläge.'); },
     },

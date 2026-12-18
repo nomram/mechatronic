@@ -345,6 +345,17 @@ export function createSupabaseApi(cfg) {
         const didYouMean = exact.length ? '' : (unwrap(await sb.rpc('suggest_query', { q })) || '');
         return { exact, similar, didYouMean };
       },
+      async detail(id) { return unwrap(await sb.rpc('product_detail', { p_id: id })); },
+      async kit(id) { return unwrap(await sb.rpc('kit_contents', { p_kit: id })) || []; },
+      // copy items, photos and kits from the warehouse app (admin; the function holds that app's login)
+      async syncWarehouse({ check = false } = {}) {
+        const { data, error } = await sb.functions.invoke('webware-sync', { body: { check } });
+        if (error) {
+          let j = {}; try { j = await error.context.json(); } catch { /* no body */ }
+          throw new ApiError(j.code || 'upstream', j.error || 'Det gick inte att nå lagerappen just nu.');
+        }
+        return data;
+      },
       async count() { const { count, error } = await sb.from('products').select('id', { count: 'exact', head: true }); if (error) throw fromSupabase(error); return count || 0; },
       async import(rows) {
         const total = { inserted: 0, updated: 0, skipped: 0 };
@@ -385,7 +396,7 @@ export function createSupabaseApi(cfg) {
       async orderInfo() { const r = unwrap(await sb.rpc('order_info')); const row = Array.isArray(r) ? r[0] : r; return { order_email: (row && row.order_email) || '', order_company: (row && row.order_company) || '' }; },
       async get() { const rows = unwrap(await sb.from('settings').select('key, value')); return Object.fromEntries(rows.map((r) => [r.key, r.value])); },
       async save(patch) {
-        const map = { contact_name: (v) => cleanText(v, { max: 120 }), contact_phone: (v) => cleanText(v, { max: 40 }), contact_email: (v) => cleanText(v, { max: 254 }), order_email: (v) => cleanText(v, { max: 254 }), order_company: (v) => cleanText(v, { max: 120 }),
+        const map = { contact_name: (v) => cleanText(v, { max: 120 }), contact_phone: (v) => cleanText(v, { max: 40 }), contact_email: (v) => cleanText(v, { max: 254 }), order_email: (v) => cleanText(v, { max: 254 }), stock_email: (v) => cleanText(v, { max: 254 }), order_company: (v) => cleanText(v, { max: 120 }),
           allowed_countries: (v) => String(v).split(/[\s,;]+/).map((c) => c.toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c)),
           sms_gateways: (v) => String(v).split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 10) };
         for (const [k, v] of Object.entries(patch)) if (map[k]) unwrap(await sb.from('settings').update({ value: map[k](v), updated_at: new Date().toISOString() }).eq('key', k));
@@ -427,6 +438,8 @@ export function createSupabaseApi(cfg) {
       async broadcast(subject, text) { return invoke('fleet-mail', { action: 'broadcast', subject, text }); },
       async sms(phone, text) { return invoke('fleet-mail', { action: 'sms', phone, text }); },
       async smsMe() { return invoke('fleet-mail', { action: 'sms_me' }); },
+      // mail the order to the warehouse and text the mechanic a confirmation -> { ok, ref, mailed, sms }
+      async orderParts(items, note = '') { return invoke('fleet-mail', { action: 'order_parts', items, note }); },
       async testNotifyMail() { return invoke('status-notify', { action: 'test_me' }); },
       async smsStaff(text) { return invoke('fleet-mail', { action: 'sms_staff', text }); },
     },
