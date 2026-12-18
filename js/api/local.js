@@ -311,6 +311,7 @@ export function createLocalApi() {
     assistant: {
       // demo mode has no server to hold a shared key: use a personal key (Assistent > Inställningar) - the manuals are searchable without any
       async status() { return { shared: false }; },
+      async quota() { return null; },
       async chat() { throw new ApiError('nokey', 'I demoläge finns ingen delad nyckel. Lägg in din egen Groq-nyckel under Inställningar.'); },
       keys: {
         async list() { needAdmin(); return []; },

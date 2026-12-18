@@ -1003,6 +1003,47 @@ language sql stable security definer set search_path = public, pg_temp as $$
   select public.is_staff() and exists (select 1 from public.llm_api_keys)
 $$;
 
+-- assistant quota (also in live-assistant.sql)
+create table if not exists public.llm_usage (
+  day date not null,
+  key_id bigint not null,
+  model text not null check (char_length(model) <= 80),
+  requests integer not null default 0 check (requests >= 0),
+  tokens bigint not null default 0 check (tokens >= 0),
+  primary key (day, key_id, model)
+);
+alter table public.llm_usage enable row level security;
+revoke all on public.llm_usage from public, anon, authenticated;
+grant select on public.llm_usage to service_role;
+
+-- called by the assistant function (service role only) after each answer: +1 question and the tokens it used
+create or replace function public.llm_usage_add(p_key bigint, p_model text, p_tokens bigint default 0) returns void
+language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  insert into public.llm_usage (day, key_id, model, requests, tokens)
+  values ((now() at time zone 'utc')::date, p_key, left(p_model, 80), 1, greatest(coalesce(p_tokens, 0), 0))
+  on conflict (day, key_id, model) do update set requests = public.llm_usage.requests + 1, tokens = public.llm_usage.tokens + excluded.tokens;
+  delete from public.llm_usage where day < (now() at time zone 'utc')::date - 7;        -- a week of history is plenty
+end $$;
+revoke all on function public.llm_usage_add(bigint, text, bigint) from public, anon, authenticated;
+grant execute on function public.llm_usage_add(bigint, text, bigint) to service_role;
+
+-- what staff see: today's counted usage per model (summed over the keys) and how many keys share the load; no key is revealed
+create or replace function public.llm_quota() returns table (model text, requests bigint, tokens bigint, keys bigint)
+language plpgsql stable security definer set search_path = public, pg_temp as $$
+begin
+  if not public.is_staff() then raise exception 'staff only' using errcode = '42501'; end if;
+  return query
+    select u.model, sum(u.requests)::bigint, sum(u.tokens)::bigint, (select count(*) from public.llm_api_keys)::bigint
+    from public.llm_usage u
+    where u.day = (now() at time zone 'utc')::date and exists (select 1 from public.llm_api_keys k where k.id = u.key_id)
+    group by u.model
+    union all
+    select null::text, 0::bigint, 0::bigint, (select count(*) from public.llm_api_keys)::bigint where not exists (select 1 from public.llm_usage where day = (now() at time zone 'utc')::date);
+end $$;
+revoke all on function public.llm_quota() from public, anon;
+grant execute on function public.llm_quota() to authenticated;
+
 -- admin registers the key printed by scripts/encrypt-manual.mjs, the folder, and whether customers may open the manual
 create or replace function public.set_manual_key(p_model text, p_key text, p_path text, p_public boolean default false) returns void
 language plpgsql security definer set search_path = public, pg_temp as $$
@@ -1159,7 +1200,7 @@ declare t text;
 begin
   foreach t in array array['workshops', 'profiles', 'audit_log', 'machine_models', 'machines', 'calendar_events', 'service_tasks', 'service_records',
                            'inspection_templates', 'inspections', 'inspection_items', 'parts_requests', 'products', 'product_words', 'settings', 'subscriptions',
-                           'machine_images', 'model_documents', 'document_keys', 'staff_phones', 'notify_prefs', 'machine_status_state', 'status_tick', 'messages', 'message_cursors', 'login_attempts', 'used_nonces', 'keepalive_heartbeat', 'llm_api_keys', 'manual_keys'] loop
+                           'machine_images', 'model_documents', 'document_keys', 'staff_phones', 'notify_prefs', 'machine_status_state', 'status_tick', 'messages', 'message_cursors', 'login_attempts', 'used_nonces', 'keepalive_heartbeat', 'llm_api_keys', 'llm_usage', 'manual_keys'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on public.%I from public, anon, authenticated', t);
   end loop;
@@ -1264,7 +1305,7 @@ grant execute on function public.search_products(text, int), public.suggest_quer
   public.verify_audit_chain(), public.create_machine(uuid, text, text, text, text, text, text[], int), public.archive_machine(uuid, boolean), public.rotate_machine_token(uuid),
   public.add_machine_image(uuid, text, text), public.set_main_machine_image(uuid), public.reorder_machine_images(uuid, uuid[]), public.remove_machine_image(uuid),
   public.start_inspection(uuid, uuid), public.staff_directory(), public.order_info(), public.verify_service_task(uuid, boolean), public.add_llm_key(text, text), public.remove_llm_key(bigint),
-  public.llm_key_status(), public.has_llm_api_key(), public.set_manual_key(text, text, text, boolean), public.set_model_document(text, text, text, text, text, boolean, int), public.set_my_phone(text, boolean), public.set_my_notify(boolean), public.send_message(uuid, text, uuid), public.mark_thread_read(text, bigint), public.unread_messages(), public.message_directory(), public.archive_model_document(text, boolean), public.import_products(jsonb), public.admin_set_role(uuid, public.app_role, boolean, uuid) to authenticated;
+  public.llm_key_status(), public.has_llm_api_key(), public.llm_quota(), public.set_manual_key(text, text, text, boolean), public.set_model_document(text, text, text, text, text, boolean, int), public.set_my_phone(text, boolean), public.set_my_notify(boolean), public.send_message(uuid, text, uuid), public.mark_thread_read(text, bigint), public.unread_messages(), public.message_directory(), public.archive_model_document(text, boolean), public.import_products(jsonb), public.admin_set_role(uuid, public.app_role, boolean, uuid) to authenticated;
 grant execute on function public.public_machine(text), public.public_contact(), public.audit_head(),
   public.keepalive_ping(), public.get_manual_key(text) to anon, authenticated;
 

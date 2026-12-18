@@ -461,6 +461,18 @@ await denied('a mechanic cannot list the Groq keys', () => as('authenticated', M
 await denied('nobody can read the key table directly', () => as('authenticated', M2, `select api_key from public.llm_api_keys`));
 await denied('anon cannot even ask whether a key exists', () => as('anon', '', `select public.has_llm_api_key()`));
 await denied('a malformed key is refused', () => as('authenticated', M2, `select public.add_llm_key('x', 'not-a-key')`));
+await ok('assistant quota: the service role counts questions per key and model; staff see only the totals', async () => {
+  const id = (await as('authenticated', M2, `select id from public.llm_key_status()`)).rows[0].id;
+  await as('service_role', '', `select public.llm_usage_add($1, 'openai/gpt-oss-120b', 1200)`, [id]);
+  await as('service_role', '', `select public.llm_usage_add($1, 'openai/gpt-oss-120b', 800)`, [id]);
+  const q = (await as('authenticated', M, `select * from public.llm_quota()`)).rows;
+  const row = q.find((r) => r.model === 'openai/gpt-oss-120b');
+  assert.equal(Number(row.requests), 2); assert.equal(Number(row.tokens), 2000); assert.equal(Number(row.keys), 1);
+  assert.ok(!JSON.stringify(q).includes(GROQ));
+});
+await denied('a mechanic cannot add to the usage counter', () => as('authenticated', M, `select public.llm_usage_add(1, 'x', 5)`));
+await denied('anon cannot read the quota', () => as('anon', '', `select * from public.llm_quota()`));
+await denied('nobody reads the usage table directly', () => as('authenticated', M, `select * from public.llm_usage`));
 await ok('the key never reaches the audit log; the service role can read it, the mirror role cannot', async () => {
   const hit = (await db.query(`select count(*) n from public.audit_log where canon like '%' || $1 || '%' or details::text like '%' || $1 || '%'`, [GROQ])).rows[0].n;
   assert.equal(Number(hit), 0);

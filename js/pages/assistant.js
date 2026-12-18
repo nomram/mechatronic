@@ -12,7 +12,8 @@
 import { html, raw, delegate, $, fitHeight, uid } from '../util.js';
 import { icon, openDialog, toast, confirmDialog } from '../ui.js';
 import { createRagStore } from '../rag-store.js';
-import { askDirect, getPersonalKey, setPersonalKey, clearPersonalKey, getModel, setModel, getBackendPref, setBackendPref, MODELS, looksLikeGroqKey } from '../assistant-client.js';
+import { askDirect, getPersonalKey, setPersonalKey, clearPersonalKey, getModel, setModel, getEffort, setEffort, personalQuota, getBackendPref, setBackendPref, MODEL_CATALOG, EFFORTS, AUTO, modelInfo, looksLikeGroqKey } from '../assistant-client.js';
+import { quotaSummary } from '../../supabase/functions/_shared/assistant-core.js';
 import * as LLM from '../local-llm.js';
 import { LOCAL_LIMITS } from '../../modules/llm-tools.js';
 import { buildContext, mentionedMachines, mentionedModels, citationsIn, renderChat, listItems, wantsMessage, wantsChecklist, QUICK_PROMPTS } from '../../modules/assistant.js';
@@ -23,7 +24,6 @@ import { smsLink } from '../../modules/contact-links.js';
 import * as logger from '../logger.js';
 
 const STORE = 'mp_chat_v1';
-const MODEL_LABEL = { 'llama-3.3-70b-versatile': 'Stor (bäst svar)', 'openai/gpt-oss-120b': 'Stor 2', 'llama-3.1-8b-instant': 'Snabb (sparar gratiskvot)' };
 let rag = null;                                // survives re-renders: the manuals stay loaded while you move around
 let snap = { at: 0, text: '', short: '', machines: [], lines: new Map() };
 
@@ -43,11 +43,12 @@ export async function render(ctx) {
   return {
     title: 'Assistent',
     html: html`<div class="chat-shell" id="shell">
-      <div class="pdf-bar"><div class="grow"><h1 style="font-size:20px">Assistent</h1><div class="muted" id="mode"></div><button class="btn text hidden" id="dl" data-act="dl" style="padding:0;height:auto;min-height:0">Ladda ner offline-assistenten</button></div>
+      <div class="pdf-bar"><div class="grow"><h1 style="font-size:20px">Assistent</h1><div class="muted" id="mode"></div><div class="quota" id="quota" aria-live="polite"></div><button class="btn text hidden" id="dl" data-act="dl" style="padding:0;height:auto;min-height:0">Ladda ner offline-assistenten</button></div>
         <button class="icon-btn" data-act="clear" aria-label="Rensa samtalet" title="Rensa samtalet">${icon('close')}</button>
         <button class="icon-btn" data-act="settings" aria-label="Inställningar" title="Inställningar">${icon('settings')}</button></div>
       <div class="chat-scroll" id="chat" aria-live="polite"></div>
       <div class="chips" id="chips"></div>
+      <div class="ai-bar" id="aibar"></div>
       <form class="chat-input" id="f"><textarea name="q" id="q" rows="1" maxlength="1500" placeholder="Ställ en fråga…" aria-label="Din fråga"></textarea>
         <button type="button" class="icon-btn hidden" id="mic" data-act="mic" aria-label="Tala" title="Tala">${icon('mic')}</button>
         <button class="btn primary" type="submit" id="send" aria-label="Skicka">${icon('next', 20)}</button></form>
@@ -73,6 +74,32 @@ export async function render(ctx) {
       const setMode = () => { $('#mode', root).textContent = modeText(); $('#dl', root).classList.toggle('hidden', !(local.configured && local.webgpu && !local.downloaded)); };
       setMode();
 
+      // ---- the free quota (like Claude's "how much is left today") and the model / thinking pickers ------------------------------------
+      let quota = null;
+      const usingShared = () => !getPersonalKey() && status.shared;
+      async function loadQuota() {
+        try {
+          if (getPersonalKey()) quota = personalQuota();
+          else if (status.shared) { const r = await api.assistant.quota(); quota = r ? quotaSummary(r.usage, r.keys || 1) : null; }
+          else quota = null;
+        } catch { quota = null; }
+        drawQuota();
+      }
+      function drawQuota() {
+        const el = $('#quota', root); if (!el) return;
+        if (!quota || !groqOk() || pickBackend() === 'local') { el.innerHTML = ''; return; }
+        const pct = Math.round(Math.max(0, Math.min(1, quota.fraction)) * 100);
+        const tone = quota.questionsLeft === 0 ? 'out' : pct < 20 ? 'low' : '';
+        const rows = quota.models.map((m) => `${m.label}: ${m.questions} frågor kvar (${m.requests}/${m.requestLimit} använda, ${Math.round(m.tokens / 1000)}k av ${Math.round(m.tokenLimit / 1000)}k tokens)`).join('\n');
+        el.innerHTML = `<div class="qbar ${tone}" role="img" aria-label="Kvar idag: ${pct} procent" title="${esc(rows)}"><i style="width:${pct}%"></i></div><span>Kvar idag: ca <b>${quota.questionsLeft}</b> av ${quota.questionsTotal} frågor</span>`;
+      }
+      function drawBar() {
+        const bar = $('#aibar', root); if (!bar) return;
+        const ms = [{ id: AUTO, label: 'Auto (bäst först, reserv vid fel)' }, ...MODEL_CATALOG.map((m) => ({ id: m.id, label: `${m.label} - ${m.hint}` }))];
+        bar.innerHTML = `<label><span>Modell</span><select id="aimodel" aria-label="Modell">${ms.map((m) => `<option value="${esc(m.id)}" ${m.id === getModel() ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}</select></label>`
+          + `<label><span>Tänk</span><select id="aieffort" aria-label="Tänkenivå (mer tankearbete kostar mer av kvoten)">${EFFORTS.map((e) => `<option value="${e.key}" ${e.key === getEffort() ? 'selected' : ''}>${e.label}</option>`).join('')}</select></label>`;
+      }
+
       // ---- drawing --------------------------------------------------------------------------------------------------------------
       const bubble = (m, i) => {
         if (m.role === 'user') return `<div class="msg me"><div class="bub">${raw(renderChat(m.content, known())).__raw}</div></div>`;
@@ -95,6 +122,8 @@ export async function render(ctx) {
       };
       const typing = (t) => { let el = $('#typing', chat); if (!t) { if (el) el.remove(); return; } if (!el) { el = document.createElement('div'); el.id = 'typing'; el.className = 'msg'; chat.appendChild(el); } el.innerHTML = `<div class="bub ai muted">${esc(t)}</div>`; chat.scrollTop = chat.scrollHeight; };
       draw();
+      drawBar(); loadQuota();
+      $('#aibar', root).addEventListener('change', (e) => { if (e.target.id === 'aimodel') setModel(e.target.value); if (e.target.id === 'aieffort') setEffort(e.target.value); });
 
       // ---- the fleet snapshot (cached for a minute) ---------------------------------------------------------------------------------
       async function snapshot() {
@@ -155,13 +184,14 @@ export async function render(ctx) {
             ].filter(Boolean).join('\n\n');
             typing('Skriver svar…');
             const personal = getPersonalKey();
-            const call = (model) => (personal ? askDirect({ key: personal, messages: convo, context, model }) : api.assistant.chat({ messages: convo, context, model }));
-            try { return { out: await call(getModel()), note: '' }; }
-            catch (e) {
-              if (e.code === 'ratelimit' && getModel() !== 'llama-3.1-8b-instant') {
-                typing('Gratiskvoten är full - försöker med den snabba modellen…');
-                try { return { out: await call('llama-3.1-8b-instant'), note: 'Svarade med den snabba modellen eftersom gratiskvoten för den stora var full.' }; } catch (e2) { return { out: null, note: e2.message }; }
-              }
+            const args = { messages: convo, context, model: getModel(), effort: getEffort() };
+            try {
+              const out = personal ? await askDirect({ key: personal, ...args }) : await api.assistant.chat(args);
+              if (out.quota) { quota = out.quota; drawQuota(); } else loadQuota();
+              const info = modelInfo(out.model);
+              return { out, note: out.fellBack ? `Svarade med ${info ? info.label : out.model} eftersom den först valda modellen inte var tillgänglig eller hade slut på gratiskvot.` : '' };
+            } catch (e) {
+              if (e && e.quota) { quota = e.quota; drawQuota(); } else loadQuota();
               return { out: null, note: e.message || 'Assistenten kunde inte nås.' };
             }
           };
@@ -194,7 +224,12 @@ export async function render(ctx) {
 
           const used = passages.slice(0, 5).map((p) => ({ model: p.model, page: p.page, snippet: snippet(p.text, text, 220) }));
           if (out && out.reply) history.push({ role: 'assistant', content: out.reply, text: true, via, cites: citationsIn(out.reply), items: wantsChecklist(text) ? listItems(out.reply) : [], draft: wantsMessage(text), note });
-          else history.push({ role: 'assistant', via, content: used.length ? 'Det här hittade jag i manualerna:' : 'Jag hittade inget om det i de inlästa manualerna.', passages: used, note });
+          else {
+            const fleetQ = /maskin|\binne\b|ledig|tillgäng|bokad|försen|service|besiktn|status/i.test(text);
+            const lead = via === 'search' ? '' : 'Jag fick inget AI-svar just nu';
+            const body = used.length ? 'Det här hittade jag i manualerna:' : (fleetQ ? 'Så här ser maskinläget ut just nu:\n' + fleet.short.slice(0, 1400) : 'Jag hittade inget om det i de inlästa manualerna.');
+            history.push({ role: 'assistant', via, content: lead ? `${lead} - ${body.charAt(0).toLowerCase()}${body.slice(1)}` : body, passages: used, note });
+          }
         } catch (e) {
           typing(null); logger.error('Assistenten:', e);
           history.push({ role: 'assistant', content: 'Något gick fel när jag skulle svara.', note: e && e.message ? e.message : '' });
@@ -226,12 +261,12 @@ export async function render(ctx) {
               <p class="muted" style="margin:4px 0 8px">Sparas bara i den här webbläsaren och skickas bara till Groq. Skaffa en gratis på console.groq.com. ${getPersonalKey() ? html`<b>En nyckel är sparad.</b>` : ''}</p>
               <form id="kf" class="row wrap"><label class="field grow" style="min-width:200px"><span class="sr">Groq-nyckel</span><input type="password" name="k" placeholder="gsk_…" autocomplete="off" maxlength="200"></label>
                 <button class="btn primary" type="submit">Spara</button>${getPersonalKey() ? html`<button type="button" class="btn danger" data-act="rmkey">Ta bort</button>` : ''}</form></div>
-            <label class="field"><span>Groq-modell</span><select id="mdl">${MODELS.map((m) => html`<option value="${m}" ${m === getModel() ? 'selected' : ''}>${MODEL_LABEL[m] || m}</option>`)}</select></label>
+            <div class="card flat"><h3>Gratiskvot</h3><p class="muted" style="margin:4px 0 0">Groqs gratisplan ger varje modell 100 frågor och 200 000 tokens per dygn (och 10 frågor i minuten). Modell och tänkenivå väljer du ovanför frågefältet; med <b>Auto</b> används den bästa modellen först och nästa tar över när den är full eller inte svarar. Mer tankearbete använder mer av kvoten. Mätaren överst visar vad som är kvar idag.</p></div>
             <p class="muted">${status.shared ? 'En delad Groq-nyckel är inställd av en administratör - du behöver ingen egen.' : 'Ingen delad Groq-nyckel är inställd. En administratör kan lägga in en under Admin > AI.'}</p>
             <p class="muted">Integritet: med Groq skickas din fråga, utdrag ur manualerna och maskindata (nummer, status, anteckningar) till Groq. Med offline-modellen skickas inget. Skriv inga personuppgifter.</p>
             <div class="actions"><button class="btn primary" data-act="close">Klar</button></div>`,
           on: {
-            rmkey: (el, e, c) => { clearPersonalKey(); toast('Nyckeln är borttagen'); c.close(); },
+            rmkey: (el, e, c) => { clearPersonalKey(); toast('Nyckeln är borttagen'); c.close(); loadQuota(); },
             'llm-dl': async (el, e, c) => {
               const bar = c.dlg.querySelector('#llmbar'); const txt = c.dlg.querySelector('#llmtxt'); el.disabled = true; bar.classList.remove('hidden');
               try {
@@ -247,11 +282,10 @@ export async function render(ctx) {
           onOpen: (dlg) => {
             llmBox(dlg);
             dlg.querySelector('#bk').addEventListener('change', (e) => { setBackendPref(e.target.value); setMode(); });
-            dlg.querySelector('#mdl').addEventListener('change', (e) => setModel(e.target.value));
             dlg.querySelector('#kf').addEventListener('submit', (e) => {
               e.preventDefault(); const v = e.target.elements.k.value.trim();
               if (!looksLikeGroqKey(v)) return toast('Det där ser inte ut som en Groq-nyckel (börjar med gsk_).', { error: true });
-              setPersonalKey(v); e.target.elements.k.value = ''; toast('Nyckeln är sparad i den här webbläsaren'); setMode();
+              setPersonalKey(v); e.target.elements.k.value = ''; toast('Nyckeln är sparad i den här webbläsaren'); setMode(); loadQuota();
             });
           },
         });

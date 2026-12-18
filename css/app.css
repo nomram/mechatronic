@@ -934,3 +934,14 @@ dialog > .incoming { position: sticky; top: 0; left: auto; transform: none; widt
 @keyframes incoming-in { from { opacity: 0; transform: translate(-50%, -12px); } to { opacity: 1; transform: translate(-50%, 0); } }
 @media (prefers-reduced-motion: reduce) { .incoming { animation: none; } }
 .icon-btn.on-duty { position: relative; } .icon-btn.on-duty::after { content: ''; position: absolute; right: 6px; top: 6px; width: 9px; height: 9px; border-radius: 50%; background: #22a35a; box-shadow: 0 0 0 2px var(--bg, #fff); }
+
+/* assistant: how much of today's free quota is left, and the model / thinking pickers */
+.quota { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted, #667); margin-top: 2px; }
+.quota:empty { display: none; }
+.qbar { flex: 0 0 90px; height: 6px; border-radius: 3px; background: color-mix(in srgb, currentColor 18%, transparent); overflow: hidden; }
+.qbar i { display: block; height: 100%; background: var(--accent, #1a6dd9); border-radius: 3px; transition: width .3s; }
+.qbar.low i { background: #d98a00; } .qbar.out i { background: #c62828; }
+.ai-bar { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 0 2px; font-size: 12px; }
+.ai-bar label { display: flex; align-items: center; gap: 4px; }
+.ai-bar span { color: var(--muted, #667); }
+.ai-bar select { min-height: 32px; padding: 2px 6px; font-size: 12px; max-width: 46vw; }

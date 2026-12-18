@@ -183,14 +183,22 @@ export function createSupabaseApi(cfg) {
     assistant: {
       async status() { try { return { shared: !!unwrap(await sb.rpc('has_llm_api_key')) }; } catch { return { shared: false }; } },
       // the shared key stays on the server: the function adds the system prompt, enforces the limits and calls Groq
-      async chat({ messages, context, model }) {
-        const { data, error } = await sb.functions.invoke('assistant', { body: { messages, context, model } });
+      async chat({ messages, context, model, effort, actions }) {
+        const { data, error } = await sb.functions.invoke('assistant', { body: { messages, context, model, effort, actions } });
         if (error) {
           let j = {}; try { j = await error.context.json(); } catch { /* no body */ }
           if (error.context && error.context.status === 401) window.dispatchEvent(new Event('mp:session-expired'));
-          throw new ApiError(j.code || 'upstream', j.error || 'Assistenten kunde inte nås just nu.');
+          const err = new ApiError(j.code || 'upstream', j.error || 'Assistenten kunde inte nås just nu.'); err.quota = j.quota || null; throw err;
         }
         return data;
+      },
+      // today's free quota of the shared keys (the meter): counted on the server, shown to every signed-in staff member
+      async quota() {
+        try {
+          const rows = unwrap(await sb.rpc('llm_quota')) || [];
+          const keys = Number((rows[0] && rows[0].keys) || 0);
+          return { keys, usage: rows.filter((r) => r.model).map((r) => ({ model: r.model, requests: Number(r.requests), tokens: Number(r.tokens) })) };
+        } catch { return null; }
       },
       keys: {
         async list() { return unwrap(await sb.rpc('llm_key_status')) || []; },
