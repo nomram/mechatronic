@@ -8,6 +8,8 @@ import { mapProductRows } from '../../modules/product-import.js';
 import * as logger from '../logger.js';
 import { add as basketAdd, setQty as basketSetQty, remove as basketRemove, units as basketUnits, toOrderLines, clampQty, MAX_QTY, MAX_LINES } from '../../modules/basket.js';
 import { loadBasket, saveBasket } from '../basket.js';
+import { sharedRagStore } from '../rag-store.js';
+import { snippet } from '../../modules/rag.js';
 
 export async function render(ctx) {
   const { api } = ctx;
@@ -227,6 +229,26 @@ export async function render(ctx) {
         });
       }
 
+      // search the text of every manual for a word or number; each hit opens that page (the manual's own search opens with the same word)
+      async function searchManuals(q, mans, out) {
+        if (!out) return;
+        if (q.length < 2) { out.innerHTML = '<div class="muted">Skriv minst två tecken.</div>'; return; }
+        const rag = sharedRagStore(api); const codes = mans.map((m) => m.code);
+        if (codes.some((c) => !rag.has(c))) out.innerHTML = '<div class="muted">Läser in manualerna… första gången kan det ta en stund.</div>';
+        try {
+          await rag.load(codes, (code, pr) => { if (out.isConnected) out.innerHTML = `<div class="muted">Läser in manualen ${esc(code)}… ${Math.round(pr * 100)} %</div>`; });
+        } catch (e) { logger.error('Manualsökning:', e); }
+        if (!out.isConnected) return;
+        const ready = rag.available();
+        if (!ready.length) { out.innerHTML = '<div class="muted">Manualernas text kunde inte läsas in (ingen sökbar text eller fel nyckel).</div>'; return; }
+        const seen = new Set(); const hits = [];
+        for (const r of rag.search(q, { k: 24 })) { const key = r.doc.model + ':' + r.doc.page; if (seen.has(key)) continue; seen.add(key); hits.push(r); if (hits.length >= 8) break; }
+        const nameOfModel = (m) => (ready.find((x) => x.model === m) || {}).name || m;
+        out.innerHTML = hits.length ? html`${hits.map((r) => html`<a href="#/manual/${r.doc.model}" class="art-hit" data-act="openman" data-href="#/manual/${encodeURIComponent(r.doc.model)}?p=${r.doc.page}&s=${encodeURIComponent(q)}"><b>${nameOfModel(r.doc.model)} · sida ${r.doc.page}</b><span class="muted">${snippet(r.doc.text, q, 200)}</span></a>`)}
+          <div class="muted small">Sökte i ${ready.length} manual${ready.length === 1 ? '' : 'er'}. Tryck på en träff för att öppna sidan.</div>`.__raw
+          : html`<div class="muted">Inga träffar på "${q}" i manualerna. Prova ett annat nummer eller ett kortare ord.</div>`.__raw;
+      }
+
       // one article: photo(s), numbers (tap to search), kits, the same article under other numbers, numbers that look alike
       async function showArticle(id, fallback) {
         let d = null;
@@ -237,19 +259,36 @@ export async function render(ctx) {
         const nums = numbersOf(p.alt_numbers);
         const mini = (x, i, kind) => html`<button class="chip" data-act="art" data-id="${x.id}" title="${x.name || ''}">${https(x.thumb) ? html`<img src="${x.thumb}" alt="" style="width:22px;height:22px;border-radius:5px;object-fit:cover;margin-right:6px;vertical-align:middle">` : ''}${x.part_number}${x.why && kind === 'rel' ? html` <span class="muted">(${x.why})</span>` : ''}</button>`;
         let next = null;
+        const mans = (await api.models.list().catch(() => [])).filter((m) => m.manual_path);
+        const sub = [p.manufacturer, p.btk].filter(Boolean);
+        const nameSv = (p.name_sv || '').trim(); const nameEn = (p.name_en || '').trim();
+        const title = nameSv || nameEn;
+        const chips = (arr, fn) => html`<div class="row wrap" style="gap:8px">${arr.map(fn)}</div>`;
         await openDialog({
-          body: html`<div class="row"><h2 class="grow">${p.part_number}</h2><button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div>
-            ${imgs.length ? html`<div class="stack" style="gap:8px"><img id="bigimg" src="${imgs[0].full}" alt="${p.name_sv || p.name_en || p.part_number}" style="width:100%;max-height:260px;object-fit:contain;border-radius:10px;background:var(--surface-2,#eee)">
+          wide: true,
+          body: html`<div class="art stack">
+            <div class="row" style="align-items:flex-start"><div class="grow"><h2 style="margin:0">${p.part_number}</h2>${title ? html`<div class="art-name">${title}</div>` : ''}
+              ${nameSv && nameEn && nameEn.toLowerCase() !== nameSv.toLowerCase() ? html`<div class="muted">${nameEn}</div>` : ''}</div>
+              <button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div>
+            ${imgs.length ? html`<div class="stack" style="gap:8px"><img id="bigimg" src="${imgs[0].full}" alt="${title || p.part_number}" style="width:100%;max-height:260px;object-fit:contain;border-radius:10px;background:var(--surface-2,#eee)">
               ${imgs.length > 1 ? html`<div class="row wrap">${imgs.map((i) => html`<button class="icon-btn" data-act="img" data-src="${i.full}" aria-label="Visa bilden" style="width:52px;height:52px;padding:0"><img src="${https(i.thumb) || i.full}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:8px"></button>`)}</div>` : ''}</div>` : ''}
-            <dl class="kv"><dt>Namn</dt><dd>${p.name_sv || '-'}</dd><dt>English</dt><dd>${p.name_en || '-'}</dd><dt>Tillverkare</dt><dd>${p.manufacturer || '-'}</dd>
+            ${(p.manufacturer || p.btk || (p.stock !== null && p.stock !== undefined) || p.location || p.comments) ? html`<dl class="kv" style="margin:0">
+              ${p.manufacturer ? html`<dt>Tillverkare</dt><dd>${p.manufacturer}</dd>` : ''}
               ${p.btk ? html`<dt>Lagernummer</dt><dd><button class="btn text" data-act="num" data-q="${p.btk}" style="padding:0;height:auto;min-height:0">${p.btk}</button></dd>` : ''}
-              ${p.stock !== null && p.stock !== undefined ? html`<dt>Lagersaldo</dt><dd>${stockText(p.stock)}${p.location ? ' · hylla ' + p.location : ''}</dd>` : ''}
-              ${p.comments ? html`<dt>Kommentar</dt><dd>${p.comments}</dd>` : ''}</dl>
-            ${nums.length ? html`<div><h3>Andra nummer</h3><div class="row wrap" style="margin-top:6px">${nums.map((n) => html`<button class="chip" data-act="num" data-q="${n}">${n}</button>`)}</div><div class="muted">Tryck på ett nummer för att söka på det.</div></div>` : ''}
-            ${related.length ? html`<div><h3>Samma artikel</h3><div class="row wrap" style="margin-top:6px">${related.map((x, i) => mini(x, i, 'rel'))}</div></div>` : ''}
-            ${kits.length ? html`<div><h3>Ingår i kit</h3><div class="row wrap" style="margin-top:6px">${kits.map((k) => html`<button class="chip" data-act="kit" data-id="${k.id}" data-name="${k.name}">${k.name}${k.kitnumber ? ' (' + k.kitnumber + ')' : ''} · ${k.quantity} st av ${k.size} delar</button>`)}</div></div>` : ''}
-            ${similar.length ? html`<div><h3>Liknande nummer</h3><div class="row wrap" style="margin-top:6px">${similar.map((x, i) => mini(x, i, 'sim'))}</div></div>` : ''}
-            <div class="actions">${p.link ? html`<a class="btn" href="${p.link}" target="_blank" rel="noopener noreferrer">Öppna länk</a>` : ''}<button class="btn" data-act="copy">${icon('copy', 18)} Kopiera artikelnummer</button><button class="btn primary" data-act="tobasket">${icon('cart', 18)} Lägg i korg</button></div>`,
+              ${p.stock !== null && p.stock !== undefined ? html`<dt>Lagersaldo</dt><dd>${stockText(p.stock)} <span class="muted">(kan vara felaktigt)</span></dd>` : ''}
+              ${p.location ? html`<dt>Hylla</dt><dd>${p.location}</dd>` : ''}
+              ${p.comments ? html`<dt>Kommentar</dt><dd>${p.comments}</dd>` : ''}</dl>` : ''}
+            ${nums.length ? html`<div class="art-sec tight"><h3>Andra nummer</h3>${chips(nums, (n) => html`<button class="chip" data-act="num" data-q="${n}">${n}</button>`)}<div class="muted small">Tryck på ett nummer för att söka på det.</div></div>` : ''}
+            ${kits.length ? html`<div class="art-sec tight"><h3>Ingår i kit</h3>${chips(kits, (k) => html`<button class="chip" data-act="kit" data-id="${k.id}" data-name="${k.name}">${k.name}${k.kitnumber ? ' (' + k.kitnumber + ')' : ''} · ${k.quantity} st av ${k.size} delar</button>`)}</div>` : ''}
+            ${(related.length || similar.length) ? html`<div class="art-sec apart stack" style="gap:14px">
+              ${related.length ? html`<div><h3>Finns även som</h3>${chips(related, (x, i) => mini(x, i, 'rel'))}</div>` : ''}
+              ${similar.length ? html`<div><h3>Liknande nummer</h3>${chips(similar, (x, i) => mini(x, i, 'sim'))}</div>` : ''}</div>` : ''}
+            <div class="art-sec apart stack" style="gap:8px"><h3>Sök i manualerna</h3>
+              ${mans.length ? html`<form id="msf" class="row" style="gap:8px"><label class="field grow" style="margin:0"><span class="sr">Sök i manualerna</span><input name="q" type="search" value="${p.part_number}" maxlength="80" autocomplete="off"></label><button class="btn primary" type="submit">${icon('search', 18)} Sök</button></form>
+                <div class="row wrap" style="gap:6px"><span class="muted small">Sök på:</span><button type="button" class="chip" data-act="mfill" data-q="${p.part_number}">${p.part_number}</button>${title ? html`<button type="button" class="chip" data-act="mfill" data-q="${title}">${title}</button>` : ''}${nums.slice(0, 3).map((n) => html`<button type="button" class="chip" data-act="mfill" data-q="${n}">${n}</button>`)}</div>
+                <div id="mres" class="stack" style="gap:6px" role="status" aria-live="polite"></div>`
+                : html`<div class="muted">Inga manualer med sökbar text är inlagda än.</div>`}</div>
+            <div class="actions">${p.link ? html`<a class="btn" href="${p.link}" target="_blank" rel="noopener noreferrer">Öppna länk</a>` : ''}<button class="btn" data-act="copy">${icon('copy', 18)} Kopiera artikelnummer</button><button class="btn primary" data-act="tobasket">${icon('cart', 18)} Lägg i korg</button></div></div>`,
           on: {
             tobasket: (el, e, c) => { next = { basket: true }; c.close(); },
             copy: async () => { try { await navigator.clipboard.writeText(p.part_number); toast('Kopierat'); } catch { toast(p.part_number); } },
@@ -257,10 +296,14 @@ export async function render(ctx) {
             num: (el, e, c) => { next = { q: el.dataset.q }; c.close(); },
             art: (el, e, c) => { next = { id: el.dataset.id }; c.close(); },
             kit: (el, e, c) => { next = { kit: el.dataset.id, name: el.dataset.name }; c.close(); },
+            mfill: (el, e, c) => { const f = c.dlg.querySelector('#msf'); if (f) { f.elements.q.value = el.dataset.q; f.requestSubmit(); } },
+            openman: (el, e, c) => { next = { href: el.dataset.href }; c.close(); },
           },
+          onSubmit: async (form, c) => { if (form.id === 'msf') await searchManuals(String(form.elements.q.value || '').trim(), mans, c.dlg.querySelector('#mres')); },
         });
         if (!next) return;
         if (next.basket) { await addToBasket({ ...p, id: p.id || id }); return; }
+        if (next.href) { ctx.go(next.href); return; }
         if (next.q) { input.value = next.q; mem.set('q', next.q); run(); window.scrollTo({ top: 0 }); }
         else if (next.id) await showArticle(next.id);
         else if (next.kit) await showKit(Number(next.kit), next.name, id);

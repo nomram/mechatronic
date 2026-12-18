@@ -13,7 +13,7 @@
 // the database audit-logs it). It can also draft a checklist (you decide to save it) and message drafts (you send them from your own app).
 import { html, raw, delegate, $, fitHeight, uid } from '../util.js';
 import { icon, openDialog, toast, confirmDialog } from '../ui.js';
-import { createRagStore } from '../rag-store.js';
+import { sharedRagStore } from '../rag-store.js';
 import { askDirect, getPersonalKey, setPersonalKey, clearPersonalKey, getModel, setModel, getEffort, setEffort, personalQuota, getBackendPref, setBackendPref, MODEL_CATALOG, EFFORTS, AUTO, modelInfo, looksLikeGroqKey } from '../assistant-client.js';
 import { quotaSummary } from '../../supabase/functions/_shared/assistant-core.js';
 import { extractActions, describeAction } from '../../modules/assistant-actions.js';
@@ -36,7 +36,7 @@ const saveChat = (m) => { try { sessionStorage.setItem(STORE, JSON.stringify(m.s
 
 export async function render(ctx) {
   const { api } = ctx;
-  if (!rag) rag = createRagStore(api);
+  if (!rag) rag = sharedRagStore(api);
   const [status, models, localStatus] = await Promise.all([api.assistant.status(), api.models.list().catch(() => []), LLM.status().catch(() => ({ configured: false, webgpu: false, downloaded: false, ready: false }))]);
   // spare parts lists, circuits ... are searchable too; a file shared by several models is indexed once
   const docRows = (await Promise.all(models.map((m) => api.documents.list(m.code).catch(() => [])))).flat();

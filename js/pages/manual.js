@@ -107,6 +107,8 @@ export async function render(ctx) {
           viewer.onZoom((z) => { $('#zl', root).textContent = `${Math.round(z * 100)}%`; });
           say(`${viewer.numPages} sidor`);
           logger.info('Manual öppnad:', info.model, viewer.numPages, 'sidor');
+          const term = String((ctx.query && ctx.query.s) || '').slice(0, 80);          // from the catalogue: #/manual/IC325?p=45&s=714.850
+          if (term) setTimeout(() => { const sp = $('#sp', root); const f = $('#sf', root); if (!sp || !f || !viewer) return; sp.classList.remove('hidden'); f.elements.q.value = term; window.dispatchEvent(new Event('resize')); f.requestSubmit(); }, 600);
           const want = Number(ctx.query && ctx.query.p); if (Number.isInteger(want) && want > 1) setTimeout(() => viewer && viewer.goTo(want), 150);   // a citation link: #/manual/IC325?p=45
 
           if (canAnnotate) {

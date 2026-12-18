@@ -47,3 +47,7 @@ export function createRagStore(api) {
     },
   };
 }
+
+// one store for the whole app: the manuals stay loaded while you move between the assistant and the catalogue
+let shared = null;
+export const sharedRagStore = (api) => shared || (shared = createRagStore(api));
