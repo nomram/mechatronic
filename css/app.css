@@ -941,6 +941,7 @@ dialog > .incoming { position: sticky; top: 0; left: auto; transform: none; widt
 .art-sec { display: flex; flex-direction: column; gap: 8px; }
 .art-sec h3 { margin: 0; font-size: 13px; letter-spacing: .02em; text-transform: uppercase; color: var(--muted, #667); }
 .art-sec.apart { border-top: 1px solid var(--line, rgba(128, 128, 128, .28)); padding-top: 16px; margin-top: 6px; }
+.hist-item { padding: 8px 10px; border-left: 3px solid var(--primary); background: var(--surface-2, rgba(128, 128, 128, .08)); border-radius: 0 8px 8px 0; font-size: 14px; }
 .art-hit { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2, rgba(128, 128, 128, .1)); color: inherit; text-decoration: none; }
 .art-hit:hover, .art-hit:focus-visible { outline: 2px solid var(--primary); }
 .filters { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; }

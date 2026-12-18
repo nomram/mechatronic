@@ -6,6 +6,7 @@ import { buildEventRange, formatRange, isoToStockholm, todayStockholm, stockholm
 import { addDays, dayInfo } from '../../modules/holidays-se.js';
 import { createRangePicker } from '../range-picker.js';
 import { weekEnd, weekStart } from '../../modules/range-pick.js';
+import { describeHistory, changeLines } from '../../modules/event-history.js';
 
 const KINDS = [['rental', 'Uthyrning'], ['service', 'Service / besiktning'], ['reserved', 'Reserverad']];
 
@@ -14,6 +15,8 @@ const KINDS = [['rental', 'Uthyrning'], ['service', 'Service / besiktning'], ['r
  * @param {{api:object, machines:{id:string,number:string,name:string}[], event?:object, machineId?:string, range?:{start:string,end:string,startTime?:string,endTime?:string}}} o
  * @returns {Promise<boolean>} true if something was saved
  */
+const minute = (iso) => Math.floor(new Date(iso).getTime() / 60000);       // the form knows minutes, not seconds: a booking is only 'moved' when its minute changes
+
 export async function openEventDialog({ api, machines, event = null, machineId = '', range = null, kind = '' }) {
   let v;
   if (event) {
@@ -27,13 +30,14 @@ export async function openEventDialog({ api, machines, event = null, machineId =
   }
   let mode = !event && range && range.weeks ? 'weeks' : 'days';
   if (mode === 'weeks') { v.startDate = weekStart(v.startDate); v.endDate = weekEnd(v.endDate); v.allDay = true; }
-  const readOnlyMachine = !!event || !!machineId;
+  const readOnlyMachine = !event && !!machineId;               // an existing booking can be moved to another machine
   let machineEvents = [];
   let saved = false;
 
   await openDialog({
     wide: true,
     body: html`<div class="row"><h2 class="grow">${event ? 'Ändra bokning' : 'Ny bokning'}</h2><button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div>
+      ${event ? html`<div class="muted">${KINDS.find((k) => k[0] === event.kind)[1]} · ${(machines.find((m) => m.id === event.machine_id) || {}).number || event.machine_number || ''} · ${formatRange(event)}${event.cancelled_at ? ' · borttagen' : ''}</div>` : ''}
       <form id="ef" class="stack" style="gap:14px">
         <div class="seg" role="group" aria-label="Typ">${KINDS.map(([k, l]) => html`<button type="button" data-act="kind" data-k="${k}" aria-pressed="${k === v.kind}">${l}</button>`)}</div>
         <label class="field"><span>Maskin</span><select name="machine_id" ${readOnlyMachine ? 'disabled' : ''}>${machines.map((m) => html`<option value="${m.id}" ${m.id === v.machine_id ? 'selected' : ''}>${m.number}${m.name ? ` - ${m.name}` : ''}</option>`)}</select></label>
@@ -47,11 +51,13 @@ export async function openEventDialog({ api, machines, event = null, machineId =
           <label class="field grow"><span>Slutdatum</span><input type="date" name="endDate" value="${v.endDate}" required></label>
           <label class="field grow" data-time><span>Sluttid</span><input type="time" name="endTime" value="${v.endTime}"></label></div>
         <div id="hint" class="muted"></div>
+        ${event ? html`<div id="diff" class="banner hidden" role="status" aria-live="polite"></div>` : ''}
         <label class="field"><span>Rubrik (valfritt)</span><input type="text" name="title" maxlength="120" value="${v.title}"></label>
         <label class="field"><span>Anteckning</span><textarea name="note" maxlength="2000">${v.note}</textarea></label>
         <div class="actions">${event && !event.cancelled_at ? html`<button type="button" class="btn danger" data-act="cancel" style="margin-right:auto">${icon('trash', 18)} Ta bort bokningen</button>` : ''}
-          <button type="button" class="btn text" data-act="close">Stäng</button><button class="btn primary" type="submit">Spara</button></div>
-      </form>`,
+          <button type="button" class="btn text" data-act="close">Stäng</button><button class="btn primary" type="submit">${event ? 'Spara ändringar' : 'Spara'}</button></div>
+      </form>
+      ${event ? html`<div class="art-sec apart"><h3>Ändringshistorik</h3><div id="hist" class="stack" style="gap:10px"><div class="muted">Läser…</div></div><div class="muted small">Varje ändring sparas med namn och tid och går inte att ta bort.</div></div>` : ''}`,
     on: {
       mode: (el, e, c) => { mode = el.dataset.m; c.dlg.querySelectorAll('[data-act="mode"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.m === mode))); c.dlg.__setMode(mode); },
       kind: (el, e, c) => { v.kind = el.dataset.k; c.dlg.querySelectorAll('[data-act="kind"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === v.kind))); },
@@ -63,7 +69,7 @@ export async function openEventDialog({ api, machines, event = null, machineId =
     },
     onOpen: (dlg) => {
       const f = dlg.querySelector('#ef');
-      const machineNow = () => (event ? event.machine_id : (f.elements.machine_id.value || machineId));
+      const machineNow = () => (f.elements.machine_id.value || (event && event.machine_id) || machineId);
       const picker = createRangePicker({
         start: v.startDate, end: v.endDate, mode, ignoreId: event ? event.id : null,
         events: () => machineEvents.filter((e) => e.machine_id === machineNow()),
@@ -80,6 +86,27 @@ export async function openEventDialog({ api, machines, event = null, machineId =
       // the machine's other bookings (shown in the picker so you can see what is taken); a failure here only means no markings
       const today = todayStockholm();
       Promise.resolve(api.events.list({ from: stockholmToIso(addDays(today, -62), '00:00'), to: stockholmToIso(addDays(today, 500), '00:00') })).then((l) => { machineEvents = Array.isArray(l) ? l : []; picker.refresh(); }).catch(() => {});
+      // what this save would change, shown before saving: "Slut: 5 mar → 7 mar"
+      const showDiff = () => {
+        const box = dlg.querySelector('#diff'); if (!box || !event) return;
+        let r; try { r = buildEventRange({ startDate: f.elements.startDate.value, startTime: f.elements.startTime.value, endDate: f.elements.endDate.value, endTime: f.elements.endTime.value, allDay: f.elements.allDay.checked }); } catch { box.classList.add('hidden'); return; }
+        const num = (id) => (machines.find((m) => m.id === id) || {}).number || '?';
+        const changes = {};
+        const nowMachine = f.elements.machine_id.value || event.machine_id;
+        if (nowMachine !== event.machine_id) changes.machine_id = { from: num(event.machine_id), to: num(nowMachine) };
+        if (v.kind !== event.kind) changes.kind = { from: event.kind, to: v.kind };
+        if (minute(r.starts_at) !== minute(event.starts_at)) changes.starts_at = { from: event.starts_at, to: r.starts_at };
+        if (minute(r.ends_at) !== minute(event.ends_at)) changes.ends_at = { from: event.ends_at, to: r.ends_at };
+        if (!!r.all_day !== !!event.all_day) changes.all_day = { from: !!event.all_day, to: !!r.all_day };
+        if (f.elements.title.value.trim() !== (event.title || '').trim()) changes.title = { from: event.title || '', to: f.elements.title.value.trim() };
+        if (f.elements.note.value.trim() !== (event.note || '').trim()) changes.note = { from: event.note || '', to: f.elements.note.value.trim() };
+        const lines = changeLines({ action: 'update', details: { changes } }, { allDay: !!r.all_day });
+        box.classList.toggle('hidden', !lines.length);
+        box.replaceChildren(); if (!lines.length) return;
+        const b = document.createElement('b'); b.textContent = 'Du ändrar:'; const ul = document.createElement('ul'); ul.style.cssText = 'margin:4px 0 0;padding-left:18px';
+        for (const t of lines) { const li = document.createElement('li'); li.textContent = t; ul.appendChild(li); }
+        box.append(b, ul);
+      };
       const sync = () => {
         const wk = mode === 'weeks';
         if (wk) f.elements.allDay.checked = true;
@@ -89,19 +116,43 @@ export async function openEventDialog({ api, machines, event = null, machineId =
         const sd = f.elements.startDate.value; const ed = f.elements.endDate.value;
         const notes = [sd, ed].filter(Boolean).map((d) => dayInfo(d)).filter((i) => i.red || i.kind === 'eve').map((i) => `${i.iso}: ${i.name || 'söndag'}`);
         dlg.querySelector('#hint').textContent = notes.length ? `Obs: ${notes.join(' · ')}` : '';
+        showDiff();
       };
       f.addEventListener('input', sync); f.addEventListener('change', sync); sync();
+      // who changed this booking, when, and from what to what
+      if (event) {
+        const hist = dlg.querySelector('#hist');
+        Promise.resolve(api.events.history(event.id)).then((rows) => {
+          const items = describeHistory(rows, { allDay: !!event.all_day });
+          hist.replaceChildren();
+          if (!items.length) { const m = document.createElement('div'); m.className = 'muted'; m.textContent = 'Inga ändringar är sparade än.'; hist.appendChild(m); return; }
+          for (const it of items) {
+            const box = document.createElement('div'); box.className = 'hist-item';
+            const head = document.createElement('div'); const who = document.createElement('b'); who.textContent = it.who; const when = document.createElement('span'); when.className = 'muted'; when.textContent = ' · ' + it.when; head.append(who, when);
+            const ul = document.createElement('ul'); ul.style.cssText = 'margin:2px 0 0;padding-left:18px';
+            for (const t of it.lines) { const li = document.createElement('li'); li.textContent = t; ul.appendChild(li); }
+            box.append(head, ul); hist.appendChild(box);
+          }
+        }).catch(() => { hist.textContent = 'Historiken kunde inte läsas just nu.'; });
+      }
     },
     onSubmit: async (form, c) => {
       const el = form.elements;
       const r = buildEventRange({ startDate: el.startDate.value, startTime: el.startTime.value, endDate: el.endDate.value, endTime: el.endTime.value, allDay: el.allDay.checked });
-      const machine_id = event ? event.machine_id : (el.machine_id.value || machineId);
+      const machine_id = el.machine_id.value || (event && event.machine_id) || machineId;
       if (!machine_id) throw new Error('Välj en maskin.');
       // already taken at that time: it can still be booked (a service visit during a rental is real), but only after a yes
-      const moved = !event || r.starts_at !== event.starts_at || r.ends_at !== event.ends_at;
+      const moved = !event || minute(r.starts_at) !== minute(event.starts_at) || minute(r.ends_at) !== minute(event.ends_at);
       const taken = moved ? (await api.events.list({ from: r.starts_at, to: r.ends_at })).filter((x) => x.machine_id === machine_id && !x.cancelled_at && (!event || x.id !== event.id)) : [];
       if (taken.length && !await confirmDialog({ title: 'Maskinen är redan bokad', text: taken.slice(0, 3).map((x) => `${KINDS.find((k) => k[0] === x.kind)[1]}${x.title ? ' "' + x.title + '"' : ''}: ${formatRange(x)}`).join(' · '), ok: 'Boka ändå', cancel: 'Ändra datum', danger: true })) return;
-      if (event) await api.events.update(event.id, { kind: v.kind, title: el.title.value, note: el.note.value, ...r });
+      // only what really changed is sent, so the history shows exactly that (an untouched time keeps its seconds)
+      if (event) {
+        const patch = { kind: v.kind, title: el.title.value, note: el.note.value, all_day: r.all_day };
+        if (minute(r.starts_at) !== minute(event.starts_at)) patch.starts_at = r.starts_at;
+        if (minute(r.ends_at) !== minute(event.ends_at)) patch.ends_at = r.ends_at;
+        if (machine_id !== event.machine_id) patch.machine_id = machine_id;
+        await api.events.update(event.id, patch);
+      }
       else await api.events.create({ machine_id, kind: v.kind, title: el.title.value, note: el.note.value, ...r });
       saved = true; toast('Bokningen är sparad'); c.close();
     },

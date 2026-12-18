@@ -62,9 +62,9 @@ export async function render(ctx) {
         fbox.innerHTML = `
           <label><span>Tillverkare</span><select data-f="mf">${opt('', 'Alla', f.mf)}${mfs.map((m) => opt(m.name, `${m.name} (${m.n})`, f.mf)).join('')}</select></label>
           <label><span>Maskin</span><select data-f="machine">${opt('', 'Alla', f.machine)}${(models || []).map((m) => opt(m.code, m.code + (m.name && m.name !== m.code ? ' - ' + m.name : ''), f.machine)).join('')}</select></label>
-          <label><span>Lagerplats</span><select data-f="loc">${opt('', 'Alla', f.loc)}${locs.map((l) => opt(l.name, `${l.name} (${l.n})`, f.loc)).join('')}</select></label>
+          ${locs.length ? `<label><span>Lagerplats</span><select data-f="loc">${opt('', 'Alla', f.loc)}${locs.map((l) => opt(l.name, `${l.name} (${l.n})`, f.loc)).join('')}</select></label>` : ''}
           <label><span>Lager</span><select data-f="stock">${opt('', 'Alla', f.stock)}${opt('in', 'I lager', f.stock)}${opt('out', 'Slut i lager', f.stock)}</select></label>
-          <label><span>Sortera</span><select data-f="sort">${opt('', 'Bäst träff / nummer', f.sort)}${opt('name', 'Namn', f.sort)}${opt('manufacturer', 'Tillverkare', f.sort)}${opt('location', 'Lagerplats', f.sort)}${opt('stock', 'Lagersaldo (mest först)', f.sort)}</select></label>
+          <label><span>Sortera</span><select data-f="sort">${opt('', 'Bäst träff / nummer', f.sort)}${opt('name', 'Namn', f.sort)}${opt('manufacturer', 'Tillverkare', f.sort)}${(locs.length ? opt('location', 'Lagerplats', f.sort) : '')}${opt('stock', 'Lagersaldo (mest först)', f.sort)}</select></label>
           <label class="check"><input type="checkbox" data-f="img" ${f.img ? 'checked' : ''}> Bara med bild</label>
           <button type="button" class="btn text" data-act="clearf" ${(f.mf || f.loc || f.stock || f.img || f.machine || f.sort) ? '' : 'hidden'}>Rensa filter</button>`;
       };

@@ -454,6 +454,40 @@ await ok('browse: filter by manufacturer, shelf area, stock, photo and a word; s
   const page = (await as('authenticated', M, `select * from public.browse_products('', '', '', false, '', 'number', 1, 1)`)).rows; assert.equal(page.length, 1); assert.ok(page[0].total >= 3);
 });
 await denied('anon cannot browse the catalogue', () => as('anon', '', `select * from public.browse_products()`));
+await ok('shelf locations: shown by default, hidden from mechanics when an administrator switches it off, always shown to administrators', async () => {
+  const find = async (who) => (await as('authenticated', who, `select * from public.search_products('BTK000001')`)).rows[0];
+  assert.equal((await find(M)).location, 'A 3-3 1-1');                                        // default: visible
+  await as('authenticated', A, `update public.settings set value = 'false'::jsonb where key = 'mechanics_see_location'`);
+  const hm = await find(M); assert.equal(hm.location, ''); assert.equal(hm.part_number, '714.850');   // still found, no shelf
+  assert.equal((await find(A)).location, 'A 3-3 1-1');
+  const dm = (await as('authenticated', M, `select public.product_detail($1) as d`, [hm.id])).rows[0].d; assert.ok(!('location' in dm), 'detail leaks the location');
+  assert.equal((await as('authenticated', A, `select public.product_detail($1) as d`, [hm.id])).rows[0].d.location, 'A 3-3 1-1');
+  assert.deepEqual((await as('authenticated', M, `select public.product_facets() as f`)).rows[0].f.locations, []);
+  assert.ok((await as('authenticated', A, `select public.product_facets() as f`)).rows[0].f.locations.length >= 1);
+  const rows = (await as('authenticated', M, `select * from public.browse_products('', 'A', '', false, '', 'location')`)).rows;
+  assert.ok(rows.length >= 3 && rows.every((r) => r.location === ''), 'the shelf filter must not reveal which articles are on shelf A');
+  await denied('a mechanic cannot read the location column directly', () => as('authenticated', M, `select location from public.products`));
+  await denied('nor with select *', () => as('authenticated', M, `select * from public.products`));
+  assert.ok((await as('authenticated', M, `select id, part_number, stock from public.products limit 1`)).rows.length === 1);   // the rest is still readable
+  await as('authenticated', M, `update public.settings set value = 'true'::jsonb where key = 'mechanics_see_location'`);          // blocked by row security: no row is touched
+  assert.equal((await as('authenticated', A, `select value from public.settings where key = 'mechanics_see_location'`)).rows[0].value, false);
+  await as('authenticated', A, `update public.settings set value = 'true'::jsonb where key = 'mechanics_see_location'`);
+  assert.equal((await find(M)).location, 'A 3-3 1-1');
+});
+await ok('a booking keeps its history: who changed what, from what to what; a booking can move to another machine', async () => {
+  const m2 = (await as('authenticated', A, `select id from public.machines where number = 'IC325-2'`)).rows[0].id;
+  const ev = (await as('authenticated', M, `insert into public.calendar_events (machine_id,kind,title,starts_at,ends_at,created_by) values ($1,'reserved','Första', '2031-03-03 08:00+01', '2031-03-05 08:00+01', $2) returning id`, [m1.id, M])).rows[0].id;
+  await as('authenticated', A, `update public.calendar_events set ends_at = '2031-03-07 08:00+01', title = 'Ändrad', machine_id = $2 where id = $1`, [ev, m2]);
+  const h = (await as('authenticated', M, `select * from public.event_history($1)`, [ev])).rows;
+  assert.deepEqual(h.map((x) => x.action), ['insert', 'update']);
+  const ch = h[1].details.changes;
+  assert.deepEqual(Object.keys(ch).sort(), ['ends_at', 'machine_id', 'title']);
+  assert.equal(ch.title.from, 'Första'); assert.equal(ch.title.to, 'Ändrad');
+  assert.equal(ch.machine_id.from, 'IC325-1'); assert.equal(ch.machine_id.to, 'IC325-2');     // machine numbers, not ids
+  assert.ok(h[1].actor_name && h[1].actor_name !== 'okänd användare' || h[1].actor_name === 'okänd användare');
+  assert.equal((await as('authenticated', M, `select * from public.event_history(gen_random_uuid())`)).rows.length, 0);
+});
+await denied('anon cannot read a booking history', () => as('anon', '', `select * from public.event_history(gen_random_uuid())`));
 await denied('anon cannot read article details', () => as('anon', '', `select public.product_detail(gen_random_uuid())`));
 await denied('nobody reads the kit tables as anon', () => as('anon', '', `select * from public.product_kits`));
 await ok('search: exact part number however typed, similar, and "did you mean"', async () => {

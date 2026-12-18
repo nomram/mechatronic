@@ -65,7 +65,7 @@ function seed() {
   return {
     v: 2, manualKeys: { IC325: DEMO_MANUAL_KEY }, messages: msgs, cursors: [], users, workshops: [{ id: W, name: 'Verkstad 1', created_at: iso(t), archived_at: null }], models, machines, events, tasks, records: [], templates,
     inspections: [], items: [], parts: [], images: [], products, audit: [], attempts: [], subs: [],
-    settings: { contact_name: 'Demokontakt', contact_phone: '070-000 00 00', contact_email: 'kontakt@example.com', allowed_countries: ['SE', 'NO', 'DK', 'FI'], sms_gateways: [], order_email: '', order_company: '' },
+    settings: { contact_name: 'Demokontakt', contact_phone: '070-000 00 00', contact_email: 'kontakt@example.com', allowed_countries: ['SE', 'NO', 'DK', 'FI'], sms_gateways: [], order_email: '', order_company: '', mechanics_see_location: true },
   };
 }
 
@@ -91,6 +91,7 @@ async function audit(action, entity, entityId, details = {}) {
 }
 
 const needStaff = () => { if (!me || !me.active || !['mechanic', 'admin'].includes(me.role)) throw new ApiError('forbidden', 'Du har inte behörighet till det här.'); };
+const seeLoc = () => !!me && (me.role === 'admin' || db.settings.mechanics_see_location !== false);   // shelf locations: administrators always, mechanics unless switched off
 const needAdmin = () => { if (!me || !me.active || me.role !== 'admin') throw new ApiError('forbidden', 'Det här kräver administratörsrättigheter.'); };
 const nameOf = (id) => { const u = db.users.find((x) => x.id === id); return id ? (u && u.display_name) || 'Mekaniker' : ''; };
 const pub = (u) => (u ? { id: u.id, email: u.email, display_name: u.display_name, role: u.role, active: u.active } : null);
@@ -389,10 +390,18 @@ export function createLocalApi() {
         needStaff();
         const e = db.events.find((x) => x.id === id); if (!e) throw new ApiError('notfound', 'Händelsen finns inte.');
         const changes = {};
+        if ('machine_id' in p && p.machine_id !== e.machine_id) { if (!db.machines.some((m) => m.id === p.machine_id)) throw new ApiError('notfound', 'Välj en maskin.'); changes.machine_id = { from: e.machine_id, to: p.machine_id }; e.machine_id = p.machine_id; }
         for (const k of ['kind', 'title', 'note', 'starts_at', 'ends_at', 'all_day']) if (k in p && p[k] !== e[k]) { changes[k] = { from: e[k], to: p[k] }; e[k] = k === 'title' ? cleanText(p[k], { max: 120 }) : k === 'note' ? cleanText(p[k], { max: 2000, multiline: true }) : p[k]; }
         if (!(new Date(e.ends_at) > new Date(e.starts_at))) throw new ApiError('invalid', 'Slutet måste vara efter starten.');
         if (Object.keys(changes).length) await audit('update', 'calendar_events', id, { changes });
         save();
+      },
+      async history(id) {
+        needStaff(); const num = (mid) => (db.machines.find((m) => m.id === mid) || {}).number || null;
+        return clone(db.audit.filter((a) => a.entity === 'calendar_events' && a.entity_id === id).map((a) => {
+          const d = clone(a.details || {}); if (d.changes && d.changes.machine_id) d.changes.machine_id = { from: num(d.changes.machine_id.from), to: num(d.changes.machine_id.to) };
+          return { id: a.id, ts: a.ts, actor_name: nameOf(a.actor) || 'okänd användare', action: a.action, details: d };
+        }));
       },
       async cancel(id) { needStaff(); const e = db.events.find((x) => x.id === id); if (!e) return; e.cancelled_at = new Date().toISOString(); await audit('update', 'calendar_events', id, { changes: { cancelled_at: { to: e.cancelled_at } } }); },
     },
@@ -542,8 +551,8 @@ export function createLocalApi() {
     products: {
       async search(q) {
         needStaff();
-        const r = searchProducts(db.products.filter((p) => !p.archived_at), q);
-        return { exact: r.exact, similar: r.similar, didYouMean: r.didYouMean };
+        const r = searchProducts(db.products.filter((p) => !p.archived_at), q); const hide = (rows) => (seeLoc() ? rows : rows.map((p) => ({ ...p, location: '' })));
+        return { exact: hide(r.exact), similar: hide(r.similar), didYouMean: r.didYouMean };
       },
       async detail(id) {
         needStaff(); const p = db.products.find((x) => x.id === id && !x.archived_at); if (!p) return null;
@@ -551,21 +560,21 @@ export function createLocalApi() {
         const same = db.products.filter((x) => x.id !== id && !x.archived_at && c(p.part_number).length >= 3 && (c(x.part_number) === c(p.part_number) || c(x.alt_numbers).includes(c(p.part_number))));
         const alike = db.products.filter((x) => x.id !== id && !x.archived_at && c(p.part_number).length >= 4 && c(x.part_number).slice(0, Math.max(c(p.part_number).length - 2, 3)) === c(p.part_number).slice(0, Math.max(c(p.part_number).length - 2, 3)));
         const brief = (x, why) => ({ id: x.id, part_number: x.part_number, manufacturer: x.manufacturer, name: x.name_sv || x.name_en, thumb: x.image_thumb_url || '', stock: x.stock ?? null, ...(why ? { why } : {}) });
-        return { ...p, images: [], kits: [], related: same.slice(0, 12).map((x) => brief(x, 'samma nummer')), similar: alike.slice(0, 12).map((x) => brief(x)) };
+        return { ...p, ...(seeLoc() ? {} : { location: '' }), images: [], kits: [], related: same.slice(0, 12).map((x) => brief(x, 'samma nummer')), similar: alike.slice(0, 12).map((x) => brief(x)) };
       },
       async kit() { needStaff(); return []; },
       async facets() {
         needStaff(); const live = db.products.filter((p) => !p.archived_at); const tally = (f) => { const m = new Map(); for (const p of live) { const k = f(p); if (k) m.set(k, (m.get(k) || 0) + 1); } return [...m].map(([name, n]) => ({ name, n })); };
-        return { total: live.length, manufacturers: tally((p) => p.manufacturer).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name)), locations: tally((p) => (String(p.location || '').match(/^[A-Za-z]+/) || [''])[0].toUpperCase()).sort((a, b) => a.name.localeCompare(b.name)) };
+        return { total: live.length, manufacturers: tally((p) => p.manufacturer).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name)), locations: seeLoc() ? tally((p) => (String(p.location || '').match(/^[A-Za-z]+/) || [''])[0].toUpperCase()).sort((a, b) => a.name.localeCompare(b.name)) : [] };
       },
       async browse({ manufacturer = '', location = '', stock = '', image = false, text = '', sort = 'number', limit = 60, offset = 0 } = {}) {
         needStaff(); const t = String(text || '').trim().toLowerCase();
-        let rows = db.products.filter((p) => !p.archived_at && (!manufacturer || p.manufacturer === manufacturer) && (!location || String(p.location || '').toUpperCase().startsWith(String(location).toUpperCase()))
+        let rows = db.products.filter((p) => !p.archived_at && (!manufacturer || p.manufacturer === manufacturer) && (!location || !seeLoc() || String(p.location || '').toUpperCase().startsWith(String(location).toUpperCase()))
           && (!stock || (stock === 'in' ? (p.stock || 0) > 0 : (p.stock || 0) <= 0)) && (!image || p.image_thumb_url) && (!t || [p.part_number, p.name_sv, p.name_en, p.alt_numbers, p.comments, p.btk].join(' ').toLowerCase().includes(t)));
         const nm = (p) => String(p.name_sv || p.name_en || '').toLowerCase();
         const cmp = { name: (a, b) => nm(a).localeCompare(nm(b)), manufacturer: (a, b) => String(a.manufacturer).localeCompare(b.manufacturer), location: (a, b) => String(a.location || '').localeCompare(b.location || ''), stock: (a, b) => (b.stock ?? -1) - (a.stock ?? -1) }[sort];
         rows = rows.slice().sort((a, b) => (cmp ? cmp(a, b) : 0) || String(a.part_number).toLowerCase().localeCompare(String(b.part_number).toLowerCase()));
-        return rows.slice(offset, offset + Math.min(Math.max(limit, 1), 200)).map((p) => ({ ...p, total: rows.length }));
+        return rows.slice(offset, offset + Math.min(Math.max(limit, 1), 200)).map((p) => ({ ...p, ...(seeLoc() ? {} : { location: '' }), total: rows.length }));
       },
       async syncWarehouse() { needAdmin(); throw new ApiError('invalid', 'Lagerappen kan bara hämtas från den riktiga databasen, inte i demoläge.'); },
       async count() { needStaff(); return db.products.length; },
@@ -628,6 +637,7 @@ export function createLocalApi() {
       async save(patch) {
         needAdmin();
         for (const k of ['contact_name', 'contact_phone', 'contact_email', 'order_email', 'order_company']) if (k in patch) db.settings[k] = cleanText(patch[k], { max: 120 });
+        if ('mechanics_see_location' in patch) db.settings.mechanics_see_location = patch.mechanics_see_location === true || patch.mechanics_see_location === 'true' || patch.mechanics_see_location === 'on';
         if ('allowed_countries' in patch) db.settings.allowed_countries = String(patch.allowed_countries).split(/[\s,;]+/).map((c) => c.toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c));
         if ('sms_gateways' in patch) db.settings.sms_gateways = String(patch.sms_gateways).split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 10);
         await audit('update', 'settings', null, { changes: Object.fromEntries(Object.keys(patch).map((k) => [k, { to: db.settings[k] }])) });

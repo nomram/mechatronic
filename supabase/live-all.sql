@@ -234,10 +234,20 @@ drop policy if exists staff_read on public.product_kits; create policy staff_rea
 drop policy if exists staff_read on public.product_kit_items; create policy staff_read on public.product_kit_items for select to authenticated using (public.is_staff());
 
 -- search: the same ranking as before, now with the photo, the stock and the shelf
+-- may this person see where an article is shelved? (administrators always; mechanics unless an administrator switched it off)
+create or replace function public.can_see_item_location() returns boolean
+language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare v jsonb;
+begin
+  if public.is_admin() then return true; end if;
+  select value into v from public.settings where key = 'mechanics_see_location';
+  return coalesce(v, 'true'::jsonb) <> 'false'::jsonb;
+end $$;
+
 drop function if exists public.search_products(text, int);
 create function public.search_products(q text, lim int default 40)
 returns table (id uuid, manufacturer text, part_number text, name_sv text, name_en text, alt_numbers text, link text, score real, exact boolean, btk text, image_thumb_url text, stock integer, location text)
-language sql stable security invoker set search_path = public, extensions, pg_temp as $$
+language sql stable security definer set search_path = public, extensions, pg_temp as $$
   with s as (select lower(trim(q)) as q, regexp_replace(lower(trim(q)), '[^a-z0-9åäö]', '', 'g') as c),
   hits as (
     select p.*,
@@ -246,11 +256,11 @@ language sql stable security invoker set search_path = public, extensions, pg_te
       (s.q <> '' and not exists (select 1 from regexp_split_to_table(s.q, '[^a-z0-9åäö]+') w
            where w <> '' and lower(p.part_number || ' ' || p.name_sv || ' ' || p.name_en || ' ' || p.alt_numbers || ' ' || p.manufacturer || ' ' || p.btk) not like '%' || w || '%')) as word_hit,
       greatest(similarity(lower(p.part_number), s.q), similarity(lower(p.name_sv), s.q), similarity(lower(p.name_en), s.q)) as sim
-    from public.products p, s where p.archived_at is null and s.q <> ''
+    from public.products p, s where public.is_staff() and p.archived_at is null and s.q <> ''
   )
   select h.id, h.manufacturer, h.part_number, h.name_sv, h.name_en, h.alt_numbers, h.link,
          case when h.part_hit then 2 else h.sim + case when h.word_hit then 1 else 0 end end::real as score,
-         (h.part_hit or h.word_hit) as exact, h.btk, h.image_thumb_url, h.stock, h.location
+         (h.part_hit or h.word_hit) as exact, h.btk, h.image_thumb_url, h.stock, case when public.can_see_item_location() then h.location else '' end
   from hits h
   where h.part_hit or h.word_hit or h.sim >= 0.25
   order by (h.part_hit or h.word_hit) desc, 8 desc
@@ -259,8 +269,8 @@ $$;
 
 -- everything about one article: photos, the kits it is in, the same article under other numbers, and numbers that look alike
 create or replace function public.product_detail(p_id uuid) returns jsonb
-language sql stable security invoker set search_path = public, extensions, pg_temp as $$
-  with p as (select * from public.products where id = p_id and archived_at is null),
+language sql stable security definer set search_path = public, extensions, pg_temp as $$
+  with p as (select * from public.products where public.is_staff() and id = p_id and archived_at is null),
   n as (select regexp_replace(lower(p.part_number), '[^a-z0-9]', '', 'g') as c from p),
   imgs as (select coalesce(jsonb_agg(jsonb_build_object('full', i.full_url, 'thumb', i.thumb_url, 'main', i.is_main) order by i.is_main desc, i.sort_order, i.id), '[]'::jsonb) j
            from p join public.product_images i on i.btk = p.btk and p.btk <> ''),
@@ -285,7 +295,7 @@ language sql stable security invoker set search_path = public, extensions, pg_te
                         or similarity(regexp_replace(lower(x.part_number), '[^a-z0-9]', '', 'g'), n.c) >= 0.5)
                  order by sim desc limit 12) r)
   select case when exists (select 1 from p) then
-    (select to_jsonb(p) - 'archived_at' from p) || jsonb_build_object('images', (select j from imgs), 'kits', (select j from kits), 'related', (select j from related), 'similar', (select j from alike))
+    (select (case when public.can_see_item_location() then to_jsonb(p) else to_jsonb(p) - 'location' end) - 'archived_at' from p) || jsonb_build_object('images', (select j from imgs), 'kits', (select j from kits), 'related', (select j from related), 'similar', (select j from alike))
     else null end
 $$;
 
@@ -364,34 +374,63 @@ insert into public.settings (key, value) values ('stock_email', '""') on conflic
 
 -- browse the catalogue without a search word: filter by manufacturer, shelf area, stock, photo and a word (a machine's name/number, say), and sort
 create or replace function public.product_facets() returns jsonb
-language sql stable security invoker set search_path = public, pg_temp as $$
-  select jsonb_build_object(
+language sql stable security definer set search_path = public, pg_temp as $$
+  select case when not public.is_staff() then null else jsonb_build_object(
     'total', (select count(*) from public.products where archived_at is null),
     'manufacturers', coalesce((select jsonb_agg(jsonb_build_object('name', m, 'n', c) order by c desc, m)
                                  from (select manufacturer m, count(*) c from public.products where archived_at is null and manufacturer <> '' group by 1) x), '[]'::jsonb),
-    'locations', coalesce((select jsonb_agg(jsonb_build_object('name', l, 'n', c) order by l)
+    'locations', case when public.can_see_item_location() then coalesce((select jsonb_agg(jsonb_build_object('name', l, 'n', c) order by l)
                              from (select upper(substring(location from '^[A-Za-z]+')) l, count(*) c from public.products
-                                    where archived_at is null and substring(coalesce(location, '') from '^[A-Za-z]+') is not null group by 1) y), '[]'::jsonb))
+                                    where archived_at is null and substring(coalesce(location, '') from '^[A-Za-z]+') is not null group by 1) y), '[]'::jsonb) else '[]'::jsonb end) end
 $$;
 
 create or replace function public.browse_products(p_manufacturer text default '', p_location text default '', p_stock text default '', p_image boolean default false,
                                                   p_text text default '', p_sort text default 'number', p_limit int default 60, p_offset int default 0)
 returns table (id uuid, manufacturer text, part_number text, name_sv text, name_en text, alt_numbers text, link text, btk text, image_thumb_url text, stock integer, location text, total bigint)
-language sql stable security invoker set search_path = public, extensions, pg_temp as $$
-  select p.id, p.manufacturer, p.part_number, p.name_sv, p.name_en, p.alt_numbers, p.link, p.btk, p.image_thumb_url, p.stock, p.location, count(*) over ()
+language sql stable security definer set search_path = public, extensions, pg_temp as $$
+  select p.id, p.manufacturer, p.part_number, p.name_sv, p.name_en, p.alt_numbers, p.link, p.btk, p.image_thumb_url, p.stock, case when public.can_see_item_location() then p.location else '' end, count(*) over ()
   from public.products p
-  where p.archived_at is null
+  where public.is_staff() and p.archived_at is null
     and (coalesce(p_manufacturer, '') = '' or p.manufacturer = p_manufacturer)
-    and (coalesce(p_location, '') = '' or upper(coalesce(p.location, '')) like upper(left(p_location, 10)) || '%')
+    and (coalesce(p_location, '') = '' or not public.can_see_item_location() or upper(coalesce(p.location, '')) like upper(left(p_location, 10)) || '%')
     and (coalesce(p_stock, '') = '' or (p_stock = 'in' and coalesce(p.stock, 0) > 0) or (p_stock = 'out' and coalesce(p.stock, 0) <= 0))
     and (not coalesce(p_image, false) or coalesce(p.image_thumb_url, '') <> '')
     and (coalesce(trim(p_text), '') = '' or position(lower(trim(p_text)) in lower(p.part_number || ' ' || p.name_sv || ' ' || p.name_en || ' ' || p.alt_numbers || ' ' || p.comments || ' ' || p.btk)) > 0)
   order by case when p_sort = 'name' then lower(coalesce(nullif(p.name_sv, ''), p.name_en)) end,
            case when p_sort = 'manufacturer' then lower(p.manufacturer) end,
-           case when p_sort = 'location' then upper(coalesce(p.location, '')) end,
+           case when p_sort = 'location' and public.can_see_item_location() then upper(coalesce(p.location, '')) end,
            case when p_sort = 'stock' then p.stock end desc nulls last,
            lower(p.part_number), p.id
   limit least(greatest(coalesce(p_limit, 60), 1), 200) offset greatest(coalesce(p_offset, 0), 0)
 $$;
 revoke all on function public.product_facets(), public.browse_products(text, text, text, boolean, text, text, int, int) from public, anon;
 grant execute on function public.product_facets(), public.browse_products(text, text, text, boolean, text, text, int, int) to authenticated;
+
+-- 1) Shelf locations can be hidden from mechanics (Admin > Inställningar). Hidden means: the search and article functions leave the location out,
+--    and mechanics have no direct read of that column at all (administrators always see it).
+-- 2) A booking can be moved to another machine (the update grant gains machine_id).
+-- 3) The history of one booking: who changed what, from what to what, and when (read from the tamper-evident audit log).
+-- Safe to run twice.
+
+insert into public.settings (key, value) values ('mechanics_see_location', 'true') on conflict (key) do nothing;
+
+revoke select on public.products from authenticated;
+grant select (id, manufacturer, part_number, btk, name_sv, name_en, alt_numbers, comments, link, archived_at, created_at, updated_at, image_url, image_thumb_url, stock, source)
+  on public.products to authenticated;
+
+grant update (machine_id) on public.calendar_events to authenticated;
+
+create or replace function public.event_history(p_id uuid)
+returns table (id bigint, ts timestamptz, actor_name text, action text, details jsonb)
+language sql stable security definer set search_path = public, pg_temp as $$
+  select a.id, a.ts, coalesce(nullif(trim(p.display_name), ''), 'okänd användare'), a.action,
+         case when (a.details -> 'changes') ? 'machine_id' then jsonb_set(a.details, '{changes,machine_id}', jsonb_build_object(
+                'from', (select m.number from public.machines m where m.id::text = a.details #>> '{changes,machine_id,from}'),
+                'to',   (select m.number from public.machines m where m.id::text = a.details #>> '{changes,machine_id,to}')))
+              else a.details end
+  from public.audit_log a left join public.profiles p on p.id = a.actor
+  where public.is_staff() and a.entity = 'calendar_events' and a.entity_id = p_id::text
+  order by a.id
+$$;
+revoke all on function public.event_history(uuid), public.can_see_item_location() from public, anon;
+grant execute on function public.event_history(uuid), public.can_see_item_location() to authenticated;

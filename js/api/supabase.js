@@ -244,11 +244,13 @@ export function createSupabaseApi(cfg) {
       },
       async update(id, p) {
         const row = {};
-        for (const k of ['kind', 'starts_at', 'ends_at', 'all_day']) if (k in p) row[k] = p[k];
+        for (const k of ['kind', 'starts_at', 'ends_at', 'all_day', 'machine_id']) if (k in p) row[k] = p[k];
         if ('title' in p) row.title = cleanText(p.title, { max: 120 });
         if ('note' in p) row.note = cleanText(p.note, { max: 2000, multiline: true });
         unwrap(await sb.from('calendar_events').update(row).eq('id', id)); nudge();
       },
+      // who changed the booking, when, and from what to what (from the tamper-evident log)
+      async history(id) { return unwrap(await sb.rpc('event_history', { p_id: id })) || []; },
       async cancel(id) { unwrap(await sb.from('calendar_events').update({ cancelled_at: new Date().toISOString() }).eq('id', id)); nudge(); },
     },
 
@@ -402,7 +404,7 @@ export function createSupabaseApi(cfg) {
       async orderInfo() { const r = unwrap(await sb.rpc('order_info')); const row = Array.isArray(r) ? r[0] : r; return { order_email: (row && row.order_email) || '', order_company: (row && row.order_company) || '' }; },
       async get() { const rows = unwrap(await sb.from('settings').select('key, value')); return Object.fromEntries(rows.map((r) => [r.key, r.value])); },
       async save(patch) {
-        const map = { contact_name: (v) => cleanText(v, { max: 120 }), contact_phone: (v) => cleanText(v, { max: 40 }), contact_email: (v) => cleanText(v, { max: 254 }), order_email: (v) => cleanText(v, { max: 254 }), stock_email: (v) => cleanText(v, { max: 254 }), order_company: (v) => cleanText(v, { max: 120 }),
+        const map = { contact_name: (v) => cleanText(v, { max: 120 }), contact_phone: (v) => cleanText(v, { max: 40 }), contact_email: (v) => cleanText(v, { max: 254 }), order_email: (v) => cleanText(v, { max: 254 }), stock_email: (v) => cleanText(v, { max: 254 }), order_company: (v) => cleanText(v, { max: 120 }), mechanics_see_location: (v) => v === true || v === 'true' || v === 'on',
           allowed_countries: (v) => String(v).split(/[\s,;]+/).map((c) => c.toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c)),
           sms_gateways: (v) => String(v).split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 10) };
         for (const [k, v] of Object.entries(patch)) if (map[k]) unwrap(await sb.from('settings').update({ value: map[k](v), updated_at: new Date().toISOString() }).eq('key', k));
