@@ -389,3 +389,25 @@ test('the messages screen fills exactly the space under the top bar, also with a
   assert.match(css, /\.main:has\(#page > \.msgs\)\s*\{[^}]*height: calc\(100dvh - 64px - 64px/);          // phones: and above the bottom bar
   assert.doesNotMatch(read('js/pages/messages.js'), /placeholder="[^"]*Skriv ett meddelande/);                  // too long for a phone: it wrapped and was cut
 });
+
+test('demo equipment: connect to a machine, one machine at a time, ask before breaking a pair, no second unit of a kind on one machine', async () => {
+  const api = await loggedIn('admin');
+  const by = async (n) => (await api.machines.list()).find((m) => m.number === n);
+  const [ic1, ic2, dpv, fm] = [await by('IC310-1'), await by('IC325-1'), await by('DPV-H-1'), await by('FM-H-1')];
+  assert.equal(dpv.host_id ?? null, null);
+  assert.deepEqual((await api.machines.connectEquipment(dpv.id, ic1.id)).ok, true);
+  assert.equal((await api.machines.connectEquipment(fm.id, ic1.id)).ok, true);                         // a flow meter as well: several pieces on one machine
+  assert.equal((await by('DPV-H-1')).host_id, ic1.id);
+  // already on IC310-1: told which machine, nothing changes until it is confirmed
+  const c = await api.machines.connectEquipment(dpv.id, ic2.id);
+  assert.deepEqual([c.ok, c.conflict, c.host, c.new_host, c.equipment], [false, 'elsewhere', 'IC310-1', 'IC325-1', 'DPV-H-1']);
+  assert.equal((await by('DPV-H-1')).host_id, ic1.id);
+  const r = await api.machines.connectEquipment(dpv.id, ic2.id, { replace: true });
+  assert.equal(r.ok, true); assert.equal(r.was, 'IC310-1');
+  assert.equal((await by('DPV-H-1')).host_id, ic2.id); assert.equal((await by('FM-H-1')).host_id, ic1.id);   // the old pair is broken, the other pair stays
+  // only equipment goes on a machine, never the other way round
+  await assert.rejects(() => api.machines.connectEquipment(ic1.id, ic2.id), /Bara utrustning/);
+  await assert.rejects(() => api.machines.connectEquipment(dpv.id, fm.id), /annan utrustning/);
+  await api.machines.disconnectEquipment(dpv.id); assert.equal((await by('DPV-H-1')).host_id, null);
+  assert.ok((await api.audit.list(50)).some((a) => a.entity === 'machines' && JSON.stringify(a.details).includes('host_id')));
+});

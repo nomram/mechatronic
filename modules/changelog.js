@@ -1,0 +1,25 @@
+// What is new, newest first. Written for everybody who uses the app: the same text for every role (a mechanic is not told about
+// what only an administrator gets - administrator improvements are one general line). Plain Swedish, short, no technical words.
+// To release: put a new entry FIRST with a new `id` (the date) - people who have not seen that id get the notice once.
+export const CHANGELOG = [
+  { id: '2026-12-18', title: 'Utrustning, meddelanden och en klokare assistent', items: [
+    'Utrustning (dataloggare, flödesmätare och vågcell) visas under maskinerna och kan kopplas till en maskin med plusknappen vid maskinens bild. Sitter utrustningen redan på en annan maskin får du veta vilken och kan flytta den.',
+    'Du kan hyra en maskin direkt från utrustningens sida: "Passar bra med" visar maskinerna den hör ihop med.',
+    'Nytt i listan: ST-5 VC Vågcell.',
+    'Meddelanden: gruppchattar, bilder (sparas i cirka 3 månader), emojis och reaktioner, och avsändarens namn syns.',
+    'Assistenten tänker först: den tolkar frågan, väljer var svaret finns och visar under "Så tänkte jag" hur den kom fram till det.',
+    'Maskinkorten visar bilder på modellerna. ST-5, flödesmätaren och vågcellen visas med bilder från 3D-modellen i appens tema.',
+    'Bilder i katalogen anpassas till skärmen och går att zooma och flytta.',
+    'Villkor och personuppgifter finns som egen sida. Daglig säkerhetskopia har införts.',
+    'Förbättringar i administrationen.',
+  ] },
+];
+
+export const APP_VERSION = CHANGELOG[0].id;
+
+/** the entries a person has not seen: everything newer than `lastSeen` (an id), or only the newest when nothing is known; at most `max` */
+export function unseen(lastSeen, log = CHANGELOG, max = 4) {
+  const at = log.findIndex((e) => e.id === lastSeen);
+  const list = !lastSeen || at < 0 ? log.slice(0, 1) : log.slice(0, at);
+  return list.slice(0, max);
+}

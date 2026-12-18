@@ -917,5 +917,31 @@ await denied('mirror_reader cannot call admin functions', () => as('mirror_reade
   });
 }
 
+
+// ---- equipment connected to a machine -----------------------------------------------------------------------------------------------------
+await ok('connect_equipment: staff only; equipment goes on a machine; asks before breaking a pair; no second unit of a kind; every change is audited', async () => {
+  const id = async (n) => (await db.query(`select id from public.machines where number = $1`, [n])).rows[0].id;
+  const [ic1, ic2, dpv, fm] = [await id('IC325-1'), await id('IC325-3'), await id('DPV-H-1'), await id('FM-H-1')];
+  const call = async (uid, e, h, rep = false) => (await as('authenticated', uid, `select public.connect_equipment($1, $2, $3) r`, [e, h, rep])).rows[0].r;
+  await assert.rejects(() => call(P, dpv, ic1), /inte behörig|permission/);                                       // a pending user cannot
+  assert.equal((await call(M, dpv, ic1)).ok, true);
+  assert.equal((await call(M, fm, ic1)).ok, true);                                                               // another kind of equipment on the same machine
+  assert.equal((await call(M, dpv, ic1)).unchanged, true);
+  const c = await call(M, dpv, ic2);
+  assert.deepEqual([c.ok, c.conflict, c.host, c.new_host, c.equipment], [false, 'elsewhere', 'IC325-1', 'IC325-3', 'DPV-H-1']);
+  assert.equal((await db.query(`select host_id from public.machines where id = $1`, [dpv])).rows[0].host_id, ic1);   // nothing changed yet
+  const r = await call(M, dpv, ic2, true);
+  assert.equal(r.ok, true); assert.equal(r.was, 'IC325-1');
+  assert.equal((await db.query(`select host_id from public.machines where id = $1`, [dpv])).rows[0].host_id, ic2);
+  assert.equal((await db.query(`select host_id from public.machines where id = $1`, [fm])).rows[0].host_id, ic1);     // the other pair stays
+  await assert.rejects(() => call(M, ic1, ic2), /Bara utrustning/);
+  await assert.rejects(() => call(M, dpv, fm), /annan utrustning/);
+  await assert.rejects(() => as('authenticated', M, `update public.machines set host_id = $1 where id = $2`, [ic1, dpv]), /permission denied/);   // not directly
+  await as('authenticated', M, `select public.disconnect_equipment($1)`, [dpv]);
+  assert.equal((await db.query(`select host_id from public.machines where id = $1`, [dpv])).rows[0].host_id, null);
+  const log = (await db.query(`select count(*) n from public.audit_log where entity = 'machines' and details::text like '%host_id%'`)).rows[0].n;
+  assert.ok(Number(log) >= 4, 'connecting and disconnecting is in the audit log: ' + log);
+});
+
 console.log(`\n${pass} passed, ${fails.length} failed`);
 if (fails.length) { console.log('FAILED:\n - ' + fails.join('\n - ')); process.exit(1); }

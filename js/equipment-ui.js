@@ -1,0 +1,72 @@
+// Connecting equipment (a data logger, a flow meter, a weigh cell) to a machine, from either side:
+//   - on a machine: the big plus next to its picture -> pick a piece of equipment
+//   - on a piece of equipment: "Koppla till maskin" -> pick a machine
+// A piece of equipment is on one machine at a time. When the one you pick is already on another machine you are told which (with a link)
+// and asked whether to break that pair and make the new one. All the rules are in the database (connect_equipment) and modules/equipment.js.
+import { html, modelPic } from './util.js';
+import { icon, openDialog, toast } from './ui.js';
+import { gearList, hostOf } from '../modules/equipment.js';
+
+const stateText = (a) => ({ ledig: 'Ledig', uthyrd: 'Uthyrd', service: 'På service' }[(a || {}).state] || '');
+
+/** @returns {Promise<boolean>} true when something was connected */
+export async function openConnectDialog({ api, machines, machine }) {
+  const asHost = machine.model_category !== 'utrustning';
+  const gear = machine.model_category === 'utrustning';
+  const rows = asHost
+    ? gearList(machines).map(({ gear: g, host }) => ({ m: g, note: host ? `sitter på ${host.number}` : 'ledig att koppla', busy: !!host && host.id !== machine.id, here: !!host && host.id === machine.id }))
+    : machines.filter((x) => !x.archived_at && x.model_category !== 'utrustning').map((h) => ({ m: h, note: stateText(h.availability), busy: false, here: machine.host_id === h.id }));
+  let done = false;
+
+  const connect = async (equipment, host, replace) => {
+    const r = await api.machines.connectEquipment(equipment.id, host.id, { replace });
+    if (r.ok) { toast(r.unchanged ? `${equipment.number} sitter redan på ${host.number}.` : `${equipment.number} är kopplad till ${host.number}.`); return true; }
+    return r;
+  };
+
+  async function ask(equipment, host) {
+    let r;
+    try { r = await connect(equipment, host, false); } catch (e) { toast(e.message || 'Det gick inte att koppla.', { error: true }); return false; }
+    if (r === true) return true;
+    // something is in the way: say what, and ask
+    let yes = false;
+    const text = r.conflict === 'elsewhere'
+      ? html`Vi har redan <b>${r.equipment}</b> kopplad till <a href="#/m/${encodeURIComponent(r.host)}" target="_blank" rel="noopener">${r.host}</a>. Vill du koppla loss den från den maskinen och koppla den till <b>${r.new_host}</b>? Paret ${r.equipment} + ${r.host} bryts och ett nytt par skapas.`
+      : html`<b>${r.host}</b> har redan <a href="#/m/${encodeURIComponent(r.unit)}" target="_blank" rel="noopener">${r.unit}</a> kopplad. Vill du byta ut den mot <b>${r.equipment}</b>? ${r.unit} blir då ledig.`;
+    await openDialog({
+      body: html`<div class="stack"><h2>${r.conflict === 'elsewhere' ? 'Redan kopplad' : 'Maskinen har redan en sådan'}</h2><p>${text}</p>
+        <div class="row" style="justify-content:flex-end;gap:8px"><button class="btn" data-act="no">Avbryt</button><button class="btn primary" data-act="yes">Ja, koppla om</button></div></div>`,
+      on: { no: (el, e, c) => c.close(), yes: (el, e, c) => { yes = true; c.close(); } },
+    });
+    if (!yes) return false;
+    try { await connect(equipment, host, true); return true; } catch (e) { toast(e.message || 'Det gick inte att koppla.', { error: true }); return false; }
+  }
+
+  await openDialog({
+    wide: true,
+    body: html`<div class="stack">
+      <div class="row"><h2 class="grow">${icon('add', 22)} ${asHost ? `Koppla utrustning till ${machine.number}` : `Koppla ${machine.number} till en maskin`}</h2><button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div>
+      <p class="muted">${asHost ? 'Välj det som ska sitta på maskinen. Utrustning kan sitta på en maskin i taget.' : 'Välj maskinen den ska sitta på.'}</p>
+      <div class="list pick-list">${rows.length ? rows.map((r, i) => html`<button type="button" class="item pick ${r.here ? 'on' : ''}" data-act="pick" data-i="${i}">
+          ${modelPic(r.m.model_code, { size: 44 })}<span class="grow"><b>${r.m.number}</b> <span class="muted">${r.m.name || r.m.model_name}</span><br><span class="muted small">${r.here ? 'sitter redan här' : r.note}</span></span>
+          ${r.busy ? html`<span class="badge service">sitter på annan maskin</span>` : ''}${r.here ? html`<span class="badge ok">kopplad</span>` : ''}</button>`) : html`<div class="empty">${asHost ? 'Det finns ingen utrustning inlagd än.' : 'Det finns inga maskiner.'}</div>`}</div></div>`,
+    on: {
+      close: (el, e, c) => c.close(),
+      pick: async (el, e, c) => {
+        const r = rows[Number(el.dataset.i)]; if (!r || r.here) return;
+        const ok = asHost ? await ask(r.m, machine) : await ask(machine, r.m);
+        if (ok) { done = true; c.close(); }
+      },
+    },
+  });
+  return done;
+}
+
+/** break the pair (asks first is the caller's business) */
+export async function disconnect(api, equipment) {
+  try { await api.machines.disconnectEquipment(equipment.id); toast(`${equipment.number} är inte längre kopplad.`); return true; }
+  catch (e) { toast(e.message || 'Det gick inte att koppla loss.', { error: true }); return false; }
+}
+
+/** where a piece of equipment sits, for a line of text */
+export const whereIs = (machines, equipment) => { const h = hostOf(machines, equipment); return h ? h.number : ''; };

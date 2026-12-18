@@ -7,6 +7,7 @@ import { icon, logoMark, toast, openDialog, confirmDialog, closeAllDialogs, dial
 import { looseMachineNumber, compactNumber } from '../modules/machine-number.js';
 import { applyTheme, watchSystemTheme, setTheme, getTheme, applySize, toggleSize, getSize } from './theme.js';
 import { openTour, tourDone } from './tour.js';
+import { openWhatsNew, maybeShowWhatsNew } from './whats-new.js';
 import { themeToggleHtml, flipTheme } from './theme-toggle.js';
 import * as logger from './logger.js';
 import { createApi } from './api/index.js';
@@ -209,6 +210,7 @@ async function showUserMenu() {
         <a class="btn block" href="#/villkor" data-act="terms">${icon('shield', 18)} Villkor och personuppgifter</a>
         <button class="btn block" data-act="size">${icon('edit', 18)} Stor text: ${getSize() === 'large' ? 'på' : 'av'}</button>
         <button class="btn block" data-act="tour">${icon('book', 18)} Visa guiden</button>
+        <button class="btn block" data-act="whatsnew">${icon('spark', 18)} Vad är nytt</button>
         <button class="btn block" data-act="myphone">${icon('phone', 18)} Notiser och mobilnummer</button>
         <button class="btn block" data-act="changepw">${icon('user', 18)} Byt lösenord</button>
         <button class="btn block" data-act="logpage">${icon('log', 18)} Loggar och granskning</button>
@@ -223,6 +225,7 @@ async function showUserMenu() {
       terms: (el, e, c) => { c.close(); go('#/villkor'); },
       size: (el) => { const v = toggleSize(); el.innerHTML = asHtml(html`${icon('edit', 18)} Stor text: ${v === 'large' ? 'på' : 'av'}`); },
       tour: (el, e, c) => { c.close(); openTour(); },
+      whatsnew: (el, e, c) => { c.close(); openWhatsNew({ all: true }); },
       myphone: (el, e, c) => { c.close(); myPhone(); },
       changepw: (el, e, c) => { c.close(); changePassword(); },
       logout: async (el, e, c) => { c.close(); await api.auth.logout(); user = null; toast('Utloggad'); go('#/'); },
@@ -405,6 +408,7 @@ async function boot() {
   await route();
   startCallWatch().catch((e) => logger.warn('Samtalsbevakningen startade inte:', e && e.message));
   if (user && user.role !== 'pending' && !tourDone()) setTimeout(() => { if (!document.querySelector('dialog[open]')) openTour(); }, 800);
+  if (user && user.role !== 'pending') setTimeout(() => maybeShowWhatsNew({ tourDone: tourDone() }), 1600);          // an updated version: say so, and what is new
 }
 window.__mp.showLog = showLog;
 boot();

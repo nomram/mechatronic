@@ -169,6 +169,9 @@ export function createSupabaseApi(cfg) {
         unwrap(await sb.from('machines').update(row).eq('id', id));
       },
       async archive(id, on = true) { unwrap(await sb.rpc('archive_machine', { p_id: id, p_archive: on })); },
+      /** connect a piece of equipment to a machine: { ok } or { ok: false, conflict: 'elsewhere' | 'host_has', ... } (connect_equipment in the database) */
+      async connectEquipment(equipmentId, hostId, { replace = false } = {}) { return unwrap(await sb.rpc('connect_equipment', { p_equipment: equipmentId, p_host: hostId, p_replace: !!replace })); },
+      async disconnectEquipment(id) { unwrap(await sb.rpc('disconnect_equipment', { p_equipment: id })); },
       async byToken(token) {            // staff who scan a customer's label are sent on to the staff page
         return unwrap(await sb.from('machines').select('id, number').eq('public_token', String(token).slice(0, 40)).maybeSingle());
       },

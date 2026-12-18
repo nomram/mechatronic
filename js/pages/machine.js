@@ -13,6 +13,8 @@ import { activeService, endService, openStartService, openPartRequest, openOrder
 import { shareLinks } from '../../modules/contact-links.js';
 import { openEventDialog } from './event-dialog.js';
 import { optionsOf } from '../../modules/booking-extras.js';
+import { equipmentOn, hostOf } from '../../modules/equipment.js';
+import { openConnectDialog, disconnect } from '../equipment-ui.js';
 import { galleryPanel } from '../machine-gallery.js';
 import { model3dPanel } from '../model3d.js';
 import { warmManual } from '../prefetch.js';
@@ -30,23 +32,34 @@ export async function render(ctx) {
   const m = await api.machines.get(number);
   if (!m) return { title: 'Hittades inte', html: html`<div class="empty stack"><h1>Maskinen finns inte</h1><p>Numret ${number} hittades inte.</p><div><a class="btn" href="#/maskiner">Till maskinerna</a></div></div>` };
 
+  const fleet = await api.machines.list().catch(() => []);
+  const self = fleet.find((x) => x.id === m.id) || { ...m, model_category: m.model && m.model.category };
+  const isGear = self.model_category === 'utrustning';
+  const onIt = isGear ? [] : equipmentOn(fleet, m.id);                 // what sits on this machine
+  const sitsOn = isGear ? hostOf(fleet, self) : null;                   // the machine this equipment sits on
   const header = html`<div class="stack" style="gap:14px">
     <div class="page-head machine-head">
-      ${modelPic(m.model_code, { alt: m.model_code, size: 72 })}
-      <div class="grow"><div class="sub">${m.model ? m.model.name : m.model_code}${m.model && m.model.manufacturer ? ' · ' + m.model.manufacturer : ''}</div><h1>${m.number}</h1>${m.name ? html`<div class="muted">${m.name}</div>` : ''}</div>
+      <div class="head-pics">${modelPic(m.model_code, { alt: m.model_code, size: 72 })}${onIt.map((g) => html`<span class="head-gear" title="${g.number}">${modelPic(g.model_code, { alt: g.model_code, size: 44 })}<button type="button" class="gear-x" data-act="unequip" data-id="${g.id}" aria-label="Koppla loss ${g.number}" title="Koppla loss ${g.number}">${icon('close', 12)}</button></span>`)}
+        ${isGear ? '' : html`<button type="button" class="equip-plus" data-act="equip" aria-label="Koppla utrustning" title="Koppla utrustning (DPV-H, flödesmätare, vågcell)">${icon('add', 26)}</button>`}</div>
+      <div class="grow"><div class="sub">${m.model ? m.model.name : m.model_code}${m.model && m.model.manufacturer ? ' · ' + m.model.manufacturer : ''}</div><h1>${m.number}</h1>${m.name ? html`<div class="muted">${m.name}</div>` : ''}
+        ${onIt.length ? html`<div class="muted small">Utrustad med ${onIt.map((g) => g.model_name || g.model_code).join(' + ')}</div>` : ''}
+        ${isGear ? html`<div class="equip-line">${sitsOn ? html`Sitter på <a href="#/m/${encodeURIComponent(sitsOn.number)}">${sitsOn.number}</a> <button type="button" class="btn text sm" data-act="unequip" data-id="${m.id}">Koppla loss</button><button type="button" class="btn text sm" data-act="equip">Flytta</button>` : html`Ledig, sitter inte på någon maskin. <button type="button" class="btn sm" data-act="equip">${icon('add', 16)} Koppla till maskin</button>`}</div>` : ''}</div>
       ${m.archived_at ? html`<span class="badge danger">Arkiverad</span>` : ''}
       <button class="btn" data-act="callmachine">${icon('phone', 18)} Samtal</button>
       <span class="badge ${m.availability.state === 'ledig' ? 'ok' : m.availability.state === 'service' ? 'service' : 'rental'}"><span class="dot"></span>${stateLabel(m.availability)}${m.availability.days_remaining ? ' · ' + daysRemainingLabel(m.availability.days_remaining) : ''}</span></div>
     <nav class="tabs" aria-label="Maskinflikar">${TABS.map(([k, l]) => html`<a href="#/m/${encodeURIComponent(m.number)}${k ? '/' + k : ''}" aria-current="${(tab || '') === k || (k === 'besiktning' && tab === 'besiktning') ? 'page' : 'false'}">${l}</a>`)}</nav></div>`;
 
   const views = { '': overview, tillganglighet: availabilityTab, historik: historyTab, service: serviceTab, besiktning: inspectionTab, etikett: labelTab };
-  const view = (views[tab] || overview)(ctx, m);
+  const view = (views[tab] || overview)(ctx, m, fleet);
   const done = await view;
   return {
     title: m.number,
     html: tab === 'etikett' ? done.html : html`<div class="stack"><a class="back sticky" href="#/maskiner" title="Tillbaka till maskinerna (Esc)">${icon('back', 16)} Maskiner</a>${header}${done.html}</div>`,
     mount: (root, c) => {
-      delegate(root, { callmachine: async () => { const { openCallWindow } = await import('../call.js'); openCallWindow({ api, user: ctx.user, machine: { id: m.id, number: m.number } }); } });
+      delegate(root, {
+        equip: async () => { if (await openConnectDialog({ api, machines: fleet, machine: self })) ctx.refresh(); },
+        unequip: async (el) => { const g = fleet.find((x) => x.id === el.dataset.id); if (g && await disconnect(api, g)) ctx.refresh(); },
+        callmachine: async () => { const { openCallWindow } = await import('../call.js'); openCallWindow({ api, user: ctx.user, machine: { id: m.id, number: m.number } }); } });
       // what is most likely tapped next is loaded now, in idle time: the model's manual (key, block list, reader) and its extra documents
       if (m.model && m.model.manual_path) warmManual(api, m.model_code);
       return done.mount && done.mount(root, c);
@@ -55,20 +68,19 @@ export async function render(ctx) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-async function overview(ctx, m) {
+async function overview(ctx, m, fleet = []) {
   const { api } = ctx;
   const url = labelUrl(m.public_token);          // what customers get: the random token, never the number
   const f = (k) => m[k] || '';
   // everything this page shows is asked at the same time (it used to be six waits in a row); the model's spare parts list, circuits ... are `docs`.
   // For mechanics only (the public QR page never loads these): notes from the running inspection and parts waiting to be ordered for this machine
-  const [users, gallery, docs, notes, wanted, running, fleet] = await Promise.all([
+  const [users, gallery, docs, notes, wanted, running] = await Promise.all([
     ctx.isAdmin ? api.users.list().catch(() => []) : [],
     galleryPanel(ctx, m),
     api.documents.list(m.model_code).catch(() => []),
     api.inspections.notes().then((l) => l.filter((n) => n.machine_id === m.id)).catch(() => []),
     api.parts.list({ status: ['requested', 'ordered'] }).then((l) => l.filter((p) => p.machine_id === m.id)).catch(() => []),
-    api.inspections.board().then((l) => l.filter((i) => i.machine_id === m.id && isLive(i))).catch(() => []),
-    api.machines.list().catch(() => [])]);
+    api.inspections.board().then((l) => l.filter((i) => i.machine_id === m.id && isLive(i))).catch(() => [])]);
   // a piece of equipment (tillbehör) lists the machines it goes with - the ones whose model can be booked together with it - and can start a booking of such a machine with it ticked
   const self = fleet.find((x) => x.id === m.id);
   const partners = self && self.model_category === 'utrustning' ? fleet.filter((x) => x.model_category !== 'utrustning' && !x.archived_at && optionsOf({ options: x.model_options }).items.some((i) => i.model === m.model_code)) : [];

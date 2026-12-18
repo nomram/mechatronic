@@ -21,6 +21,7 @@ import { searchProducts } from '../../modules/search.js';
 import { SERVICE_TEMPLATES, SEED_MODELS } from '../../modules/seed-service.js';
 import { DEMO_MANUAL_KEY, DEMO_MANUAL_PATH } from '../../modules/demo-manual.js';
 import * as pics from '../../modules/machine-images.js';
+import { planConnect } from '../../modules/equipment.js';
 import { decide } from '../../supabase/functions/_shared/lockout.js';
 import { looksHuman } from '../../supabase/functions/_shared/drag-verify.js';
 
@@ -335,6 +336,20 @@ export function createLocalApi(opts = {}) {
         if ('assigned_to' in patch) { m.assigned_to = patch.assigned_to || null; changes.assigned_to = { to: m.assigned_to }; }
         if (Object.keys(changes).length) await audit('update', 'machines', id, { changes });
         save();
+      },
+      /** connect a piece of equipment to a machine (same rule and answer as connect_equipment in the database): { ok } or { ok: false, conflict, ... } */
+      async connectEquipment(equipmentId, hostId, { replace = false } = {}) {
+        needStaff();
+        const rows = db.machines.map((m) => ({ ...m, model_category: (db.models.find((x) => x.code === m.model_code) || {}).category || 'maskin' }));
+        const r = planConnect(rows, equipmentId, hostId, replace);
+        if (!r.ok) { if (r.conflict === 'invalid') throw new ApiError('invalid', r.message); return r; }
+        for (const c of r.set) { const m = db.machines.find((x) => x.id === c.id); await audit('update', 'machines', c.id, { changes: { host_id: { from: m.host_id || null, to: c.host_id } } }); m.host_id = c.host_id; }
+        save(); return r;
+      },
+      async disconnectEquipment(id) {
+        needStaff();
+        const m = db.machines.find((x) => x.id === id); if (!m || !m.host_id) return;
+        await audit('update', 'machines', id, { changes: { host_id: { from: m.host_id, to: null } } }); m.host_id = null; save();
       },
       async archive(id, on = true) {
         needAdmin();
