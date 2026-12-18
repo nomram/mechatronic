@@ -589,5 +589,99 @@ await denied('mirror_reader cannot call admin functions', () => as('mirror_reade
 
 
 
+// customer calls: a mechanic turns it on, the public page may ring, the first mechanic to answer gets the one-time code
+{
+  const tok = await tokenOf(m1.number);
+  const anonRing = async () => (await as('anon', '', `select public.request_help($1) as id`, [tok])).rows[0].id;
+  const avail = async () => (await as('anon', '', `select public.help_available() as a`)).rows[0].a;
+  const dutyTables = /permission denied|row-level security/;
+  await ok('nobody is on duty at first, so a customer cannot ring', async () => {
+    assert.equal(await avail(), false);
+    await assert.rejects(anonRing(), /nobody is available/);
+  });
+  await denied('anon cannot read the duty or request tables', () => as('anon', '', `select * from public.help_requests`), dutyTables);
+  await denied('a mechanic cannot read the request table directly (codes live there)', () => as('authenticated', M, `select * from public.help_requests`), dutyTables);
+  await denied('anon cannot set duty', () => as('anon', '', `select public.call_duty_set(true)`), dutyTables);
+  await denied('a pending user cannot set duty', () => as('authenticated', P, `select public.call_duty_set(true)`), /staff only/);
+  await denied('anon cannot answer', () => as('anon', '', `select public.answer_help_request(gen_random_uuid())`), dutyTables);
+  await ok('a mechanic on duty makes the page offer a call; going off duty or going quiet takes it away', async () => {
+    await as('authenticated', M, `select public.call_duty_set(true)`);
+    assert.equal(await avail(), true);
+    assert.equal((await as('authenticated', M, `select public.my_call_duty() as d`)).rows[0].d, true);
+    await db.query(`update public.call_duty set seen_at = now() - interval '10 minutes'`);
+    assert.equal(await avail(), false, 'stale heartbeat');
+    assert.equal((await as('authenticated', M, `select public.call_duty_ping() as d`)).rows[0].d, true);
+    assert.equal(await avail(), true);
+    await as('authenticated', M, `select public.call_duty_set(false)`);
+    assert.equal(await avail(), false);
+  });
+  await ok('only a real label token can ring', async () => {
+    await as('authenticated', M, `select public.call_duty_set(true)`);
+    await assert.rejects(as('anon', '', `select public.request_help('IC325-1')`), /unknown machine/);
+    await assert.rejects(as('anon', '', `select public.request_help('0123456789abcdef01234567')`), /unknown machine/);
+  });
+  let rid;
+  await ok('a request is invisible to mechanics until the call app attaches its code, then the first to answer gets it once', async () => {
+    rid = await anonRing();
+    assert.equal((await as('authenticated', M, `select * from public.pending_help_requests()`)).rows.length, 0);
+    assert.equal((await as('anon', '', `select public.help_request_status($1) as s`, [rid])).rows[0].s.status, 'waiting');
+    assert.equal((await as('anon', '', `select public.attach_help_code($1, 'abc') as ok`, [rid])).rows[0].ok, false);
+    assert.equal((await as('anon', '', `select public.attach_help_code($1, '482913') as ok`, [rid])).rows[0].ok, true);
+    assert.equal((await as('anon', '', `select public.attach_help_code($1, '111111') as ok`, [rid])).rows[0].ok, false, 'a second code is refused');
+    const pend = (await as('authenticated', M, `select * from public.pending_help_requests()`)).rows;
+    assert.equal(pend.length, 1); assert.equal(pend[0].number, m1.number);
+    assert.equal(Object.keys(pend[0]).includes('call_code'), false, 'the list never carries the code');
+    const got = (await as('authenticated', M, `select public.answer_help_request($1) as r`, [rid])).rows[0].r;
+    assert.equal(got.code, '482913'); assert.equal(got.number, m1.number);
+    await assert.rejects(as('authenticated', M2, `select public.answer_help_request($1)`, [rid]), /not on duty|taken or expired/);
+    await as('authenticated', M2, `select public.call_duty_set(true)`);
+    await assert.rejects(as('authenticated', M2, `select public.answer_help_request($1)`, [rid]), /taken or expired/);
+    const st = (await as('anon', '', `select public.help_request_status($1) as s`, [rid])).rows[0].s;
+    assert.equal(st.status, 'answered'); assert.ok(st.name);
+    assert.equal((await db.query(`select call_code from public.help_requests where id = $1`, [rid])).rows[0].call_code, null, 'the code is erased once handed over');
+  });
+  await ok('the audit log records the answer and the duty change, never a code', async () => {
+    const rows = (await db.query(`select action, details::text as d from public.audit_log where action in ('call.answer', 'call.duty')`)).rows;
+    assert.ok(rows.some((r) => r.action === 'call.answer' && r.d.includes(m1.number)));
+    assert.ok(rows.some((r) => r.action === 'call.duty'));
+    assert.ok(rows.every((r) => !r.d.includes('482913')));
+  });
+  await ok('an unanswered request is missed after three minutes and cannot be answered; a cancelled one disappears', async () => {
+    const a = await anonRing(); await as('anon', '', `select public.attach_help_code($1, '100200')`, [a]);
+    await db.query(`update public.help_requests set created_at = now() - interval '4 minutes' where id = $1`, [a]);
+    assert.equal((await as('anon', '', `select public.help_request_status($1) as s`, [a])).rows[0].s.status, 'missed');
+    assert.equal((await as('authenticated', M, `select * from public.pending_help_requests()`)).rows.length, 0);
+    await assert.rejects(as('authenticated', M, `select public.answer_help_request($1)`, [a]), /taken or expired/);
+    const b = await anonRing(); await as('anon', '', `select public.attach_help_code($1, '300400')`, [b]);
+    await as('anon', '', `select public.cancel_help_request($1)`, [b]);
+    assert.equal((await as('authenticated', M, `select * from public.pending_help_requests()`)).rows.length, 0);
+    assert.equal((await db.query(`select call_code from public.help_requests where id = $1`, [b])).rows[0].call_code, null);
+  });
+  await ok('the machine\'s own mechanic gets 15 seconds first when on duty', async () => {
+    await db.query(`update public.machines set assigned_to = $1 where id = $2`, [M, m1.id]);
+    await as('authenticated', M, `select public.call_duty_set(true)`);
+    const r = await anonRing(); await as('anon', '', `select public.attach_help_code($1, '555666')`, [r]);
+    assert.equal((await as('authenticated', M2, `select * from public.pending_help_requests()`)).rows.length, 0);
+    assert.equal((await as('authenticated', M, `select * from public.pending_help_requests()`)).rows.length, 1);
+    await db.query(`update public.help_requests set created_at = now() - interval '20 seconds' where id = $1`, [r]);
+    assert.equal((await as('authenticated', M2, `select * from public.pending_help_requests()`)).rows.length, 1);
+    await as('authenticated', M, `select public.cancel_help_request($1)`, [r]);
+    await db.query(`update public.machines set assigned_to = null where id = $1`, [m1.id]);
+  });
+  await ok('a flood is stopped: at most three open requests per machine', async () => {
+    await db.query(`delete from public.help_requests`);
+    for (let i = 0; i < 3; i++) await anonRing();
+    await assert.rejects(anonRing(), /too many requests/);
+    await db.query(`delete from public.help_requests`);
+  });
+  await ok('a mechanic who is off duty is offered nothing and cannot answer', async () => {
+    const r = await anonRing(); await as('anon', '', `select public.attach_help_code($1, '777888')`, [r]);
+    await as('authenticated', M2, `select public.call_duty_set(false)`);
+    assert.equal((await as('authenticated', M2, `select * from public.pending_help_requests()`)).rows.length, 0);
+    await assert.rejects(as('authenticated', M2, `select public.answer_help_request($1)`, [r]), /not on duty/);
+    await as('authenticated', M, `select public.call_duty_set(false)`);
+  });
+}
+
 console.log(`\n${pass} passed, ${fails.length} failed`);
 if (fails.length) { console.log('FAILED:\n - ' + fails.join('\n - ')); process.exit(1); }
