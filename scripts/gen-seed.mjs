@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SERVICE_TEMPLATES, SEED_MODELS } from '../modules/seed-service.js';
 import { DEFAULT_TEMPLATES } from '../modules/checklist.js';
+import { EXTRA_MODELS, PUMP_OPTIONS, PUMP_NOTES } from '../modules/seed-equipment.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const q = (s) => (s === null || s === undefined || s === '' ? 'null' : `'${String(s).replace(/'/g, "''")}'`);
@@ -21,6 +22,20 @@ out.push('');
 for (const m of SEED_MODELS) {
   out.push(`insert into public.machine_models (code, name, manufacturer) values (${q(m.code)}, ${q(m.name)}, ${q(m.manufacturer)}) on conflict (code) do nothing;`);
 }
+out.push('');
+// equipment that is rented on its own, the ST-5 with its option, and the pumps' facts + what they can be booked with (see modules/seed-equipment.js)
+const j = (v) => q(JSON.stringify(v)) + '::jsonb';
+for (const m of EXTRA_MODELS) {
+  out.push(`insert into public.machine_models (code, name, manufacturer, category, notes, options) values (${q(m.code)}, ${q(m.name)}, ${q(m.manufacturer)}, ${q(m.category)}, ${q(m.notes)}, ${j(m.options)}) on conflict (code) do nothing;`);
+}
+for (const m of EXTRA_MODELS.filter((x) => x.units > 0)) {
+  out.push(`insert into public.machines (workshop_id, model_code, seq, number, name) select w.id, ${q(m.code)}, g, ${q(m.code)} || '-' || g, '' from (select id from public.workshops order by created_at limit 1) w, generate_series(1, ${m.units}) g on conflict (number) do nothing;`);
+}
+for (const m of SEED_MODELS) {
+  out.push(`update public.machine_models set options = ${j(PUMP_OPTIONS)} where code = ${q(m.code)} and options = '[]'::jsonb;`);
+  if (PUMP_NOTES[m.code]) out.push(`update public.machine_models set notes = ${q(PUMP_NOTES[m.code])} where code = ${q(m.code)} and notes = '';`);
+}
+out.push(`insert into public.model_documents (code, model_code, path, title, position) select 'FMH-FLODE', 'FM-H', 'manuals/IC-FLODESMATARE', 'Flödesmätare', 1 where exists (select 1 from public.machine_models where code = 'FM-H') on conflict (code) do nothing;`);
 out.push('');
 for (const tpl of SERVICE_TEMPLATES) {
   for (const t of tpl.tasks) {

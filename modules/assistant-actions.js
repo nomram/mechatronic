@@ -98,3 +98,21 @@ export function describeAction(a) {
     default: return { title: 'Okänd handling', lines: [], writes: false, button: 'OK' };
   }
 }
+
+/** Actions only an administrator may run, whatever the model proposes (none of the current ones: the database decides the rest). */
+export const ADMIN_ONLY = new Set([]);
+
+/**
+ * The hard check before ANY action runs - an afterthought that does not trust the model, the card or the page's memory of who is signed in.
+ * `user` is the profile fetched from the database just now ({ id, role, active }), not the one the page remembers.
+ * @returns {string} '' when the action may run, otherwise the reason in Swedish
+ */
+export function actionGate(action, user, expectedId) {
+  if (!user || typeof user !== 'object') return 'Du är inte inloggad. Logga in igen.';
+  if (expectedId && user.id !== expectedId) return 'Inloggningen har ändrats. Ladda om sidan och logga in igen.';
+  if (user.active === false) return 'Ditt konto är avstängt.';
+  if (user.role !== 'mechanic' && user.role !== 'admin') return 'Ditt konto är inte godkänt än - en administratör måste ge dig behörighet.';
+  const name = action && typeof action === 'object' ? action.action : action;
+  if (ADMIN_ONLY.has(name) && user.role !== 'admin') return 'Det här kan bara en administratör göra.';
+  return '';
+}

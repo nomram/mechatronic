@@ -47,3 +47,18 @@ test('actions: every action has a card that says whether it changes anything', (
   assert.equal(describeAction({ action: 'book', number: 'A', kind: 'rental', from: '2026-12-20', to: '2026-12-22', title: 'K' }).lines[1], '20/12 - 22/12');
   assert.ok(Object.values(PAGES).every((h) => h.startsWith('#/') && !h.includes('admin')));
 });
+
+test('actionGate: only a real, active mechanic or admin may run an action (checked against a fresh profile)', async () => {
+  const { actionGate, ADMIN_ONLY } = await import('../assistant-actions.js');
+  const act = { action: 'book' };
+  assert.equal(actionGate(act, { id: 'u1', role: 'mechanic', active: true }, 'u1'), '');
+  assert.equal(actionGate(act, { id: 'u1', role: 'admin', active: true }, 'u1'), '');
+  assert.match(actionGate(act, null, 'u1'), /inte inloggad/);
+  assert.match(actionGate(act, { id: 'u1', role: 'pending', active: true }, 'u1'), /inte godkänt/);
+  assert.match(actionGate(act, { id: 'u1', role: 'customer', active: true }, 'u1'), /inte godkänt/);
+  assert.match(actionGate(act, { id: 'u1', role: 'mechanic', active: false }, 'u1'), /avstängt/);
+  assert.match(actionGate(act, { id: 'u2', role: 'admin', active: true }, 'u1'), /ändrats/);       // someone else is signed in now
+  ADMIN_ONLY.add('book');
+  try { assert.match(actionGate(act, { id: 'u1', role: 'mechanic', active: true }, 'u1'), /administratör/); assert.equal(actionGate(act, { id: 'u1', role: 'admin', active: true }, 'u1'), ''); }
+  finally { ADMIN_ONLY.delete('book'); }
+});

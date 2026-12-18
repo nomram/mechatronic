@@ -3,7 +3,7 @@
 // arrives already validated (modules/assistant-actions.js); here the machine / person / article it names is looked up and the work is done.
 // @returns {Promise<string>} a short Swedish sentence about what happened (shown on the card); throws ApiError when it could not be done.
 import { ApiError } from './api/errors.js';
-import { PAGES } from '../modules/assistant-actions.js';
+import { PAGES, actionGate } from '../modules/assistant-actions.js';
 import { buildEventRange } from '../modules/calendar-range.js';
 import { isLive } from '../modules/checklist.js';
 import { confirmDialog } from './ui.js';
@@ -19,6 +19,12 @@ const KIND = { rental: 'Uthyrning', service: 'Service / besiktning', reserved: '
 
 export async function runAction(a, ctx) {
   const { api } = ctx;
+  // before anything else: who is this, really? The profile is read from the database again (not from what the page remembers), so a user who
+  // was switched off, demoted or never approved cannot get an action through a stale page. The database refuses it as well; this is the second lock.
+  let fresh = null;
+  try { fresh = await api.auth.verify(); } catch (e) { throw new ApiError('network', 'Kunde inte kontrollera ditt konto just nu - försök igen.'); }
+  const why = actionGate(a, fresh, ctx.user && ctx.user.id);
+  if (why) throw new ApiError('forbidden', why);
   switch (a.action) {
     case 'open_machine': { const m = await machineByNumber(api, a.number); ctx.go(`#/m/${enc(m.number)}`); return `Öppnade ${m.number}.`; }
     case 'open_page': ctx.go(PAGES[a.page]); return 'Öppnade sidan.';

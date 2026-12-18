@@ -342,11 +342,12 @@ details.panel-foot summary { cursor: pointer; }
 .cal-head h2 { min-width: 180px; }
 /* month: a block per week - 7 day cells behind, the bookings as bars on top (see modules/calendar-layout.js) */
 .month { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; user-select: none; touch-action: pan-y; }
-.mhead, .mweek { display: grid; grid-template-columns: 34px repeat(7, minmax(0, 1fr)); }
+.mhead, .mweek { display: grid; grid-template-columns: 18px repeat(7, minmax(0, 1fr)); }
 .month .dow { padding: 6px 0; text-align: center; color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--border); background: var(--surface); }
 .month .dow.we { background: var(--surface-2); }
 .mweek { grid-template-rows: 22px repeat(var(--lanes, 0), 19px) var(--moreh, 0px) minmax(2px, 1fr); min-height: 56px; position: relative; }
-.month .wk { grid-column: 1; grid-row: 1 / -1; display: grid; place-items: start center; padding: 5px 0 0; border: 0; border-top: 1px solid var(--border); background: var(--surface); color: var(--muted); font: inherit; font-size: 11px; cursor: pointer; min-width: 0; }
+.month .wk { grid-column: 1; grid-row: 1 / -1; display: grid; place-items: start center; padding: 5px 0 0; border: 0; border-top: 1px solid var(--border); background: var(--surface); color: var(--muted); font: inherit; font-size: 8px; line-height: 1; opacity: .75; cursor: pointer; min-width: 0; }
+.month .mhead .dow:first-child { font-size: 8px; padding-left: 0; padding-right: 0; opacity: .75; }
 .month .wk:hover { background: var(--primary-soft); color: var(--primary); }
 .month .day { grid-row: 1 / -1; border-top: 1px solid var(--border); border-left: 1px solid var(--border); position: relative; cursor: pointer; min-width: 0; padding: 0 2px; }
 .mhead + .mweek .day, .mhead + .mweek .wk { border-top: 0; }
@@ -516,12 +517,12 @@ h1, h2, .card, .kv dd { overflow-wrap: anywhere; }
   .row.wrap > .btn.big { flex: 1 1 calc(50% - 8px); }
   .row.wrap > .btn.primary.big { flex-basis: 100%; }
   /* month calendar: compact cells, short chips */
-  .mhead, .mweek { grid-template-columns: 26px repeat(7, minmax(0, 1fr)); }
+  .mhead, .mweek { grid-template-columns: 15px repeat(7, minmax(0, 1fr)); }
   .mweek { grid-template-rows: 20px repeat(var(--lanes, 0), 19px) var(--moreh, 0px) minmax(2px, 1fr); min-height: 46px; }
   .month .day { padding: 0 1px; }
   .month .dh { height: 20px; }
   .month .dow { padding: 5px 0; font-size: 11px; }
-  .month .wk { font-size: 11px; padding-top: 4px; }
+  .month .wk { font-size: 8px; padding-top: 5px; }
   .dn { min-width: 20px; height: 20px; font-size: 11px; }
   .day .hol { display: none; }
   .month .ev, .month .ev.rental, .month .ev.service, .month .ev.reserved { height: 18px; line-height: 14px; font-size: 11px; padding: 0 2px; border-width: 1.5px; margin: 0 1px; border-radius: 4px; }
@@ -1032,3 +1033,12 @@ dialog.imgv.zoomed .imgv-stage { cursor: grab; } dialog.imgv.panning .imgv-stage
 .imgv-strip button[aria-current="true"] { border-color: var(--primary); opacity: 1; }
 .imgv-strip img { width: 100%; height: 100%; object-fit: cover; display: block; }
 @media (max-width: 600px) { .imgv-nav { width: 40px; height: 56px; } .imgv-btn { width: 42px; height: 42px; } }
+
+/* calendar: which machines are free (the "Visa lediga" box) */
+.cal-free { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.month .free { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 2px; padding: 0 5px; height: 15px; border-radius: 8px; background: var(--ok-soft); color: var(--ok); font-size: 10px; font-weight: 600; line-height: 1; cursor: help; }
+.month .free.none { background: var(--surface-2); color: var(--muted); font-weight: 400; }
+.week .free-n { font-size: 10px; margin-top: 2px; padding: 0 6px; border-radius: 8px; display: inline-block; background: var(--ok-soft); color: var(--ok); cursor: help; }
+.week .free-n.none { background: var(--surface-2); color: var(--muted); }
+.selbar .freeline { flex-basis: 100%; font-size: 13px; color: var(--ok); padding: 4px 2px; }
+@media (max-width: 640px) { .month .free { padding: 0 3px; font-size: 9px; height: 13px; } }

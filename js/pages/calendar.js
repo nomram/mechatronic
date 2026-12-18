@@ -8,8 +8,11 @@ import { monthGrid, weekDays, monthName, normalizeRange, eventOnDay, formatRange
 import { addDays, dayInfo, isoWeek } from '../../modules/holidays-se.js';
 import { layoutWeek } from '../../modules/calendar-layout.js';
 import { weekEnd } from '../../modules/range-pick.js';
+import { freeMachines } from '../../modules/booking-extras.js';
 
 const FULL_KEY = 'mp_cal_fullday';
+const FREE_KEY = 'mp_cal_free';
+let showFree = false; try { showFree = localStorage.getItem(FREE_KEY) === '1'; } catch { /* default: off */ }
 let fullDay = false; try { fullDay = localStorage.getItem(FULL_KEY) === '1'; } catch { /* default: working hours */ }
 const state = { view: 'month', anchor: null, machine: '' };   // survives re-renders (after saving a booking)
 const KIND = { rental: 'Uthyrning', service: 'Service', reserved: 'Reserverad' };
@@ -30,6 +33,11 @@ export async function render(ctx) {
   const [machines, events] = await Promise.all([api.machines.list(), api.events.list({ from: stockholmToIso(addDays(first, -1), '00:00'), to: stockholmToIso(addDays(last, 2), '00:00') })]);
   const evs = events.filter((e) => !state.machine || e.machine_id === state.machine);
   const byId = new Map(events.map((e) => [e.id, e]));
+  // which machines are free on a day (when "Visa lediga" is on); with one machine chosen above, the OTHER machines are the interesting ones
+  const others = machines.filter((m) => !state.machine || m.id !== state.machine);
+  const freeOn = (d) => (showFree ? freeMachines(others, events, stockholmToIso(d, '00:00'), stockholmToIso(addDays(d, 1), '00:00')) : []);
+  const freeTip = (list) => (list.length ? 'Lediga: ' + list.map((m) => m.number).join(', ') : 'Inga lediga maskiner');
+  const freeBadge = (d) => { if (!showFree) return ''; const l = freeOn(d); return html`<span class="free ${l.length ? '' : 'none'}" title="${freeTip(l)}" aria-label="${freeTip(l)}">${l.length}</span>`; };
 
   const title = state.view === 'month' ? `${monthName(mo)} ${y}` : `Vecka ${isoWeek(state.anchor)} · ${prettyDate(days7[0])} – ${prettyDate(days7[6], { year: true })}`;
   const evChip = (e, extra = '') => html`<span class="ev ${e.kind} ${e.cancelled_at ? 'cancelled' : ''}" data-act="ev" data-id="${e.id}" title="${KIND[e.kind]} · ${e.machine_number}${e.title ? ' · ' + e.title : ''}" ${raw(extra)}>${e.machine_number}${e.title ? ' ' + e.title : ''}</span>`;
@@ -46,7 +54,7 @@ export async function render(ctx) {
         <button type="button" class="wk" data-wk="${w[0]}" title="Markera hela veckan (måndag-söndag)" aria-label="Vecka ${isoWeek(w[0])}">${isoWeek(w[0])}</button>
         ${w.map((d, i) => { const info = dayInfo(d);
           return html`<div class="day ${d.slice(5, 7) !== String(mo).padStart(2, '0') ? 'other' : ''} ${i >= 5 ? 'we' : ''} ${info.red ? 'red' : ''} ${d === today ? 'today' : ''}" data-d="${d}" style="grid-column:${i + 2}">
-            <div class="dh"><span class="dn">${Number(d.slice(8))}</span>${info.name ? html`<span class="hol ${info.kind === 'eve' ? 'eve' : ''}">${info.name}</span>` : ''}</div></div>`; })}
+            <div class="dh"><span class="dn">${Number(d.slice(8))}</span>${info.name ? html`<span class="hol ${info.kind === 'eve' ? 'eve' : ''}">${info.name}</span>` : ''}${freeBadge(d)}</div></div>`; })}
         ${L.segments.map(bar)}
         ${L.hidden.map((n, i) => (n ? html`<button type="button" class="more" data-act="more" data-d="${w[i]}" style="grid-column:${i + 2};grid-row:${L.lanes + 2}" aria-label="${n} bokningar till - visa veckan">+${n}</button>` : ''))}
       </div>`;
@@ -56,7 +64,7 @@ export async function render(ctx) {
   const dayMs = (d) => new Date(stockholmToIso(d, '00:00')).getTime();
   const weekHtml = html`<div class="scroll-x"><div class="week" id="grid" style="--hpx:${HOUR_PX}px">
     <div class="colh"></div>${days7.map((d) => { const i = dayInfo(d); return html`<div class="colh ${i.red ? 'red' : ''} ${i.weekday === 0 || i.weekday === 6 ? 'we' : ''}"><div class="muted ${i.red ? '' : ''}" style="${i.red ? 'color:var(--danger)' : ''}">${WD[(i.weekday + 6) % 7]}</div>
-      <div class="dn" style="${d === today ? 'background:var(--primary);color:var(--primary-ink)' : i.red ? 'color:var(--danger)' : ''}">${Number(d.slice(8))}</div>${i.name ? html`<div class="hol ${i.kind === 'eve' ? 'eve' : ''}" style="font-size:10px;color:${i.kind === 'eve' ? 'var(--muted)' : 'var(--danger)'}">${i.name}</div>` : ''}</div>`; })}
+      <div class="dn" style="${d === today ? 'background:var(--primary);color:var(--primary-ink)' : i.red ? 'color:var(--danger)' : ''}">${Number(d.slice(8))}</div>${showFree ? (() => { const l = freeOn(d); return html`<div class="free-n ${l.length ? '' : 'none'}" title="${freeTip(l)}">${l.length} lediga</div>`; })() : ''}${i.name ? html`<div class="hol ${i.kind === 'eve' ? 'eve' : ''}" style="font-size:10px;color:${i.kind === 'eve' ? 'var(--muted)' : 'var(--danger)'}">${i.name}</div>` : ''}</div>`; })}
     <div class="hours" id="hours">${Array.from({ length: H1 - H0 }, (_, i) => html`<div>${String(H0 + i).padStart(2, '0')}:00</div>`)}</div>
     ${days7.map((d) => {
       const i = dayInfo(d); const s0 = dayMs(d); const s1 = dayMs(addDays(d, 1));
@@ -91,6 +99,7 @@ export async function render(ctx) {
         <button class="btn" data-act="today">Idag</button>
         <button class="icon-btn" data-act="prev" aria-label="Föregående">${icon('prev')}</button><button class="icon-btn" data-act="next" aria-label="Nästa">${icon('next')}</button>
         <h2>${title}</h2><span class="grow"></span>
+        <label class="cal-free" title="Visa hur många maskiner som är lediga varje dag (hovra eller tryck för vilka)"><input type="checkbox" id="freeck" ${showFree ? 'checked' : ''}> Visa lediga</label>
         <label class="field" style="min-width:170px"><span class="sr">Maskin</span><select id="mf"><option value="">Alla maskiner</option>${machines.map((m) => html`<option value="${m.id}" ${m.id === state.machine ? 'selected' : ''}>${m.number}</option>`)}</select></label>
         ${state.view === 'week' ? html`<button class="btn" data-act="fullday" aria-pressed="${fullDay}" title="Visa veckan som arbetsdag (07-19) eller hela dygnet">${fullDay ? 'Visa 07-19' : 'Hela dygnet'}</button>` : ''}<div class="seg"><button data-act="view" data-v="month" aria-pressed="${state.view === 'month'}">Månad</button><button data-act="view" data-v="week" aria-pressed="${state.view === 'week'}">Vecka</button></div>
       </div>
@@ -112,6 +121,7 @@ export async function render(ctx) {
         ev: async (el, e) => { e.stopPropagation(); const ev = byId.get(el.dataset.id); if (await openEventDialog({ api, machines, event: ev })) reload(); },
       });
       $('#mf', root).addEventListener('change', (e) => { state.machine = e.target.value; reload(); });
+      $('#freeck', root).addEventListener('change', (e) => { showFree = e.target.checked; try { localStorage.setItem(FREE_KEY, showFree ? '1' : '0'); } catch { /* not remembered */ } reload(); });
 
       const grid = $('#grid', root);
       let lastType = 'mouse';
@@ -129,7 +139,7 @@ export async function render(ctx) {
           const wl = isoWeek(tapSel.start) === isoWeek(tapSel.end) ? isoWeek(tapSel.start) : `${isoWeek(tapSel.start)}-${isoWeek(tapSel.end)}`;
           const label = tapSel.weeks ? `v. ${wl} · ${prettyDate(tapSel.start)} - ${prettyDate(tapSel.end)}` : tapSel.start === tapSel.end ? prettyDate(tapSel.start) : `${prettyDate(tapSel.start)} - ${prettyDate(tapSel.end)}`;
           const booked = tapSel.start === tapSel.end ? evs.filter((e) => !e.cancelled_at && eventOnDay(e, tapSel.start)) : [];
-          bar.innerHTML = html`${booked.length ? html`<div class="daylist">${booked.map((e) => html`<button type="button" data-act="ev" data-id="${e.id}"><b>${e.machine_number}</b> ${KIND[e.kind]}${e.title ? ' · ' + e.title : ''}<span class="muted">${formatRange(e)}</span></button>`)}</div>` : ''}<span class="grow">${label}</span><button class="btn text" data-bar="cancel">Avbryt</button><button class="btn primary" data-bar="book">Boka</button>`.__raw;
+          bar.innerHTML = html`${booked.length ? html`<div class="daylist">${booked.map((e) => html`<button type="button" data-act="ev" data-id="${e.id}"><b>${e.machine_number}</b> ${KIND[e.kind]}${e.title ? ' · ' + e.title : ''}<span class="muted">${formatRange(e)}</span></button>`)}</div>` : ''}${showFree ? (() => { const l = freeMachines(others, events, stockholmToIso(tapSel.start, '00:00'), stockholmToIso(addDays(tapSel.end, 1), '00:00')); return html`<div class="freeline">${tapSel.start === tapSel.end ? 'Lediga' : 'Lediga hela perioden'}: ${l.length ? l.map((m) => m.number).join(', ') : 'inga'}</div>`; })() : ''}<span class="grow">${label}</span><button class="btn text" data-bar="cancel">Avbryt</button><button class="btn primary" data-bar="book">Boka</button>`.__raw;
         };
         grid.addEventListener('pointerdown', (e) => {
           if (e.pointerType === 'touch' || e.target.closest('.ev')) return;

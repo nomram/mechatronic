@@ -6,7 +6,7 @@
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' };
 export const esc = (v) => String(v ?? '').replace(/[&<>"'`]/g, (c) => ESC[c]);
 
-export const raw = (s) => ({ __raw: String(s ?? '') });
+export const raw = (s) => { const o = { __raw: String(s ?? '') }; Object.defineProperty(o, 'toString', { value() { return this.__raw; } }); return o; };   // toString: assigning it to innerHTML just works
 const toHtml = (v) => (Array.isArray(v) ? v.map(toHtml).join('') : v && typeof v === 'object' && '__raw' in v ? v.__raw : esc(v));
 export function html(strings, ...vals) {
   let out = '';
@@ -44,7 +44,7 @@ export function formField(form) {
 /** The URL a QR label / share link points at: this page + #/m/<number>. */
 // The address a QR label carries: a long random token (never the machine number), so a visitor cannot walk through the fleet.
 // product photos of the models (img/models/<CODE>.webp, taken from the company site); only listed codes have one, so no broken images
-const MODEL_PHOTOS = new Set(['IC310', 'IC311', 'IC325', 'IC650712', 'MRC30']);
+const MODEL_PHOTOS = new Set(['IC310', 'IC311', 'IC325', 'IC650712', 'MRC30', 'DPV-H', 'ST5OV']);
 export const modelPhoto = (codeOrName) => { const c = String(codeOrName || '').toUpperCase().trim(); return MODEL_PHOTOS.has(c) ? `img/models/${c}.webp` : ''; };
 export const labelUrl = (token) => `${location.origin}${location.pathname}#/q/${encodeURIComponent(token)}`;
 /** 24 hex characters = 96 random bits, same shape as the database's machines.public_token */

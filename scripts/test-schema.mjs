@@ -55,7 +55,7 @@ const A = await mk('admin@test.se'), M = await mk('mech@test.se'), M2 = await mk
 await db.exec(`select public.bootstrap_first_admin('admin@test.se')`);
 await ok('the seed created models, 120 service tasks, 2 templates and a workshop', async () => {
   const c = async (s) => Number((await db.query(s)).rows[0].n);
-  assert.equal(await c('select count(*) n from public.machine_models'), 4); assert.equal(await c('select count(*) n from public.service_tasks'), 120);
+  assert.equal(await c('select count(*) n from public.machine_models'), 7); assert.equal(await c('select count(*) n from public.service_tasks'), 120);
   assert.equal(await c('select count(*) n from public.service_tasks where verified'), 0); assert.equal(await c('select count(*) n from public.inspection_templates'), 2);
   assert.equal(await c('select count(*) n from public.workshops'), 1);
 });
@@ -474,6 +474,47 @@ await ok('shelf locations: shown by default, hidden from mechanics when an admin
   await as('authenticated', A, `update public.settings set value = 'true'::jsonb where key = 'mechanics_see_location'`);
   assert.equal((await find(M)).location, 'A 3-3 1-1');
 });
+// the catalogue leaves out some manufacturers, and only an administrator gets the warehouse (Visma) link
+await ok('hidden manufacturers never show up (search, browse, facets, detail), and only an admin gets the link', async () => {
+  await db.query(`insert into public.products (manufacturer, part_number, btk, name_sv, name_en, link) values
+    ('Mapei Sverige', 'ZZ-HID-1', 'BTKHID1', 'Fix hidden', '', 'https://example.test/hid'), ('HÄNY', 'ZZ-SEE-1', 'BTKSEE1', 'Fix visible', '', 'https://example.test/see')`);
+  for (const who of [M, A]) {
+    assert.ok(!(await as('authenticated', who, `select part_number from public.search_products('ZZ-HID-1')`)).rows.some((r) => r.part_number === 'ZZ-HID-1'), 'search');
+    assert.equal((await as('authenticated', who, `select count(*)::int n from public.browse_products('Mapei Sverige', '', '', false, '', 'number')`)).rows[0].n, 0, 'browse');
+    assert.ok(!(await as('authenticated', who, `select public.product_facets() as f`)).rows[0].f.manufacturers.some((x) => /mapei/i.test(x.name)), 'facets');
+  }
+  const hid = (await db.query(`select id from public.products where part_number = 'ZZ-HID-1'`)).rows[0].id;
+  assert.equal((await as('authenticated', A, `select public.product_detail($1) as d`, [hid])).rows[0].d, null, 'detail');
+  const see = (await db.query(`select id from public.products where part_number = 'ZZ-SEE-1'`)).rows[0].id;
+  assert.equal((await as('authenticated', M, `select * from public.search_products('ZZ-SEE-1')`)).rows[0].link, '', 'a mechanic gets no link in search');
+  assert.equal((await as('authenticated', A, `select * from public.search_products('ZZ-SEE-1')`)).rows[0].link, 'https://example.test/see', 'an admin does');
+  assert.equal((await as('authenticated', M, `select * from public.browse_products('HÄNY', '', '', false, 'ZZ-SEE', 'number')`)).rows[0].link, '', 'browse');
+  assert.ok(!('link' in (await as('authenticated', M, `select public.product_detail($1) as d`, [see])).rows[0].d), 'detail leaks the link');
+  assert.equal((await as('authenticated', A, `select public.product_detail($1) as d`, [see])).rows[0].d.link, 'https://example.test/see');
+  await denied('a mechanic cannot read the link column directly', () => as('authenticated', M, `select link from public.products`));
+  await db.query(`delete from public.products where part_number in ('ZZ-HID-1', 'ZZ-SEE-1')`);
+});
+// a user who is not (or no longer) a proper user can neither change settings nor read what is sensitive
+await ok('mechanics, pending and signed-out users cannot change settings, roles or the hidden-manufacturer list, nor read keys, profiles of others or the audit log', async () => {
+  await db.query(`update public.settings set value = 'false'::jsonb where key = 'mechanics_see_location'`);
+  const quiet = (p) => p.catch(() => null);                   // refused loudly or silently - either way nothing may change
+  for (const who of [M, P]) {
+    await quiet(as('authenticated', who, `update public.settings set value = '[]'::jsonb where key = 'hidden_manufacturers'`));
+    await quiet(as('authenticated', who, `update public.settings set value = 'true'::jsonb where key = 'mechanics_see_location'`));
+    await quiet(as('authenticated', who, `update public.profiles set role = 'admin', active = true where id = $1`, [who]));
+  }
+  assert.equal((await db.query(`select jsonb_array_length(value) n from public.settings where key = 'hidden_manufacturers'`)).rows[0].n, 8, 'list unchanged');
+  assert.equal((await db.query(`select value from public.settings where key = 'mechanics_see_location'`)).rows[0].value, false, 'setting unchanged');
+  await db.query(`update public.settings set value = 'true'::jsonb where key = 'mechanics_see_location'`);
+  assert.equal((await db.query(`select role from public.profiles where id = $1`, [P])).rows[0].role, 'pending', 'a pending user cannot promote themself');
+  assert.notEqual((await db.query(`select role from public.profiles where id = $1`, [M])).rows[0].role, 'admin', 'nor a mechanic');
+  assert.equal((await as('authenticated', P, `select count(*)::int n from public.audit_log`)).rows[0].n, 0, 'audit log');
+  await denied('a mechanic cannot read the API keys', () => as('authenticated', M, `select * from public.llm_api_keys`));
+  await denied('anon cannot read settings', () => as('anon', '', `select * from public.settings`));
+  assert.equal((await as('authenticated', P, `select * from public.browse_products()`)).rows.length, 0, 'a pending user gets nothing from the catalogue');
+  await quiet(as('authenticated', M, `update public.machine_models set options = '[]'::jsonb where code = 'IC310'`));
+  assert.notEqual((await db.query(`select jsonb_array_length(options) n from public.machine_models where code = 'IC310'`)).rows[0].n, 0, 'models are not editable by a mechanic');
+});
 await ok('a booking keeps its history: who changed what, from what to what; a booking can move to another machine', async () => {
   const m2 = (await as('authenticated', A, `select id from public.machines where number = 'IC325-2'`)).rows[0].id;
   const ev = (await as('authenticated', M, `insert into public.calendar_events (machine_id,kind,title,starts_at,ends_at,created_by) values ($1,'reserved','Första', '2031-03-03 08:00+01', '2031-03-05 08:00+01', $2) returning id`, [m1.id, M])).rows[0].id;
@@ -593,7 +634,7 @@ await ok('documents: staff open all, the public only public ones, archived ones 
   await as('authenticated', M2, `select public.archive_model_document('IC325-SPARE', true)`);
   assert.equal((await as('authenticated', M, `select public.get_manual_key('IC325-SPARE') as k`)).rows[0].k, null);
   assert.deepEqual((await publicPage('ic325-1')).rows[0].m.documents, []);
-  assert.equal((await as('authenticated', M, `select count(*)::int as n from public.model_documents`)).rows[0].n, 2);
+  assert.equal((await as('authenticated', M, `select count(*)::int as n from public.model_documents`)).rows[0].n, 3);
 });
 await denied('the document key table cannot be read through the API', () => as('authenticated', M2, `select key_b64 from public.document_keys`));
 await denied('mirror_reader cannot see the document key table', () => as('mirror_reader', '', 'select * from public.document_keys'));

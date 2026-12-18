@@ -290,7 +290,7 @@ export async function render(ctx) {
                 <div class="row wrap" style="gap:6px"><span class="muted small">Sök på:</span><button type="button" class="chip" data-act="mfill" data-q="${p.part_number}">${p.part_number}</button>${title ? html`<button type="button" class="chip" data-act="mfill" data-q="${title}">${title}</button>` : ''}${nums.slice(0, 3).map((n) => html`<button type="button" class="chip" data-act="mfill" data-q="${n}">${n}</button>`)}</div>
                 <div id="mres" class="stack" style="gap:6px" role="status" aria-live="polite"></div>`
                 : html`<div class="muted">Inga manualer med sökbar text är inlagda än.</div>`}</div>
-            <div class="actions">${p.link ? html`<a class="btn" href="${p.link}" target="_blank" rel="noopener noreferrer">Öppna länk</a>` : ''}<button class="btn" data-act="copy">${icon('copy', 18)} Kopiera artikelnummer</button><button class="btn primary" data-act="tobasket">${icon('cart', 18)} Lägg i korg</button></div></div>`,
+            <div class="actions">${p.link && ctx.isAdmin ? html`<a class="btn" href="${p.link}" target="_blank" rel="noopener noreferrer">Öppna länk</a>` : ''}<button class="btn" data-act="copy">${icon('copy', 18)} Kopiera artikelnummer</button><button class="btn primary" data-act="tobasket">${icon('cart', 18)} Lägg i korg</button></div></div>`,
           on: {
             tobasket: (el, e, c) => { next = { basket: true }; c.close(); },
             copy: async () => { try { await navigator.clipboard.writeText(p.part_number); toast('Kopierat'); } catch { toast(p.part_number); } },

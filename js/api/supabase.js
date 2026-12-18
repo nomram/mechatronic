@@ -8,7 +8,8 @@
 
 import { publicKeyHeaders } from '../../modules/keys.js';
 import { ApiError, fromSupabase } from './errors.js';
-import { cleanText } from '../../modules/sanitize.js';
+import { cleanText, hiddenList } from '../../modules/sanitize.js';
+import { cleanOptions } from '../../modules/booking-extras.js';
 import { cleanPoint } from '../../modules/geo.js';
 import { verifyChain } from '../../modules/hash-chain.js';
 import { availability, toApiShape } from '../../modules/availability.js';
@@ -88,6 +89,14 @@ export function createSupabaseApi(cfg) {
 
     auth: {
       async init() { return loadProfile(); },
+      // the profile as the database has it right now, WITHOUT touching what the app remembers (the assistant checks this before it acts)
+      async verify() {
+        const { data: s } = await sb.auth.getSession();
+        if (!s?.session) return null;
+        const { data, error } = await sb.from('profiles').select('id, role, active').eq('id', s.session.user.id).maybeSingle();
+        if (error) { if (expired(error)) window.dispatchEvent(new Event('mp:session-expired')); throw fromSupabase(error); }
+        return data || null;
+      },
       user: () => me,
       onChange(cb) { listeners.add(cb); return () => listeners.delete(cb); },
       async status(email) {
@@ -130,7 +139,7 @@ export function createSupabaseApi(cfg) {
 
     machines: {
       async list({ includeArchived = false } = {}) {
-        let q = sb.from('machines').select('*, machine_models(name, manufacturer), workshops(name)').order('model_code').order('seq');
+        let q = sb.from('machines').select('*, machine_models(name, manufacturer, category, options), workshops(name)').order('model_code').order('seq');
         if (!includeArchived) q = q.is('archived_at', null);
         // the machines, their current and future bookings and the running incoming inspections are asked TOGETHER (one network wait, not three), then the same availability rule as everywhere else
         const [machinesR, evsR, checkR] = await Promise.all([q, sb.from('calendar_events').select('machine_id, kind, starts_at, ends_at').is('cancelled_at', null).gt('ends_at', new Date().toISOString()),
@@ -139,7 +148,7 @@ export function createSupabaseApi(cfg) {
         const by = new Map();
         for (const e of evs) { if (!by.has(e.machine_id)) by.set(e.machine_id, []); by.get(e.machine_id).push(e); }
         const checking = new Set(unwrap(checkR).map((i) => i.machine_id));
-        return rows.map((m) => ({ ...m, availability: toApiShape(availability(by.get(m.id) || [], new Date(), { inspecting: checking.has(m.id) })), model_name: m.machine_models?.name || m.model_code, workshop_name: m.workshops?.name || '' }));
+        return rows.map((m) => ({ ...m, availability: toApiShape(availability(by.get(m.id) || [], new Date(), { inspecting: checking.has(m.id) })), model_name: m.machine_models?.name || m.model_code, model_category: m.machine_models?.category || 'maskin', model_options: m.machine_models?.options || [], workshop_name: m.workshops?.name || '' }));
       },
       async get(number) {
         const m = unwrap(await sb.from('machines').select('*, machine_models(*), workshops(name), profiles!machines_assigned_to_fkey(display_name)').eq('number', String(number).toUpperCase()).maybeSingle());
@@ -240,7 +249,7 @@ export function createSupabaseApi(cfg) {
       },
       async create(p) {
         const { data: s } = await sb.auth.getSession();
-        const made = unwrap(await sb.from('calendar_events').insert({ machine_id: p.machine_id, kind: p.kind, title: cleanText(p.title, { max: 120 }), note: cleanText(p.note, { max: 2000, multiline: true }), starts_at: p.starts_at, ends_at: p.ends_at, all_day: !!p.all_day, created_by: s.session.user.id }).select().single());
+        const made = unwrap(await sb.from('calendar_events').insert({ machine_id: p.machine_id, kind: p.kind, title: cleanText(p.title, { max: 120 }), note: cleanText(p.note, { max: 2000, multiline: true }), starts_at: p.starts_at, ends_at: p.ends_at, all_day: !!p.all_day, group_id: p.group_id || null, options: cleanOptions(p.options), created_by: s.session.user.id }).select().single());
         nudge(); return made;
       },
       async update(id, p) {
@@ -248,6 +257,7 @@ export function createSupabaseApi(cfg) {
         for (const k of ['kind', 'starts_at', 'ends_at', 'all_day', 'machine_id']) if (k in p) row[k] = p[k];
         if ('title' in p) row.title = cleanText(p.title, { max: 120 });
         if ('note' in p) row.note = cleanText(p.note, { max: 2000, multiline: true });
+        if ('options' in p) row.options = cleanOptions(p.options);
         unwrap(await sb.from('calendar_events').update(row).eq('id', id)); nudge();
       },
       // who changed the booking, when, and from what to what (from the tamper-evident log)
@@ -414,6 +424,7 @@ export function createSupabaseApi(cfg) {
       async get() { const rows = unwrap(await sb.from('settings').select('key, value')); return Object.fromEntries(rows.map((r) => [r.key, r.value])); },
       async save(patch) {
         const map = { contact_name: (v) => cleanText(v, { max: 120 }), contact_phone: (v) => cleanText(v, { max: 40 }), contact_email: (v) => cleanText(v, { max: 254 }), order_email: (v) => cleanText(v, { max: 254 }), stock_email: (v) => cleanText(v, { max: 254 }), order_company: (v) => cleanText(v, { max: 120 }), mechanics_see_location: (v) => v === true || v === 'true' || v === 'on',
+          hidden_manufacturers: hiddenList,
           allowed_countries: (v) => String(v).split(/[\s,;]+/).map((c) => c.toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c)),
           sms_gateways: (v) => String(v).split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 10) };
         for (const [k, v] of Object.entries(patch)) if (map[k]) unwrap(await sb.from('settings').update({ value: map[k](v), updated_at: new Date().toISOString() }).eq('key', k));

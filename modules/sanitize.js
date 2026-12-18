@@ -111,3 +111,11 @@ export function safeBaseUrl(value) {
   if (url.protocol === 'http:' && loopback) return url.origin;
   return null;
 }
+
+/** The list of manufacturers the catalogue leaves out: one per line or comma separated -> at most 40 short, distinct, lower-case words. */
+export function hiddenList(value) {
+  const parts = Array.isArray(value) ? value : String(value ?? '').split(/[\n,;]+/);
+  const out = [];
+  for (const p of parts) { const w = cleanText(p, { max: 40 }).toLowerCase(); if (w && !out.includes(w)) out.push(w); if (out.length >= 40) break; }
+  return out;
+}

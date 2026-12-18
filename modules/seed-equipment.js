@@ -1,0 +1,27 @@
+// Equipment that can be rented on its own, models with options, and the technical facts of the Häny pumps. One source for the demo mode,
+// supabase/seed.sql (scripts/gen-seed.mjs) and supabase/live-items.sql. Facts: Häny's own pages (the table of the manual pumps) and AHLM's ST-5 page.
+
+/** what a Häny pump can be booked together with: another unit, booked for the same days */
+export const PUMP_OPTIONS = [
+  { kind: 'item', label: 'DPV-H dataloggare', model: 'DPV-H' },
+  { kind: 'item', label: 'Flödesmätare Häny', model: 'FM-H' },
+];
+
+/** new models (code, name, manufacturer, category 'maskin' | 'utrustning', notes, options, units = how many we own) */
+export const EXTRA_MODELS = [
+  { code: 'DPV-H', name: 'DPV-H dataloggare', manufacturer: 'JEAN LUTZ', category: 'utrustning', units: 1,
+    notes: 'Display och enkel styrning av flöde, tryck och volym. Dataregistrering/loggning via USB, trådlös koppling (Bluetooth) möjlig med en Dialog. Tillverkas av Jean Lutz, säljs av Häny.', options: [] },
+  { code: 'FM-H', name: 'Flödesmätare Häny', manufacturer: 'HÄNY', category: 'utrustning', units: 1,
+    notes: 'Flödesmätare till Häny-pumparna (IC). Manualen finns under dokument.', options: [] },
+  { code: 'ST5OV', name: 'ST-5 OV', manufacturer: 'AHLM', category: 'maskin', units: 1,
+    notes: 'Säcktömmare med transportskruv för dammfri hantering av torrbruk och pulver (AHLM), med omrörare (OV). Kapacitet 200-400 kg/min, behållare ca 2,5 ton torrpulver, skruvmotor 2,2 kW, vikt 450 kg, mått 1 980 x 3 050 x 1 450 mm. Tillval: vibrator (0,16 kW), flödesmätare för vatten. Kan hyras med eller utan vågcell.',
+    options: [{ kind: 'choice', label: 'Vågcell', choices: ['Med vågcell', 'Utan vågcell'], default: 'Med vågcell' }] },
+];
+
+/** the pumps' technical facts, written to a model's notes only while its notes are empty */
+export const PUMP_NOTES = {
+  IC310: 'Injekteringspump ZMP 610. Max flöde 1,5 m³/h, max tryck 100 bar, 9,1 kW. Blandare/omrörare 100/150 l.',
+  IC311: 'Injekteringspump ZMP 611. Max flöde 2,0 m³/h, max tryck 75 bar, 9,1 kW. Blandare/omrörare 100/150 l. Ser ut som IC310 men har en annan kolv och texten 311 (enligt Hänys tabell: mer flöde, lägre maxtryck än IC310).',
+  IC325: 'Injekteringspump ZMP 625, två kolvpumpar (jämnare flöde). Max flöde 2,0 m³/h, max tryck 100 bar, 9,1 kW. Blandare/omrörare 100/150 l. Kan kombineras med en modul för PU-injektering.',
+  IC650712: 'IC 650/712, injekteringspump ZMP 712. Max flöde 4,9 m³/h, max tryck 88 bar, 17,5 kW. Blandare/omrörare 300/350 l.',
+};
