@@ -7,8 +7,11 @@ import { addDays, dayInfo } from '../../modules/holidays-se.js';
 import { createRangePicker } from '../range-picker.js';
 import { weekEnd, weekStart } from '../../modules/range-pick.js';
 import { describeHistory, changeLines } from '../../modules/event-history.js';
+import { describeRange, rentalDays, freeDayList } from '../../modules/range-pick.js';
 
 const KINDS = [['rental', 'Uthyrning'], ['service', 'Service / besiktning'], ['reserved', 'Reserverad']];
+const KIND_ICON = { rental: 'key', service: 'wrench', reserved: 'bookmark' };
+const countHolidaysPref = () => { try { return localStorage.getItem('mp_count_holidays') === '1'; } catch { return false; } };
 
 /**
  * (kind presets the type: 'rental' | 'service' | 'reserved')
@@ -36,20 +39,21 @@ export async function openEventDialog({ api, machines, event = null, machineId =
 
   await openDialog({
     wide: true,
-    body: html`<div class="row"><h2 class="grow">${event ? 'Ändra bokning' : 'Ny bokning'}</h2><button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div>
-      ${event ? html`<div class="muted">${KINDS.find((k) => k[0] === event.kind)[1]} · ${(machines.find((m) => m.id === event.machine_id) || {}).number || event.machine_number || ''} · ${formatRange(event)}${event.cancelled_at ? ' · borttagen' : ''}</div>` : ''}
+    body: html`<div class="row"><h2 class="grow">${icon('calendar', 22)} ${event ? 'Ändra bokning' : 'Ny bokning'}</h2><button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div>
+      ${event ? html`<div class="muted ev-sum">${icon(KIND_ICON[event.kind] || 'calendar', 16)} ${KINDS.find((k) => k[0] === event.kind)[1]} · ${(machines.find((m) => m.id === event.machine_id) || {}).number || event.machine_number || ''} · ${formatRange(event)}${event.cancelled_at ? ' · borttagen' : ''}</div>` : ''}
       <form id="ef" class="stack" style="gap:14px">
-        <div class="seg" role="group" aria-label="Typ">${KINDS.map(([k, l]) => html`<button type="button" data-act="kind" data-k="${k}" aria-pressed="${k === v.kind}">${l}</button>`)}</div>
-        <label class="field"><span>Maskin</span><select name="machine_id" ${readOnlyMachine ? 'disabled' : ''}>${machines.map((m) => html`<option value="${m.id}" ${m.id === v.machine_id ? 'selected' : ''}>${m.number}${m.name ? ` - ${m.name}` : ''}</option>`)}</select></label>
-        <div class="row wrap" style="gap:10px"><span class="muted">Boka</span><div class="seg" role="group" aria-label="Period"><button type="button" data-act="mode" data-m="days" aria-pressed="${mode === 'days'}">Dagar</button><button type="button" data-act="mode" data-m="weeks" aria-pressed="${mode === 'weeks'}">Veckor</button></div><span class="muted" id="modehint"></span></div>
+        <div class="seg kinds" role="group" aria-label="Typ">${KINDS.map(([k, l]) => html`<button type="button" data-act="kind" data-k="${k}" aria-pressed="${k === v.kind}">${icon(KIND_ICON[k], 18)}<span>${l}</span></button>`)}</div>
+        <label class="field"><span>${icon('machine', 16)} Maskin</span><select name="machine_id" ${readOnlyMachine ? 'disabled' : ''}>${machines.map((m) => html`<option value="${m.id}" ${m.id === v.machine_id ? 'selected' : ''}>${m.number}${m.name ? ` - ${m.name}` : ''}</option>`)}</select></label>
+        <div class="row wrap" style="gap:10px"><span class="muted">${icon('calendar', 16)} Boka</span><div class="seg" role="group" aria-label="Period"><button type="button" data-act="mode" data-m="days" aria-pressed="${mode === 'days'}">Dagar</button><button type="button" data-act="mode" data-m="weeks" aria-pressed="${mode === 'weeks'}">Veckor</button></div><span class="muted" id="modehint"></span></div>
         <div id="rpbox"></div>
-        <label class="check"><input type="checkbox" name="allDay" ${v.allDay ? 'checked' : ''}> Hela dagar</label>
-        <div class="row wrap">
-          <label class="field grow"><span>Startdatum</span><input type="date" name="startDate" value="${v.startDate}" required></label>
-          <label class="field grow" data-time><span>Starttid</span><input type="time" name="startTime" value="${v.startTime}"></label></div>
-        <div class="row wrap">
-          <label class="field grow"><span>Slutdatum</span><input type="date" name="endDate" value="${v.endDate}" required></label>
-          <label class="field grow" data-time><span>Sluttid</span><input type="time" name="endTime" value="${v.endTime}"></label></div>
+        <div class="days-row"><button type="button" class="days-sum" data-act="calc" aria-expanded="false" aria-controls="calc" title="Visa hur det räknas"><b id="days-main"></b><i id="days-rest"></i></button>
+          <label class="check"><input type="checkbox" name="allDay" ${v.allDay ? 'checked' : ''}> Hela dagar</label></div>
+        <div id="calc" class="calc hidden" role="region" aria-label="Så räknas dagarna"></div>
+        <div class="dt-grid">
+          <label class="field"><span>Startdatum</span><input type="date" name="startDate" value="${v.startDate}" required></label>
+          <label class="field" data-time><span>Starttid</span><input type="time" name="startTime" value="${v.startTime}"></label>
+          <label class="field"><span>Slutdatum</span><input type="date" name="endDate" value="${v.endDate}" required></label>
+          <label class="field" data-time><span>Sluttid</span><input type="time" name="endTime" value="${v.endTime}"></label></div>
         <div id="hint" class="muted"></div>
         ${event ? html`<div id="diff" class="banner hidden" role="status" aria-live="polite"></div>` : ''}
         <label class="field"><span>Rubrik (valfritt)</span><input type="text" name="title" maxlength="120" value="${v.title}"></label>
@@ -61,6 +65,8 @@ export async function openEventDialog({ api, machines, event = null, machineId =
     on: {
       mode: (el, e, c) => { mode = el.dataset.m; c.dlg.querySelectorAll('[data-act="mode"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.m === mode))); c.dlg.__setMode(mode); },
       kind: (el, e, c) => { v.kind = el.dataset.k; c.dlg.querySelectorAll('[data-act="kind"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === v.kind))); },
+      calc: (el, e, c) => { const box = c.dlg.querySelector('#calc'); const open = box.classList.toggle('hidden') === false; el.setAttribute('aria-expanded', String(open)); },
+      holi: (el, e, c) => { try { localStorage.setItem('mp_count_holidays', countHolidaysPref() ? '0' : '1'); } catch { /* not remembered */ } c.dlg.__days(); },
       cancel: async (el, e, c) => {
         if (await confirmDialog({ title: 'Ta bort bokningen?', text: 'Den försvinner från kalendern. Raden finns kvar i loggen som avbokad.', ok: 'Ta bort', danger: true })) {
           await api.events.cancel(event.id); saved = true; toast('Bokningen är borttagen'); c.close();
@@ -107,6 +113,33 @@ export async function openEventDialog({ api, machines, event = null, machineId =
         for (const t of lines) { const li = document.createElement('li'); li.textContent = t; ul.appendChild(li); }
         box.append(b, ul);
       };
+      // the number of days: the result first in bold, the rest in italics; a click shows how it is counted
+      const daysText = () => {
+        const s = f.elements.startDate.value, e2 = f.elements.endDate.value;
+        const main = dlg.querySelector('#days-main'), rest = dlg.querySelector('#days-rest'), calc = dlg.querySelector('#calc');
+        if (!ISO.test(s) || !ISO.test(e2) || e2 < s) { main.textContent = ''; rest.textContent = ''; calc.replaceChildren(); return; }
+        const count = countHolidaysPref(); const rd = rentalDays(s, e2, { countHolidays: count }); const d = describeRange(s, e2);
+        const dag = (n) => `${n} ${n === 1 ? 'dag' : 'dagar'}`; const hyr = (n) => `${n} ${n === 1 ? 'hyresdag' : 'hyresdagar'}`;
+        const bits = [];
+        if (rd.freeDays && !count) bits.push(`${dag(rd.days)} totalt`); 
+        if (rd.freeDays && count) bits.push('helgdagar räknas med');
+        if (d.weeks) bits.push(`${d.weeks} ${d.weeks === 1 ? 'vecka' : 'veckor'}`);
+        bits.push(d.weekLabel);
+        main.textContent = rd.freeDays ? hyr(rd.rentDays) : dag(rd.days);
+        rest.textContent = ' · ' + bits.join(' · ');
+        // the calculation (built with DOM calls: the names of holidays are never put in as markup)
+        calc.replaceChildren();
+        const line = (text, strong) => { const p = document.createElement('div'); if (strong) { const b = document.createElement('b'); b.textContent = text; p.appendChild(b); } else p.textContent = text; calc.appendChild(p); return p; };
+        line(`${dag(rd.days)}: ${d.span}`);
+        if (rd.freeDays) {
+          const free = freeDayList(s, e2);
+          line(count ? `Helg- och röda dagar (${free.length}) räknas med, så inget dras av.` : `− ${free.length} helg- och röda dagar:`);
+          const ul = document.createElement('ul'); ul.style.cssText = 'margin:2px 0 4px;padding-left:18px'; for (const x of free.slice(0, 40)) { const li = document.createElement('li'); li.textContent = x.text; ul.appendChild(li); } calc.appendChild(ul);
+          line(`= ${hyr(rd.rentDays)}`, true);
+          const b = document.createElement('button'); b.type = 'button'; b.className = 'chip'; b.dataset.act = 'holi'; b.setAttribute('aria-pressed', String(count)); b.textContent = 'Räkna med helgdagar'; calc.appendChild(b);
+        } else line('Inga helg- eller röda dagar i perioden.');
+      };
+      dlg.__days = daysText;
       const sync = () => {
         const wk = mode === 'weeks';
         if (wk) f.elements.allDay.checked = true;
@@ -116,6 +149,7 @@ export async function openEventDialog({ api, machines, event = null, machineId =
         const sd = f.elements.startDate.value; const ed = f.elements.endDate.value;
         const notes = [sd, ed].filter(Boolean).map((d) => dayInfo(d)).filter((i) => i.red || i.kind === 'eve').map((i) => `${i.iso}: ${i.name || 'söndag'}`);
         dlg.querySelector('#hint').textContent = notes.length ? `Obs: ${notes.join(' · ')}` : '';
+        daysText();
         showDiff();
       };
       f.addEventListener('input', sync); f.addEventListener('change', sync); sync();

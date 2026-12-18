@@ -975,3 +975,60 @@ body.navigating #page { opacity: .72; transition: opacity .15s; }
 /* the pieces of a long page that are far off screen are not laid out or painted until they come close (long lists, many cards) */
 .list > *, .card.row-card { content-visibility: auto; contain-intrinsic-size: auto 56px; }
 @media (prefers-reduced-motion: reduce) { body.navigating::before { animation: none; transform: scaleX(.6); } }
+
+/* the line between two days in the assistant's conversation */
+.day-sep { display: flex; align-items: center; gap: 10px; margin: 14px 0 6px; color: var(--muted); font-size: 12px; }
+.day-sep span::first-letter { text-transform: uppercase; }
+.day-sep::before, .day-sep::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+
+/* ---- the booking dialog --------------------------------------------------------------------------------------------------------- */
+.seg.kinds { display: flex; flex-wrap: wrap; }
+.seg.kinds button { display: inline-flex; align-items: center; gap: 7px; flex: 1 1 auto; justify-content: center; }
+.seg.kinds button svg { flex: none; }
+.ev-sum { display: flex; align-items: center; gap: 6px; }
+.field > span svg, .row > .muted svg, h2 svg { vertical-align: -3px; }
+h2 > svg { margin-right: 4px; color: var(--primary); }
+/* the number of days on the left (the result in bold, the rest in italics), "Hela dagar" flush right */
+.days-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.days-sum { appearance: none; background: none; border: 0; padding: 4px 0; margin: 0; font: inherit; color: var(--text); text-align: left; cursor: pointer; border-bottom: 1px dashed var(--border-strong); }
+.days-sum b { font-weight: 700; }
+.days-sum i { font-style: italic; color: var(--muted); }
+.days-sum:hover { border-bottom-color: var(--primary); }
+.days-row .check { margin-left: auto; }
+.calc { padding: 10px 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); font-size: 14px; }
+.calc > * + * { margin-top: 3px; }
+.calc .chip { margin-top: 6px; }
+/* the dates side by side (also when there are no times); with times it is two rows: start and end */
+.dt-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.dt-grid > .hidden { display: none; }
+
+/* ---- the call button: same size and shape as the other bar buttons, but tinted in the accent colour ---------------------------------- */
+.icon-btn.call-btn { color: var(--primary); background: color-mix(in srgb, var(--primary) 13%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 28%, transparent); }
+.icon-btn.call-btn:hover { background: color-mix(in srgb, var(--primary) 22%, transparent); color: var(--primary); }
+.icon-btn.call-btn.on-duty::after { right: 3px; top: 3px; }
+
+/* ---- the picture viewer ------------------------------------------------------------------------------------------------------------- */
+.zoomable { position: relative; }
+.zoom-hint { position: absolute; right: 8px; bottom: 8px; display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 0; border-radius: 999px; background: rgba(0,0,0,.55); color: #fff; font-size: 12px; cursor: zoom-in; }
+dialog.imgv { position: fixed; inset: 0; width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: rgba(8, 10, 16, .96); color: #fff; overflow: hidden; }
+dialog.imgv[open] { display: flex; flex-direction: column; animation: fade .15s ease-out; }
+dialog.imgv::backdrop { background: #000; backdrop-filter: none; -webkit-backdrop-filter: none; }
+.imgv-bar { display: flex; align-items: center; gap: 4px; padding: 8px 10px; padding-top: max(8px, env(safe-area-inset-top)); flex: none; }
+.imgv-count { min-width: 3.5em; font-variant-numeric: tabular-nums; opacity: .85; padding-left: 6px; }
+.imgv-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .85; }
+.imgv-btn { width: 44px; height: 44px; display: inline-grid; place-items: center; border: 0; border-radius: 12px; background: rgba(255,255,255,.1); color: #fff; cursor: pointer; flex: none; }
+.imgv-btn:hover:not(:disabled) { background: rgba(255,255,255,.2); }
+.imgv-btn:disabled { opacity: .35; cursor: default; }
+.imgv-x { background: rgba(255,255,255,.18); margin-left: 6px; }
+.imgv-stage { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; cursor: zoom-in; }
+dialog.imgv.zoomed .imgv-stage { cursor: grab; } dialog.imgv.panning .imgv-stage { cursor: grabbing; }
+.imgv-stage > img { max-width: 100%; max-height: 100%; object-fit: contain; transform-origin: 50% 50%; will-change: transform; transition: opacity .15s; -webkit-user-drag: none; }
+.imgv-stage > img.loading { opacity: 0; }
+.imgv-msg { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; opacity: .8; }
+.imgv-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 48px; height: 64px; display: grid; place-items: center; border: 0; border-radius: 12px; background: rgba(255,255,255,.12); color: #fff; cursor: pointer; z-index: 2; }
+.imgv-nav:hover { background: rgba(255,255,255,.24); } .imgv-nav.prev { left: 8px; } .imgv-nav.next { right: 8px; }
+.imgv-strip { display: flex; gap: 8px; justify-content: center; padding: 8px 10px; padding-bottom: max(10px, env(safe-area-inset-bottom)); overflow-x: auto; flex: none; }
+.imgv-strip button { flex: none; width: 56px; height: 56px; padding: 0; border: 2px solid transparent; border-radius: 10px; overflow: hidden; background: rgba(255,255,255,.1); color: #fff; cursor: pointer; opacity: .65; }
+.imgv-strip button[aria-current="true"] { border-color: var(--primary); opacity: 1; }
+.imgv-strip img { width: 100%; height: 100%; object-fit: cover; display: block; }
+@media (max-width: 600px) { .imgv-nav { width: 40px; height: 56px; } .imgv-btn { width: 42px; height: 42px; } }

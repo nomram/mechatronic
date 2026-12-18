@@ -22,20 +22,24 @@ import * as LLM from '../local-llm.js';
 import { LOCAL_LIMITS } from '../../modules/llm-tools.js';
 import { buildContext, mentionedMachines, mentionedModels, citationsIn, renderChat, listItems, wantsMessage, wantsChecklist, QUICK_PROMPTS } from '../../modules/assistant.js';
 import { buildPassages, snippet } from '../../modules/rag.js';
+import { planConversation, nowHint, followUpQuery, searchRequest, wantsActions, dayLabel, SESSION_GAP_MS } from '../../modules/assistant-memory.js';
 import { dueTasks } from '../../modules/service-due.js';
 import { todayStockholm } from '../../modules/calendar-range.js';
 import { smsLink } from '../../modules/contact-links.js';
 import * as logger from '../logger.js';
 
-const STORE = 'mp_chat_v1';
+const STORE = 'mp_chat_v2';                    // kept on this device, per person: the conversation is still there days later (the assistant gets the latest part whole and the rest as a short digest)
+let chatUser = null;
+const chatKey = () => `${STORE}_${(chatUser && chatUser.id) || 'x'}`;
 let rag = null;                                // survives re-renders: the manuals stay loaded while you move around
 let snap = { at: 0, text: '', short: '', machines: [], lines: new Map() };
 
-const loadChat = () => { try { return JSON.parse(sessionStorage.getItem(STORE) || '[]').slice(-40); } catch { return []; } };
-const saveChat = (m) => { try { sessionStorage.setItem(STORE, JSON.stringify(m.slice(-40))); } catch { /* not remembered */ } };
+const loadChat = () => { try { return JSON.parse(localStorage.getItem(chatKey()) || '[]').slice(-200); } catch { return []; } };
+const saveChat = (m) => { try { localStorage.setItem(chatKey(), JSON.stringify(m.slice(-200))); } catch { /* not remembered */ } };
 
 export async function render(ctx) {
   const { api } = ctx;
+  chatUser = ctx.user;
   if (!rag) rag = sharedRagStore(api);
   const [status, models, localStatus] = await Promise.all([api.assistant.status(), api.models.list().catch(() => []), LLM.status().catch(() => ({ configured: false, webgpu: false, downloaded: false, ready: false }))]);
   // spare parts lists, circuits ... are searchable too; a file shared by several models is indexed once
@@ -131,7 +135,8 @@ export async function render(ctx) {
       };
       const esc = (s) => String(s ?? '').replace(/[&<>"'`]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c]));
       const draw = () => {
-        chat.innerHTML = history.length ? history.map(bubble).join('') : `<div class="empty"><h2>Fråga om maskinerna och manualerna</h2><p>Jag kan svara på vad som är ledigt eller försenat, hitta rätt sida i manualen, föreslå checklistor och skriva utkast till meddelanden. Jag ändrar aldrig något själv.</p></div>`;
+        const withDays = (m, i) => ((i === 0 || (m.t && history[i - 1].t && m.t - history[i - 1].t > SESSION_GAP_MS) || (i === 0 && m.t)) && m.t ? `<div class="day-sep" title="Äldre samtal minns assistenten i sammanfattad form"><span>${esc(dayLabel(m.t))}</span></div>` : '') + bubble(m, i);
+        chat.innerHTML = history.length ? history.map(withDays).join('') : `<div class="empty"><h2>Fråga om maskinerna och manualerna</h2><p>Jag kan svara på vad som är ledigt eller försenat, hitta rätt sida i manualen, föreslå checklistor och skriva utkast till meddelanden. Jag ändrar aldrig något själv.</p></div>`;
         $('#chips', root).innerHTML = history.length ? '' : QUICK_PROMPTS.map((p, i) => `<button class="chip" data-act="quick" data-i="${i}">${esc(p.label)}</button>`).join('');
         chat.scrollTop = chat.scrollHeight;
       };
@@ -167,7 +172,7 @@ export async function render(ctx) {
       async function ask(text) {
         text = String(text || '').trim(); if (!text || busy) return;
         busy = true; send.disabled = true; q.value = ''; q.style.height = '';
-        history.push({ role: 'user', content: text }); draw();
+        history.push({ role: 'user', content: text, t: Date.now() }); draw();
         try {
           typing('Läser maskindata…');
           const fleet = await snapshot();
@@ -184,22 +189,35 @@ export async function render(ctx) {
           let sq = text;
           for (const code of [...mentionedMachines(text, fleet.machines), ...asked]) sq = sq.replace(new RegExp(code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig'), ' ');
           sq = sq.replace(/\s+/g, ' ').trim() || text;
-          const hits = rag.search(sq, { model: focus && rag.has(focus) ? focus : null, k: 10 });
-          const convo = history.slice(-8).map((m) => ({ role: m.role, content: m.content }));
+          // a short follow-up ("och den andra?") is searched together with the question before it; a weak result in one manual widens to all of them
+          const sqf = followUpQuery(sq, history.slice(0, -1));
+          const modelFilter = focus && rag.has(focus) ? focus : null;
+          let hits = rag.search(sqf, { model: modelFilter, k: 10 });
+          if (modelFilter && hits.length < 3) { const wider = rag.search(sqf, { k: 10 }).filter((h) => !hits.some((x) => x.doc === h.doc)); hits = [...hits, ...wider].slice(0, 10); }
+          let hitsUsed = hits;
+          // what goes to the model: the latest part of THIS session word for word, everything older as a short digest, and a hint about now
+          const plan = planConversation(history, { now: Date.now() });
+          const convo = plan.messages;
+          const sessionHint = () => { let page = '', machine = ''; try { page = sessionStorage.getItem('mp_prev_page') || ''; machine = sessionStorage.getItem('mp_last_machine') || ''; } catch { /* none */ } return nowHint({ today: todayStockholm(), time: new Date().toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Stockholm' }), name: ctx.user && ctx.user.display_name, role: ctx.user && ctx.user.role, page, machine }); };
+          const fitLines = (t, max) => (t.length <= max ? t : t.slice(0, Math.max(0, max - 20)).replace(/\n[^\n]*$/, '') + '\n(utdraget kortat)');
           const catalogOf = async (q2) => { try { const r = await api.products.search(q2); return r.exact.slice(0, 4).map((p) => `${p.part_number} | ${p.name_sv || p.name_en} | ${p.manufacturer || ''}`).join('\n'); } catch { return ''; } };
           const catalog = await catalogOf(text);                       // the catalogue is optional: an error just means no matches
 
           // Groq: the whole context in one request (also the backup when the offline model cannot run)
-          const runGroq = async () => {
-            const gp = buildPassages(hits, { budget: 4800, perPage: 1 });
-            const context = [
+          const runGroq = async (hitList = hits, searched = false) => {
+            const gp = buildPassages(hitList, { budget: 3600, perPage: 1 });
+            const head = [
+              sessionHint(),
+              plan.summary ? 'TIDIGARE SAMTAL (sammanfattning av det som sagts före meddelandena nedan):\n' + plan.summary : '',
+              searched ? 'Du har redan sökt en gång till: svara nu med det du har, och säg rakt ut om något saknas. Svara inte med [[SÖK ...]] igen.' : '',
               gp.length ? 'MANUALUTDRAG (citera som [MODELL s.N]; finns svaret inte här, säg det):\n' + gp.map((p) => `${p.label} ${p.text}`).join('\n---\n') : 'MANUALUTDRAG: inga träffar i de inlästa manualerna.',
-              catalog ? 'ARTIKELKATALOG (träffar):\n' + catalog : '',
-              fleet.text,
+              catalog ? 'ARTIKELKATALOG (träffar):\n' + catalog.slice(0, 600) : '',
             ].filter(Boolean).join('\n\n');
+            // the maskinpark gets what is left of the request (the server cuts the end, so the order is: what matters most first)
+            const context = head + '\n\n' + fitLines(fleet.text, Math.max(1500, 8000 - head.length));
             typing('Skriver svar…');
             const personal = getPersonalKey();
-            const args = { messages: convo, context, model: getModel(), effort: getEffort(), actions: true };
+            const args = { messages: convo, context, model: getModel(), effort: getEffort(), actions: wantsActions(text, history.slice(0, -1)) };
             try {
               const out = personal ? await askDirect({ key: personal, ...args }) : await api.assistant.chat(args);
               if (out.quota) { quota = out.quota; drawQuota(); } else loadQuota();
@@ -227,23 +245,38 @@ export async function render(ctx) {
             return { out: r.text ? { reply: r.text, model: 'offline' } : null, note: r.text ? (r.trimmed ? 'Svaret bygger på en förkortad bakgrund: den lokala modellen har ett litet fönster.' : '') : 'Offline-modellen gav inget svar.' };
           };
 
+          // the model may answer "[[SÖK ord ord]]" when the extracts do not contain the answer: we look again with ITS words and ask once more
+          const runGroqSmart = async () => {
+            let g = await runGroq(hits);
+            const want = g.out && g.out.reply ? searchRequest(g.out.reply) : '';
+            if (!want) return g;
+            typing(`Söker vidare i manualerna: ${want}…`);
+            const more = rag.search(want, { model: modelFilter, k: 10 }); const more2 = more.length < 3 ? rag.search(want, { k: 10 }) : [];
+            const merged = []; for (const h of [...more, ...more2, ...hits]) if (!merged.some((x) => x.doc === h.doc)) merged.push(h);
+            hitsUsed = merged.slice(0, 12);
+            g = await runGroq(hitsUsed, true);
+            if (g.out && g.out.reply && searchRequest(g.out.reply)) g.out = { ...g.out, reply: 'Jag hittar inget om det i de inlästa manualerna. Prova att ställa frågan med andra ord, eller ange vilken modell det gäller.' };
+            return g;
+          };
+
           let out = null; let note = ''; let via = pickBackend();
           if (via === 'local') {
             try { ({ out, note } = await runLocal()); }
             catch (e) { logger.error('Offline-modellen:', e); note = `Offline-modellen kunde inte köras (${e && e.message ? e.message : 'okänt fel'}).`; }
-            if (!out && groqOk()) { const g = await runGroq(); out = g.out; note = `${note} Använde Groq i stället.${g.note ? ' ' + g.note : ''}`.trim(); via = 'groq'; }
-          } else if (via === 'groq') { ({ out, note } = await runGroq()); }
+            if (!out && groqOk()) { const g = await runGroqSmart(); out = g.out; note = `${note} Använde Groq i stället.${g.note ? ' ' + g.note : ''}`.trim(); via = 'groq'; }
+          } else if (via === 'groq') { ({ out, note } = await runGroqSmart()); }
           else note = 'Ingen AI är inställd - här är de bästa träffarna i manualerna.';
           typing(null);
-          const passages = buildPassages(hits, { budget: 4800, perPage: 1 });
+          const passages = buildPassages(hitsUsed, { budget: 4800, perPage: 1 });
 
           const used = passages.slice(0, 5).map((p) => ({ model: p.model, page: p.page, snippet: snippet(p.text, text, 220) }));
           const proposed = out && out.reply ? extractActions(out.reply) : null;
-          if (out && out.reply) history.push({ role: 'assistant', content: proposed.text || out.reply, text: true, via, acts: proposed.actions.map((a) => ({ a, state: 'open', msg: '' })), cites: citationsIn(proposed.text || out.reply), items: wantsChecklist(text) ? listItems(out.reply) : [], draft: wantsMessage(text), note });
+          if (out && out.reply) history.push({ role: 'assistant', t: Date.now(), content: proposed.text || out.reply, text: true, via, acts: proposed.actions.map((a) => ({ a, state: 'open', msg: '' })), cites: citationsIn(proposed.text || out.reply), items: wantsChecklist(text) ? listItems(out.reply) : [], draft: wantsMessage(text), note });
           else {
             const fleetQ = /maskin|\binne\b|ledig|tillgäng|bokad|försen|service|besiktn|status/i.test(text);
             const lead = via === 'search' ? '' : 'Jag fick inget AI-svar just nu';
-            const body = used.length ? 'Det här hittade jag i manualerna:' : (fleetQ ? 'Så här ser maskinläget ut just nu:\n' + fleet.short.slice(0, 1400) : 'Jag hittade inget om det i de inlästa manualerna.');
+            // a question about the machines is answered from the machine data even when no AI answered (and the manual hits, if any, come after it)
+            const body = fleetQ ? 'Så här ser maskinläget ut just nu:\n' + fleet.short.slice(0, 1400) + (used.length ? '\n\nDet här hittade jag i manualerna:' : '') : (used.length ? 'Det här hittade jag i manualerna:' : 'Jag hittade inget om det i de inlästa manualerna.');
             history.push({ role: 'assistant', via, content: lead ? `${lead} - ${body.charAt(0).toLowerCase()}${body.slice(1)}` : body, passages: used, note });
           }
         } catch (e) {

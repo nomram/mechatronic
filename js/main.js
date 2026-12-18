@@ -100,6 +100,8 @@ async function routeInner() {
     return;
   }
 
+  // what the assistant is told about where the person just was ("den här maskinen")
+  try { if (first === 'm' && parts[1]) sessionStorage.setItem('mp_last_machine', parts[1]); if (first !== 'assistent' && first !== 'login') sessionStorage.setItem('mp_prev_page', first || 'maskinerna'); } catch { /* a hint only */ }
   let out;
   try { out = await page.render(ctx); } catch (e) {
     logger.error('Fel när sidan skulle visas:', e);
@@ -160,7 +162,7 @@ function topbar() {
     <a class="brand" href="#/">${logoMark(32)}<span class="name">${config.appName}</span></a>
     ${isStaff() ? html`<div class="search"><span class="ico">${icon('search')}</span>
       <input id="gsearch" type="search" placeholder="${matchMedia('(max-width: 520px)').matches ? 'Sök' : 'Sök maskin eller artikel'}" autocomplete="off" aria-label="Sök"><div id="gsuggest" class="suggest hidden"></div></div>` : html`<div class="grow"></div>`}
-    ${isStaff() ? html`<button class="icon-btn" data-act="call" aria-label="Samtal" title="Samtal">${icon('phone', 22)}</button>` : ''}
+    ${isStaff() ? html`<button class="icon-btn call-btn" data-act="call" aria-label="Samtal" title="Samtal">${icon('headset', 22)}</button>` : ''}
     ${isStaff() ? html`<a class="icon-btn msg-btn" href="#/meddelanden" aria-label="Meddelanden" title="Meddelanden">${icon('chat', 22)}<span class="msg-badge hidden" id="msgbadge" aria-hidden="true"></span></a>` : ''}
     ${raw(themeToggleHtml())}
     ${user ? html`<button class="icon-btn" data-act="usermenu" aria-label="Konto" title="${user.display_name || user.email}">${icon('user')}</button>`

@@ -46,6 +46,44 @@ export async function runAction(a, ctx) {
       return `${m.number} är bokad (${KIND[a.kind]}).`;
     }
 
+    case 'change_booking': case 'cancel_booking': {
+      const m = await machineByNumber(api, a.number);
+      const day = buildEventRange({ startDate: a.on, endDate: a.on, allDay: true });
+      const hits = (await api.events.list({ from: day.starts_at, to: day.ends_at })).filter((x) => x.machine_id === m.id && !x.cancelled_at);
+      if (!hits.length) throw new ApiError('notfound', `Jag hittar ingen bokning på ${m.number} den ${a.on}.`);
+      if (hits.length > 1) throw new ApiError('invalid', `Det finns ${hits.length} bokningar på ${m.number} den ${a.on} - öppna kalendern och välj den du menar.`);
+      const ev = hits[0];
+      if (a.action === 'cancel_booking') { await api.events.cancel(ev.id); return `Bokningen på ${m.number} är borttagen (syns i historiken).`; }
+      const patch = {};
+      const target = a.new_number ? await machineByNumber(api, a.new_number) : m;
+      if (a.new_number) patch.machine_id = target.id;
+      if (a.from || a.to) {
+        const was = { startDate: String(ev.starts_at).slice(0, 10), endDate: String(ev.ends_at).slice(0, 10) };
+        const r = buildEventRange({ startDate: a.from || was.startDate, endDate: a.to || was.endDate, allDay: true });
+        Object.assign(patch, { starts_at: r.starts_at, ends_at: r.ends_at, all_day: true });
+      }
+      if (a.kind) patch.kind = a.kind;
+      if (a.title !== undefined) patch.title = a.title;
+      if (patch.starts_at || patch.machine_id) {
+        const clash = (await api.events.list({ from: patch.starts_at || ev.starts_at, to: patch.ends_at || ev.ends_at })).filter((x) => x.machine_id === target.id && !x.cancelled_at && x.id !== ev.id);
+        if (clash.length && !(await confirmDialog({ title: `${target.number} är redan bokad`, text: clash.slice(0, 3).map((x) => `${KIND[x.kind] || x.kind}${x.title ? ' "' + x.title + '"' : ''}`).join(' · '), ok: 'Ändra ändå', cancel: 'Avbryt' }))) throw new ApiError('invalid', 'Avbrutet - bokningen är oförändrad.');
+      }
+      await api.events.update(ev.id, patch);
+      return `Bokningen på ${m.number} är ändrad (visas i bokningens historik).`;
+    }
+
+    case 'send_order': {
+      const lines = [];
+      for (const it of a.items) {
+        const found = await api.products.search(it.part).catch(() => ({ exact: [] }));
+        const key = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
+        const p = found.exact.find((x) => key(x.part_number) === key(it.part)) || found.exact[0];
+        lines.push({ qty: it.qty, part_number: p ? p.part_number : it.part, name: p ? (p.name_sv || p.name_en || '') : '', machine: '', note: '' });
+      }
+      const r = await api.mail.orderParts(lines, a.note || '');
+      return `Beställningen ${r.ref} är skickad till lagret${r.sms ? ' och en SMS-bekräftelse är på väg till dig' : ''}.`;
+    }
+
     case 'record_service': {
       const m = await machineByNumber(api, a.number);
       const tasks = await api.service.tasks(m.model_code).catch(() => []);

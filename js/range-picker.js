@@ -6,7 +6,7 @@ import { html, asHtml } from './util.js';
 import { icon } from './ui.js';
 import { monthGrid, monthName, todayStockholm, prettyDate } from '../modules/calendar-range.js';
 import { addDays, dayInfo, isoWeek, weekdayOf } from '../modules/holidays-se.js';
-import { newState, pickDay, previewRange, withMode, describeRange, rentalDays, conflicts, busyDays, weekdayName, longDate, weekEnd } from '../modules/range-pick.js';
+import { newState, pickDay, previewRange, withMode, describeRange, conflicts, busyDays, weekdayName, longDate, weekEnd } from '../modules/range-pick.js';
 
 const KIND = { rental: 'Uthyrning', service: 'Service', reserved: 'Reserverad' };
 const WD = ['m', 't', 'o', 't', 'f', 'l', 's'];
@@ -47,12 +47,9 @@ export function createRangePicker({ start, end, mode = 'days', events = () => []
     const d = describeRange(st.start, st.end);
     const cs = hasRange ? conflicts(st.start, st.end, events(), { ignoreId }) : [];
     const endsFriday = weekdayOf(st.end) === 5 && st.start <= st.end;
-    const rd = rentalDays(st.start, st.end, { countHolidays });
-    return html`<div class="rp-sum"><b>${d.text}</b>
-      ${rd.freeDays ? html`<span class="rp-rent">${rd.days} ${rd.days === 1 ? 'dag' : 'dagar'}${countHolidays ? html` · helg- och röda dagar räknas med = <b>${rd.rentDays} hyresdagar</b>` : html` − ${rd.freeDays} helg- och röda dagar = <b>${rd.rentDays} ${rd.rentDays === 1 ? 'hyresdag' : 'hyresdagar'}</b>`}</span>` : ''}
+    return html`<div class="rp-sum"><b>${d.span}</b>
       <div class="rp-opts">
-        ${rd.freeDays ? html`<button type="button" class="chip" data-act="rp-count" aria-pressed="${countHolidays}">Räkna med helgdagar</button>` : ''}
-        ${(endsFriday && rd.days > 1) || weekendFrom ? html`<button type="button" class="chip" data-act="rp-weekend" aria-pressed="${!!weekendFrom}">${weekendFrom ? icon('check', 14) : ''} Med lördag och söndag</button>` : ''}
+        ${(endsFriday && d.days > 1) || weekendFrom ? html`<button type="button" class="chip" data-act="rp-weekend" aria-pressed="${!!weekendFrom}">${weekendFrom ? icon('check', 14) : ''} Med lördag och söndag</button>` : ''}
       </div>
       ${cs.length ? html`<div class="banner rp-warn">Maskinen är redan bokad: ${cs.slice(0, 3).map((c) => `${KIND[c.kind]}${c.title ? ' "' + c.title + '"' : ''} ${c.first === c.last ? prettyDate(c.first) : prettyDate(c.first) + '-' + prettyDate(c.last)}`).join(' · ')}${cs.length > 3 ? ` och ${cs.length - 3} till` : ''}.</div>` : ''}</div>`;
   }

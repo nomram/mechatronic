@@ -33,6 +33,25 @@ export function validateAction(raw) {
       if ((Date.parse(to) - Date.parse(from)) / 864e5 > 366) return null;
       return { action: 'book', number: n, kind: raw.kind, from, to, title: str(raw.title, 120) };
     }
+    case 'change_booking': {
+      // the booking is found by machine + a day inside it; at least one thing must change
+      const n = number(raw.number); const on = str(raw.on, 10); if (!n || !validDay(on)) return null;
+      const out = { action: 'change_booking', number: n, on };
+      if (raw.from !== undefined) { const f = str(raw.from, 10); if (!validDay(f)) return null; out.from = f; }
+      if (raw.to !== undefined) { const t = str(raw.to, 10); if (!validDay(t)) return null; out.to = t; }
+      if (out.from && out.to && out.to < out.from) return null;
+      if (raw.new_number !== undefined) { const nn = number(raw.new_number); if (!nn) return null; out.new_number = nn; }
+      if (raw.kind !== undefined) { if (!Object.hasOwn(KIND_LABEL, raw.kind)) return null; out.kind = raw.kind; }
+      if (raw.title !== undefined) out.title = str(raw.title, 120);
+      return Object.keys(out).length > 3 ? out : null;
+    }
+    case 'cancel_booking': { const n = number(raw.number); const on = str(raw.on, 10); return n && validDay(on) ? { action: 'cancel_booking', number: n, on } : null; }
+    case 'send_order': {
+      // an order to the warehouse (the same mail and SMS confirmation as the basket in the catalogue)
+      if (!Array.isArray(raw.items)) return null;
+      const items = raw.items.slice(0, 30).map((i) => ({ part: str(i && i.part, 60), qty: Math.round(Number(i && i.qty)) })).filter((i) => i.part && i.qty >= 1 && i.qty <= 999);
+      return items.length ? { action: 'send_order', items, note: str(raw.note, 300) } : null;
+    }
     case 'record_service': { const n = number(raw.number); const task = str(raw.task, 400); return n && task ? { action: 'record_service', number: n, task, note: str(raw.note, 2000) } : null; }
     case 'send_message': { const to = str(raw.to, 60); const body = str(raw.body, 1000); return to && body ? { action: 'send_message', to, body } : null; }
     case 'order_parts': {
@@ -70,6 +89,9 @@ export function describeAction(a) {
     case 'start_inspection': return { title: `Starta besiktning på ${a.number}`, lines: ['Startar den mall som passar maskinen (eller öppnar en pågående besiktning).'], writes: true, button: 'Starta' };
     case 'set_location': return { title: `Flytta ${a.number}`, lines: [`Plats: ${a.place}`], writes: true, button: 'Spara plats' };
     case 'book': return { title: `Boka ${a.number}`, lines: [`${KIND_LABEL[a.kind]}${a.title ? ': ' + a.title : ''}`, a.from === a.to ? fmtDay(a.from) : `${fmtDay(a.from)} - ${fmtDay(a.to)}`], writes: true, button: 'Boka' };
+    case 'change_booking': return { title: `Ändra bokning på ${a.number}`, lines: [`Bokningen ${fmtDay(a.on)}`, ...[a.from || a.to ? `Nya datum: ${a.from ? fmtDay(a.from) : '(oförändrad start)'} - ${a.to ? fmtDay(a.to) : '(oförändrat slut)'}` : '', a.new_number ? `Flyttas till maskin ${a.new_number}` : '', a.kind ? `Typ: ${KIND_LABEL[a.kind]}` : '', a.title !== undefined ? `Rubrik: ${a.title || '(ingen)'}` : ''].filter(Boolean)], writes: true, button: 'Ändra bokningen' };
+    case 'cancel_booking': return { title: `Ta bort bokning på ${a.number}`, lines: [`Bokningen som gäller ${fmtDay(a.on)}`, 'Borttagningen sparas i ändringshistoriken.'], writes: true, button: 'Ta bort bokningen' };
+    case 'send_order': return { title: 'Skicka beställning till lagret', lines: a.items.map((i) => `${i.qty} × ${i.part}`).concat(a.note ? [a.note] : []), writes: true, button: 'Skicka till lagret' };
     case 'record_service': return { title: `Registrera service på ${a.number}`, lines: [a.task, a.note].filter(Boolean), writes: true, button: 'Registrera' };
     case 'send_message': return { title: `Skriv till ${a.to}`, lines: [a.body], writes: true, button: 'Skicka' };
     case 'order_parts': return { title: `Lägg delar i beställningslistan (${a.number})`, lines: a.items.map((i) => `${i.qty} × ${i.part}`).concat(a.note ? [a.note] : []), writes: true, button: 'Lägg till' };

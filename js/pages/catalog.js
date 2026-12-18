@@ -2,6 +2,7 @@
 // Every article can show a photo, what is in stock and where it is, the other numbers it goes by (tap a number to search it), similar
 // numbers, the kits it is part of and what else is in a kit. Admins import the stock app's CSV here, or copy everything (photos and kits
 // too) from the warehouse app with one button; the database function does the writing.
+import { openImageViewer } from '../image-viewer.js';
 import { html, delegate, $, debounce, esc } from '../util.js';
 import { icon, openDialog, toast, confirmDialog } from '../ui.js';
 import { mapProductRows } from '../../modules/product-import.js';
@@ -255,6 +256,7 @@ export async function render(ctx) {
         try { d = await api.products.detail(id); } catch (e) { logger.error('Artikel:', e); }
         const p = d || fallback; if (!p) return;
         const imgs = (d && d.images || []).filter((i) => https(i.full));
+        let shown = 0;                                          // which of the pictures is on show (the viewer opens on it)
         const kits = d && d.kits || []; const related = d && d.related || []; const similar = d && d.similar || [];
         const nums = numbersOf(p.alt_numbers);
         const mini = (x, i, kind) => html`<button class="chip" data-act="art" data-id="${x.id}" title="${x.name || ''}">${https(x.thumb) ? html`<img src="${x.thumb}" alt="" style="width:22px;height:22px;border-radius:5px;object-fit:cover;margin-right:6px;vertical-align:middle">` : ''}${x.part_number}${x.why && kind === 'rel' ? html` <span class="muted">(${x.why})</span>` : ''}</button>`;
@@ -270,8 +272,8 @@ export async function render(ctx) {
             <div class="row" style="align-items:flex-start"><div class="grow"><h2 style="margin:0">${p.part_number}</h2>${title ? html`<div class="art-name">${title}</div>` : ''}
               ${nameSv && nameEn && nameEn.toLowerCase() !== nameSv.toLowerCase() ? html`<div class="muted">${nameEn}</div>` : ''}</div>
               <button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div>
-            ${imgs.length ? html`<div class="stack" style="gap:8px"><img id="bigimg" src="${imgs[0].full}" alt="${title || p.part_number}" style="width:100%;max-height:260px;object-fit:contain;border-radius:10px;background:var(--surface-2,#eee)">
-              ${imgs.length > 1 ? html`<div class="row wrap">${imgs.map((i) => html`<button class="icon-btn" data-act="img" data-src="${i.full}" aria-label="Visa bilden" style="width:52px;height:52px;padding:0"><img src="${https(i.thumb) || i.full}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:8px"></button>`)}</div>` : ''}</div>` : ''}
+            ${imgs.length ? html`<div class="stack" style="gap:8px"><div class="zoomable"><img id="bigimg" data-act="zoomimg" tabindex="0" role="button" title="Förstora" aria-label="Förstora bilden" src="${imgs[0].full}" alt="${title || p.part_number}" style="width:100%;max-height:260px;object-fit:contain;border-radius:10px;background:var(--surface-2,#eee);cursor:zoom-in"><button type="button" class="zoom-hint" data-act="zoomimg" aria-label="Förstora bilden">${icon('zoomin', 18)}${imgs.length > 1 ? html`<span>${imgs.length} bilder</span>` : ''}</button></div>
+              ${imgs.length > 1 ? html`<div class="row wrap">${imgs.map((i, n) => html`<button class="icon-btn" data-act="img" data-i="${n}" data-src="${i.full}" aria-label="Visa bilden" style="width:52px;height:52px;padding:0"><img src="${https(i.thumb) || i.full}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:8px"></button>`)}</div>` : ''}</div>` : ''}
             ${(p.manufacturer || p.btk || (p.stock !== null && p.stock !== undefined) || p.location || p.comments) ? html`<dl class="kv" style="margin:0">
               ${p.manufacturer ? html`<dt>Tillverkare</dt><dd>${p.manufacturer}</dd>` : ''}
               ${p.btk ? html`<dt>Lagernummer</dt><dd><button class="btn text" data-act="num" data-q="${p.btk}" style="padding:0;height:auto;min-height:0">${p.btk}</button></dd>` : ''}
@@ -292,7 +294,8 @@ export async function render(ctx) {
           on: {
             tobasket: (el, e, c) => { next = { basket: true }; c.close(); },
             copy: async () => { try { await navigator.clipboard.writeText(p.part_number); toast('Kopierat'); } catch { toast(p.part_number); } },
-            img: (el, e, c) => { const b = c.dlg.querySelector('#bigimg'); if (b && https(el.dataset.src)) b.src = el.dataset.src; },
+            img: (el, e, c) => { const b = c.dlg.querySelector('#bigimg'); if (b && https(el.dataset.src)) { b.src = el.dataset.src; shown = Number(el.dataset.i) || 0; } },
+            zoomimg: () => { openImageViewer({ items: imgs.map((x) => ({ src: x.full, thumb: https(x.thumb) || x.full, alt: title || p.part_number })), index: shown, title: `${p.part_number}${title ? ' · ' + title : ''}` }); },
             num: (el, e, c) => { next = { q: el.dataset.q }; c.close(); },
             art: (el, e, c) => { next = { id: el.dataset.id }; c.close(); },
             kit: (el, e, c) => { next = { kit: el.dataset.id, name: el.dataset.name }; c.close(); },

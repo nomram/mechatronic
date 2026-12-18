@@ -3,6 +3,7 @@
 import { html, delegate, $ } from './util.js';
 import { icon, openDialog, confirmDialog, toast, contextMenu } from './ui.js';
 import { prepareImage } from './image-tools.js';
+import { openImageViewer } from './image-viewer.js';
 import { MAX_IMAGES, moved } from '../modules/machine-images.js';
 
 export async function galleryPanel(ctx, m) {
@@ -60,10 +61,10 @@ export async function galleryPanel(ctx, m) {
       });
       root.addEventListener('keydown', (e) => { if ((e.key === 'Delete' || e.key === 'Backspace') && e.target.matches && e.target.matches('.gimg')) { e.preventDefault(); const id = idOf(e.target); if (id) askRemove(id); } });
       delegate(root, {
+        // the full picture is fetched when it is shown (the page only holds the small ones); next / previous walk through all of the machine's pictures
         open: async (el) => {
-          const img = await api.machines.image(el.dataset.id).catch(() => null);
-          if (!img) return toast('Bilden hittades inte.', { error: true });
-          await openDialog({ wide: true, body: html`<div class="stack" style="gap:12px"><img class="gallery-full" src="${img.photo}" alt="Bild på ${m.number}"><div class="actions"><button class="btn primary" data-act="close">Stäng</button></div></div>` });
+          const at = Math.max(0, list.findIndex((p) => p.id === el.dataset.id));
+          await openImageViewer({ title: m.number, index: at, items: list.map((p, n) => ({ thumb: p.thumb, alt: `Bild ${n + 1} på ${m.number}`, load: async () => { const r = await api.machines.image(p.id).catch(() => null); if (!r) throw new Error('missing'); return r.photo; } })) });
         },
         main: (el) => act(() => api.machines.setMainImage(el.dataset.id), 'Huvudbilden är ändrad'),
         earlier: (el) => act(() => api.machines.reorderImages(m.id, moved(list, el.dataset.id, -1))),

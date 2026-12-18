@@ -60,7 +60,16 @@ export function describeRange(start, end) {
   const parts = [`${days} ${days === 1 ? 'dag' : 'dagar'}`];
   if (weeks) parts.push(`${weeks} ${weeks === 1 ? 'vecka' : 'veckor'}`);
   parts.push(weekLabel);
-  return { days, weeks, weekLabel, weekendDays, redDays, text: `${span} · ${parts.join(' · ')}` };
+  return { days, weeks, weekLabel, weekendDays, redDays, span, text: `${span} · ${parts.join(' · ')}` };
+}
+
+/** the days off inside a range (Saturday, Sunday, public holidays), each once, with the holiday's name: for showing the calculation */
+export function freeDayList(start, end) {
+  const out = [];
+  if (!start || !end || end < start) return out;
+  const days = daysBetween(start, end) + 1;
+  for (let i = 0, d = start; i < days && i < 800; i++, d = addDays(d, 1)) { const info = dayInfo(d); if (isWeekend(d) || info.red) out.push({ day: d, text: `${longDate(d)}${info.name ? ' (' + info.name + ')' : ''}` }); }
+  return out;
 }
 
 /**

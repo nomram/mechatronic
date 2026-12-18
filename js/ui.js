@@ -30,6 +30,11 @@ const P = {
   cart: 'M3 4h2.5l2.2 11h10.6l2.2-8H6.2M9 21a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4zM17 21a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4z',
   wrench: 'M14.7 6.3a4 4 0 0 0-5.3 5.2l-6 6a1.7 1.7 0 0 0 2.4 2.4l6-6a4 4 0 0 0 5.2-5.3l-2.6 2.6-2.3-2.3z',
   close: 'M6 6l12 12M18 6L6 18',
+  key: 'M8 11.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM10.5 13L20 3.5M16 7.5l2.5 2.5M13.5 10l2 2',
+  bookmark: 'M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z',
+  zoomin: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4M8 11h6M11 8v6',
+  zoomout: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4M8 11h6',
+  headset: 'M4 14v-2a8 8 0 0 1 16 0v2M4 14h2.5v5H5a1 1 0 0 1-1-1zM20 14h-2.5v5H19a1 1 0 0 0 1-1zM17.5 19.5c0 1-2 1.5-5.5 1.5',
   back: 'M19 12H5M11 6l-6 6 6 6',
   next: 'M9 5l7 7-7 7',
   prev: 'M15 5l-7 7 7 7',
@@ -122,6 +127,14 @@ window.addEventListener('popstate', () => {
   const top = openStack[openStack.length - 1];
   if (top) top.dismiss();                       // Back = close the topmost dialog
 });
+
+/** For a dialog that is built elsewhere (the picture viewer): it joins the same Back-button handling as openDialog. Call the returned function when it has closed. */
+export function trackDialog(dlg) {
+  const entry = { viaBack: false, dismiss: () => { entry.viaBack = true; try { dlg.close(); } catch { /* already closed */ } } };
+  history.pushState({ mpDialog: true }, '');
+  openStack.push(entry);
+  return () => { const i = openStack.indexOf(entry); if (i >= 0) openStack.splice(i, 1); return history.state && history.state.mpDialog && !entry.viaBack ? stepBack() : Promise.resolve(); };
+}
 
 /**
  * Opens a modal dialog. `body` is an html`` value. `on` maps data-act names to handlers; `onSubmit` handles the form (the submit

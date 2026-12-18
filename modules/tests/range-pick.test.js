@@ -87,3 +87,14 @@ test('rental days: count every day, then take away weekends and public holidays 
   assert.deepEqual(rentalDays('2026-12-08', '2026-12-08'), { days: 1, freeDays: 0, rentDays: 1 });
   assert.deepEqual(rentalDays('', ''), { days: 0, freeDays: 0, rentDays: 0 });
 });
+
+import { freeDayList as _freeDayList, rentalDays as _rentalDays, describeRange as _describeRange } from '../range-pick.js';
+test('the calculation behind "hyresdagar": the days off are listed, each once, and add up to the days taken away', () => {
+  const list = _freeDayList('2026-12-15', '2026-12-28');                 // 14 days: two weekends and Christmas Day + Boxing Day (Fri 25 / Sat 26) + Sunday 27
+  const r = _rentalDays('2026-12-15', '2026-12-28');
+  assert.equal(list.length, r.freeDays);
+  assert.equal(r.days - r.freeDays, r.rentDays);
+  assert.ok(list.some((x) => /juldagen/i.test(x.text)), 'a holiday carries its name');
+  assert.equal(_describeRange('2026-12-15', '2026-12-28').span, 'tis 15 dec - mån 28 dec');
+  assert.deepEqual(_freeDayList('2026-12-28', '2026-12-15'), []);
+});

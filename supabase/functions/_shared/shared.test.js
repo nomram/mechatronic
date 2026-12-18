@@ -216,3 +216,20 @@ test('order: the confirmation text fits one SMS and always keeps the promise', (
   const huge = orderSms([{ qty: 1, part_number: 'P'.repeat(60), name: '' }]);
   assert.ok(huge.length <= 160 && huge.endsWith('så fort de kan.'));
 });
+
+import { SYSTEM_PROMPT as _SYS, ACTIONS_PROMPT as _ACT } from './assistant-core.js';
+test('a request stays small enough for the free plan (8 000 tokens a minute, answer included), however much history and context is sent', () => {
+  const messages = []; for (let i = 0; i < 60; i++) messages.push({ role: i % 2 ? 'assistant' : 'user', content: 'x'.repeat(1500) });
+  messages.push({ role: 'user', content: 'sista frågan' });
+  const body = buildGroqBody({ messages, context: 'c'.repeat(50000), model: MODELS[0], effort: 'low', actions: true });
+  const chars = body.messages.reduce((n, m) => n + m.content.length, 0);
+  assert.ok(chars < 17500, `request is ${chars} characters`);
+  assert.equal(body.messages[body.messages.length - 1].content, 'sista frågan', 'the newest question always goes through');
+  assert.equal(body.messages[2].role, 'user', 'the conversation still begins with the person');
+});
+test('the prompts describe the new things: asking to look again, the new actions and stating assumptions', () => {
+  assert.match(_SYS, /\[\[SÖK/);
+  for (const a of ['change_booking', 'cancel_booking', 'send_order']) assert.ok(_ACT.includes(a), a);
+  assert.match(_ACT, /Antaganden:/);
+  assert.match(_SYS, /TIDIGARE SAMTAL/);
+});
