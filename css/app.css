@@ -928,7 +928,8 @@ dialog.call-running { width: min(1040px, calc(100vw - 24px)); }
 .callinfo ul.plain { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 @media (max-width: 860px) { .callwrap { grid-template-columns: 1fr; } .callinfo { max-height: none; } }
 .incoming { position: fixed; z-index: 3000; left: 50%; top: 12px; transform: translateX(-50%); width: min(560px, calc(100vw - 24px)); display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap;
-  background: var(--card, #fff); color: var(--text, #111); border: 2px solid var(--primary, #2b6cb0); border-radius: 16px; padding: 12px 14px; box-shadow: 0 12px 40px rgba(0, 0, 0, .28); animation: incoming-in .25s ease-out; }
+  background: var(--bg); color: var(--text); border: 2px solid var(--primary); border-radius: 16px; padding: 12px 14px; box-shadow: 0 12px 40px rgba(0, 0, 0, .28); animation: incoming-in .25s ease-out; }
+dialog > .incoming { position: sticky; top: 0; left: auto; transform: none; width: auto; margin: 0 0 12px; z-index: 5; animation: none; }
 .incoming-text { display: grid; gap: 2px; } .incoming-actions { display: flex; gap: 8px; }
 @keyframes incoming-in { from { opacity: 0; transform: translate(-50%, -12px); } to { opacity: 1; transform: translate(-50%, 0); } }
 @media (prefers-reduced-motion: reduce) { .incoming { animation: none; } }

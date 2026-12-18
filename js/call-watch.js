@@ -66,9 +66,12 @@ function chime() {
 function hideBanner() { const b = document.getElementById('incoming'); if (b) b.remove(); shownId = null; }
 
 function showBanner(r, more) {
+  // an open modal dialog covers everything outside it (and makes it unclickable), so the banner goes inside the topmost one
+  const open = document.querySelectorAll('dialog[open]'); const host = open.length ? open[open.length - 1] : document.body;
   let b = document.getElementById('incoming');
+  if (b && b.parentElement !== host) host.prepend(b);
   if (b && shownId === r.id) return;
-  if (!b) { b = document.createElement('div'); b.id = 'incoming'; b.className = 'incoming'; b.setAttribute('role', 'alertdialog'); b.setAttribute('aria-label', 'Inkommande samtal'); document.body.appendChild(b); }
+  if (!b) { b = document.createElement('div'); b.id = 'incoming'; b.className = 'incoming'; b.setAttribute('role', 'alertdialog'); b.setAttribute('aria-label', 'Inkommande samtal'); host.prepend(b); }
   const fresh = shownId !== r.id; shownId = r.id;
   b.innerHTML = asHtml(html`<div class="incoming-text"><b>${icon('phone', 18)} Kund ringer</b>
       <span>Maskin <b>${r.number}</b>${r.machine_name ? ` · ${r.machine_name}` : ''}${r.model_name ? html` · <span class="muted">${r.model_name}</span>` : ''}${more > 0 ? html` · <span class="muted">+${more} till</span>` : ''}</span></div>

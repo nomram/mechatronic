@@ -102,8 +102,14 @@ function avail(machineId) {
 const contact = () => ({ name: db.settings.contact_name, phone: db.settings.contact_phone, email: db.settings.contact_email });
 
 const HELP_TTL = 3 * 60 * 1000, DUTY_TTL = 150 * 1000;
-const helpList = () => (db.help_requests = db.help_requests || []);
-const dutyMap = () => (db.call_duty = db.call_duty || {});
+// the customer and the mechanic are two tabs of this browser, each with its own copy of the data: take the other tab's calls and duty from storage first
+let helpSyncAt = 0;
+function helpSync() {
+  if (Date.now() - helpSyncAt < 250) return; helpSyncAt = Date.now();
+  try { const raw = localStorage.getItem(KEY); if (!raw) return; const d = JSON.parse(raw); db.help_requests = Array.isArray(d.help_requests) ? d.help_requests : []; db.call_duty = d.call_duty && typeof d.call_duty === 'object' ? d.call_duty : {}; } catch { /* keep what this tab has */ }
+}
+const helpList = () => { helpSync(); return (db.help_requests = db.help_requests || []); };
+const dutyMap = () => { helpSync(); return (db.call_duty = db.call_duty || {}); };
 const anyoneOnDuty = () => Object.entries(dutyMap()).some(([uid, d]) => d.on && Date.now() - d.seen < DUTY_TTL && db.users.some((u) => u.id === uid && u.active && ['mechanic', 'admin'].includes(u.role)));
 
 export function createLocalApi() {
