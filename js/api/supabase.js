@@ -120,6 +120,12 @@ export function createSupabaseApi(cfg) {
       // a customer's label holds a random token; there is no list of the fleet and no lookup by number
       async machine(token) { return unwrap(await sb.rpc('public_machine', { p_token: cleanText(token, { max: 40 }) })); },
       async contact() { return unwrap(await sb.rpc('public_contact')); },
+      // asking for a call (only offered while a mechanic has taken calls on); the id of the request is the customer's handle on it
+      async helpAvailable() { return unwrap(await sb.rpc('help_available')) === true; },
+      async requestHelp(token) { return unwrap(await sb.rpc('request_help', { p_token: cleanText(token, { max: 40 }) })); },
+      async attachHelpCode(id, code) { return unwrap(await sb.rpc('attach_help_code', { p_id: id, p_code: String(code || '') })) === true; },
+      async cancelHelp(id) { unwrap(await sb.rpc('cancel_help_request', { p_id: id })); },
+      async helpStatus(id) { return unwrap(await sb.rpc('help_request_status', { p_id: id })); },
     },
 
     machines: {
@@ -391,6 +397,15 @@ export function createSupabaseApi(cfg) {
       async send(to, body, machineId) { const r = unwrap(await sb.rpc('send_message', { p_to: to || null, p_body: String(body || ''), p_machine: machineId || null })); return r; },
       async markRead(thread, upto) { unwrap(await sb.rpc('mark_thread_read', { p_thread: thread, p_upto: upto })); },
       async unread() { return Number(unwrap(await sb.rpc('unread_messages'))) || 0; },
+    },
+
+    calls: {
+      // staff only: take calls from customers on or off, and answer them (see supabase/live-calls.sql)
+      async duty() { return unwrap(await sb.rpc('my_call_duty')) === true; },
+      async setDuty(on) { unwrap(await sb.rpc('call_duty_set', { p_on: !!on })); },
+      async ping() { return unwrap(await sb.rpc('call_duty_ping')) === true; },
+      async pending() { return unwrap(await sb.rpc('pending_help_requests')) || []; },
+      async answer(id) { return unwrap(await sb.rpc('answer_help_request', { p_id: id })); },
     },
 
     mail: {

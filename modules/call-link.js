@@ -66,3 +66,24 @@ export function parseJoinInput(value, base = NEAR_URL) {
   } catch { /* not a link */ }
   return { kind: 'bad' };
 }
+
+/**
+ * The customer's side of a call they ask for ("Ring en mekaniker"): the call app waits quietly, shows no sharing links, and reports its
+ * six-digit code (and, later, that the call connected or ended) to the page that embeds it. `parent` is that page's origin.
+ */
+export function helpUrl(base, { parent, name = 'Kund' } = {}) {
+  const b = nearBase(base); if (!b) throw new Error('Samtalsappens adress är ogiltig');
+  let origin; try { origin = new URL(String(parent)).origin; } catch { throw new Error('Ogiltig avsändare'); }
+  const p = new URLSearchParams({ start: 'guided', role: 'camera', embed: 'wait', parent: origin });
+  const n = callName(name, ''); if (n) p.set('name', n);
+  return `${b}#${p.toString()}`;
+}
+
+/** what the embedded call app may tell the page: its ready signal, its six-digit code, and whether the call is connected or over */
+export function nearMessage(data) {
+  if (!data || typeof data !== 'object' || data.source !== 'near') return null;
+  if (data.type === 'ready') return { type: 'ready' };
+  if (data.type === 'code' && /^[0-9]{6}$/.test(String(data.code))) return { type: 'code', code: String(data.code) };
+  if (data.type === 'state' && (data.state === 'connected' || data.state === 'ended')) return { type: 'state', state: data.state };
+  return null;
+}

@@ -918,3 +918,19 @@ dialog.call-running { width: min(1040px, calc(100vw - 24px)); }
 .callsettings { border-top: 1px solid var(--border); padding-top: 10px; }
 .callsettings summary { cursor: pointer; color: var(--muted); font-weight: 550; min-height: 32px; display: flex; align-items: center; }
 @media (max-width: 640px) { .callstage iframe { height: 62vh; height: 62dvh; } }
+
+/* a customer rings: the waiting call, and what the answering mechanic sees about the machine */
+.helpstage iframe { height: min(60vh, 520px); height: min(60dvh, 520px); }
+.callwrap { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 14px; align-items: start; }
+.callinfo { border: 1px solid var(--border); border-radius: var(--radius-m, 14px); padding: 14px; max-height: min(72vh, 680px); overflow: auto; background: var(--surface, transparent); }
+.callinfo h3 { margin: 0 0 2px; font-size: 20px; } .callinfo h4 { margin: 14px 0 6px; font-size: 14px; color: var(--muted); }
+.callinfo .ci { display: grid; gap: 1px; margin-top: 8px; } .callinfo .ci span { color: var(--muted); font-size: 12px; } .callinfo .ci .pre { white-space: pre-wrap; font-weight: 450; }
+.callinfo ul.plain { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+@media (max-width: 860px) { .callwrap { grid-template-columns: 1fr; } .callinfo { max-height: none; } }
+.incoming { position: fixed; z-index: 3000; left: 50%; top: 12px; transform: translateX(-50%); width: min(560px, calc(100vw - 24px)); display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  background: var(--bg); color: var(--text); border: 2px solid var(--primary); border-radius: 16px; padding: 12px 14px; box-shadow: 0 12px 40px rgba(0, 0, 0, .28); animation: incoming-in .25s ease-out; }
+dialog > .incoming { position: sticky; top: 0; left: auto; transform: none; width: auto; margin: 0 0 12px; z-index: 5; animation: none; }
+.incoming-text { display: grid; gap: 2px; } .incoming-actions { display: flex; gap: 8px; }
+@keyframes incoming-in { from { opacity: 0; transform: translate(-50%, -12px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@media (prefers-reduced-motion: reduce) { .incoming { animation: none; } }
+.icon-btn.on-duty { position: relative; } .icon-btn.on-duty::after { content: ''; position: absolute; right: 6px; top: 6px; width: 9px; height: 9px; border-radius: 50%; background: #22a35a; box-shadow: 0 0 0 2px var(--bg, #fff); }

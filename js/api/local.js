@@ -101,6 +101,17 @@ function avail(machineId) {
 }
 const contact = () => ({ name: db.settings.contact_name, phone: db.settings.contact_phone, email: db.settings.contact_email });
 
+const HELP_TTL = 3 * 60 * 1000, DUTY_TTL = 150 * 1000;
+// the customer and the mechanic are two tabs of this browser, each with its own copy of the data: take the other tab's calls and duty from storage first
+let helpSyncAt = 0;
+function helpSync() {
+  if (Date.now() - helpSyncAt < 250) return; helpSyncAt = Date.now();
+  try { const raw = localStorage.getItem(KEY); if (!raw) return; const d = JSON.parse(raw); db.help_requests = Array.isArray(d.help_requests) ? d.help_requests : []; db.call_duty = d.call_duty && typeof d.call_duty === 'object' ? d.call_duty : {}; } catch { /* keep what this tab has */ }
+}
+const helpList = () => { helpSync(); return (db.help_requests = db.help_requests || []); };
+const dutyMap = () => { helpSync(); return (db.call_duty = db.call_duty || {}); };
+const anyoneOnDuty = () => Object.entries(dutyMap()).some(([uid, d]) => d.on && Date.now() - d.seen < DUTY_TTL && db.users.some((u) => u.id === uid && u.active && ['mechanic', 'admin'].includes(u.role)));
+
 export function createLocalApi() {
   db = load();
   // restore a remembered session
@@ -163,6 +174,30 @@ export function createLocalApi() {
           documents: (db.documents || []).filter((d) => d.model_code === m.model_code && d.is_public && !d.archived_at).sort((a, b) => a.position - b.position || a.code.localeCompare(b.code)).map((d) => ({ code: d.code, title: d.title })), availability: avail(m.id), contact: contact() };
       },
       async contact() { return contact(); },
+      // asking for a call: the demo keeps requests in this browser, so you can try both sides in two tabs
+      async helpAvailable() { return anyoneOnDuty(); },
+      async requestHelp(token) {
+        const t = cleanText(token, { max: 40 });
+        const m = /^[0-9a-f]{24}$/.test(t) ? db.machines.find((x) => x.public_token === t && !x.archived_at) : null;
+        if (!m) throw new ApiError('notfound', 'Maskinen hittades inte.');
+        if (!anyoneOnDuty()) throw new ApiError('unavailable', 'Ingen mekaniker kan svara just nu.');
+        const open = helpList().filter((r) => r.machine_id === m.id && ['waiting', 'ringing'].includes(r.status) && Date.now() - r.t < HELP_TTL);
+        if (open.length >= 3) throw new ApiError('locked', 'Det är många samtal just nu. Försök igen om en stund.');
+        const id = newToken();
+        helpList().push({ id, machine_id: m.id, t: Date.now(), status: 'waiting', code: null, answered_by: null });
+        save(); return id;
+      },
+      async attachHelpCode(id, code) {
+        const r = helpList().find((x) => x.id === id);
+        if (!r || r.status !== 'waiting' || Date.now() - r.t > HELP_TTL || !/^[0-9]{6}$/.test(String(code || ''))) return false;
+        r.code = String(code); r.status = 'ringing'; save(); return true;
+      },
+      async cancelHelp(id) { const r = helpList().find((x) => x.id === id); if (r && ['waiting', 'ringing'].includes(r.status)) { r.status = 'cancelled'; r.code = null; save(); } },
+      async helpStatus(id) {
+        const r = helpList().find((x) => x.id === id); if (!r) return null;
+        const u = r.answered_by && db.users.find((x) => x.id === r.answered_by);
+        return { status: ['waiting', 'ringing'].includes(r.status) && Date.now() - r.t > HELP_TTL ? 'missed' : r.status, name: u ? u.display_name || 'Mekaniker' : null };
+      },
     },
 
     machines: {
@@ -603,6 +638,28 @@ export function createLocalApi() {
         needStaff();
         return (db.messages || []).filter((m) => m.sender_id !== me.id && (m.recipient_id === null || m.recipient_id === me.id)
           && m.id > ((db.cursors || []).find((c) => c.user_id === me.id && c.thread === (m.recipient_id === null ? 'all' : m.sender_id)) || { read_upto: 0 }).read_upto).length;
+      },
+    },
+
+    calls: {
+      // the demo version of taking customer calls: duty and requests live in this browser (see supabase/live-calls.sql for the real rules)
+      async duty() { needStaff(); return !!dutyMap()[me.id]?.on; },
+      async setDuty(on) { needStaff(); dutyMap()[me.id] = { on: !!on, seen: Date.now() }; await audit('call.duty', 'call_duty', me.id, { on: !!on }); save(); },
+      async ping() { needStaff(); const d = dutyMap()[me.id]; if (d) { d.seen = Date.now(); save(); } return !!d?.on; },
+      async pending() {
+        needStaff(); if (!dutyMap()[me.id]?.on) return [];
+        return clone(helpList().filter((r) => r.status === 'ringing' && Date.now() - r.t < HELP_TTL).map((r) => ({ r, m: db.machines.find((x) => x.id === r.machine_id) })).filter(({ r, m }) => m
+          && (!m.assigned_to || m.assigned_to === me.id || Date.now() - r.t > 15000 || !(dutyMap()[m.assigned_to]?.on && Date.now() - dutyMap()[m.assigned_to].seen < DUTY_TTL)))
+          .map(({ r, m }) => { const mo = db.models.find((x) => x.code === m.model_code); return { id: r.id, machine_id: m.id, number: m.number, machine_name: m.name, model_name: mo ? mo.name : m.model_code, created_at: new Date(r.t).toISOString() }; }));
+      },
+      async answer(id) {
+        needStaff(); if (!dutyMap()[me.id]?.on) throw new ApiError('forbidden', 'Slå på "Ta emot samtal" först.');
+        const r = helpList().find((x) => x.id === id);
+        if (!r || r.status !== 'ringing' || Date.now() - r.t > HELP_TTL) throw new ApiError('conflict', 'Samtalet är redan taget eller har gått ut.');
+        const m = db.machines.find((x) => x.id === r.machine_id); const code = r.code;
+        r.status = 'answered'; r.answered_by = me.id; r.code = null;
+        await audit('call.answer', 'help_requests', r.id, { machine: m.number }); save();
+        return { code, machine_id: m.id, number: m.number };
       },
     },
 
