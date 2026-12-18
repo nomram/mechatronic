@@ -1,7 +1,7 @@
 // The PUBLIC pages - what anyone sees after scanning a QR code (#/q/<random token>), no login: machine name and type, whether it is free or how
 // many days remain, the manual, and one-tap ways to extend the rental or reach the contact (mail / SMS / phone).
 // It never shows repair history, notes, serial or order numbers: the database's public_machine() does not return them.
-import { html, raw, delegate, $, labelUrl, modelPhoto, fmtDate, formField } from '../util.js';
+import { html, raw, delegate, $, labelUrl, modelPic, fmtDate, formField } from '../util.js';
 import { icon, logoMark, openDialog, toast } from '../ui.js';
 import { stateLabel, daysRemainingLabel } from '../../modules/availability.js';
 import { isJpegDataUrl } from '../../modules/machine-images.js';
@@ -51,7 +51,7 @@ async function machinePage(ctx) {
     title: m.number,
     html: html`<div class="stack">
       <div class="hero ${a.state}">
-        ${isJpegDataUrl(m.image) ? html`<img class="pub-photo" src="${m.image}" alt="Bild på ${m.number}" style="margin-bottom:12px">` : modelPhoto(m.model) ? html`<img class="pub-photo model-photo" src="${modelPhoto(m.model)}" alt="${m.model}" style="margin-bottom:12px">` : ''}
+        ${isJpegDataUrl(m.image) ? html`<img class="pub-photo" src="${m.image}" alt="Bild på ${m.number}" style="margin-bottom:12px">` : modelPic(m.model, { alt: m.model, wide: true })}
         <div class="muted">${m.manufacturer ? m.manufacturer + ' · ' : ''}${m.model}</div>
         <div class="num">${m.number}</div>
         ${m.name ? html`<div class="muted">${m.name}</div>` : ''}

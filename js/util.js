@@ -43,14 +43,23 @@ export function formField(form) {
 
 /** The URL a QR label / share link points at: this page + #/m/<number>. */
 // The address a QR label carries: a long random token (never the machine number), so a visitor cannot walk through the fleet.
-// product photos of the models (img/models/<CODE>.webp, taken from the company site); only listed codes have one, so no broken images
-const MODEL_PHOTOS = new Set(['IC310', 'IC311', 'IC325', 'IC650712', 'MRC30', 'DPV-H', 'ST5OV']);
-// pieces of equipment without their own photo use the still of their 3D model (light version, on the white tile)
-// (a light and a dark still: the one that matches the app's background is shown). The ST-5 uses the still of its 3D model instead of the photo.
-const MODEL_STILLS = { 'FM-H': 'FM-H', ST5OV: 'ST5OV-utan', ST5VC: 'ST5OV-vagcell' };
+// product photos of the models (img/models/<CODE>.webp, taken from the company site); only listed codes have one, so no broken images.
+// A code or a model name ("ST5OV", "ST-5 OV", "st 5 ov") is matched ignoring case, spaces and dashes.
+const norm = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const PHOTO_CODES = new Map(['IC310', 'IC311', 'IC325', 'IC650712', 'MRC30', 'DPV-H', 'ST5OV'].map((c) => [norm(c), c]));
+export const modelPhoto = (v) => { const c = PHOTO_CODES.get(norm(v)); return c ? `img/models/${c}.webp` : ''; };
+// the ST-5 and the flow meter are shown with the still of their 3D model instead (a light and a dark one: the one that matches the app's background is shown)
+const MODEL_STILLS = { FMH: 'FM-H', ST5OV: 'ST5OV-utan', ST5VC: 'ST5OV-vagcell' };
 /** @returns {{ l: string, d: string } | string} a light/dark pair of stills, or the one photo, or '' */
-export const cardPhoto = (code) => { const k = String(code || '').toUpperCase().trim(); return MODEL_STILLS[k] ? { l: `img/models/3d/${MODEL_STILLS[k]}-l.webp`, d: `img/models/3d/${MODEL_STILLS[k]}-d.webp` } : modelPhoto(k); };
-export const modelPhoto = (codeOrName) => { const c = String(codeOrName || '').toUpperCase().trim(); return MODEL_PHOTOS.has(c) ? `img/models/${c}.webp` : ''; };
+export const cardPhoto = (v) => { const s = MODEL_STILLS[norm(v)]; return s ? { l: `img/models/3d/${s}-l.webp`, d: `img/models/3d/${s}-d.webp` } : modelPhoto(v); };
+/** the picture of a model as markup ('' when it has none). wide = a full-width banner (the public page), else a square of `size` px */
+export function modelPic(v, { cls = '', size = 72, alt = '', wide = false } = {}) {
+  const p = cardPhoto(v); if (!p) return '';
+  const a2 = esc(alt);
+  if (typeof p === 'string') return wide ? html`<img class="pub-photo model-photo" src="${p}" alt="${alt}" style="margin-bottom:12px">` : html`<img class="model-thumb ${cls}" src="${p}" alt="${alt}" width="${size}" height="${size}" loading="lazy">`;
+  return wide ? raw(`<span class="model-still wide"><img class="pub-photo still-l" src="${p.l}" alt="${a2}"><img class="pub-photo still-d" src="${p.d}" alt=""></span>`)
+    : raw(`<span class="model-still ${esc(cls)}" style="width:${Number(size)}px;height:${Number(size)}px"><img class="still-l" src="${p.l}" alt="${a2}" width="${Number(size)}" height="${Number(size)}" loading="lazy"><img class="still-d" src="${p.d}" alt="" width="${Number(size)}" height="${Number(size)}" loading="lazy"></span>`);
+}
 export const labelUrl = (token) => `${location.origin}${location.pathname}#/q/${encodeURIComponent(token)}`;
 /** 24 hex characters = 96 random bits, same shape as the database's machines.public_token */
 export const newToken = () => [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');

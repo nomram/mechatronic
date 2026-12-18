@@ -146,7 +146,7 @@ test('a booking can be made with the kind already chosen (Hyr ut / Service butto
 // --- regressions found by clicking through the app on a phone ------------------------------------------------------------------
 test('every model that claims a photo has the file, and the site build ships the folder', () => {
   const util = read('js/util.js');
-  const codes = [...util.match(/MODEL_PHOTOS = new Set\(\[([^\]]*)\]/)[1].matchAll(/'([A-Z0-9]+)'/g)].map((m) => m[1]);
+  const codes = [...util.match(/PHOTO_CODES = new Map\(\[([^\]]*)\]/)[1].matchAll(/'([A-Z0-9-]+)'/g)].map((m) => m[1]);
   assert.ok(codes.length >= 4);
   for (const c of codes) assert.ok(fs.existsSync(path.join(root, 'img/models', `${c}.webp`)), `img/models/${c}.webp`);
   assert.match(read('scripts/build-site.mjs'), /INCLUDE = \[[^\]]*'img'/);

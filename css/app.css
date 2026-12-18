@@ -1228,8 +1228,10 @@ html.is-m3dmax, html.is-m3dmax body{ overflow: hidden; }
 .fleet-photo { width: 64px; height: 64px; flex: none; }
 .fleet-sub { display: flex; align-items: center; gap: 8px; margin: 26px 0 10px; padding-top: 18px; border-top: 1px solid var(--border); font: 600 16px/1.2 var(--font-display); letter-spacing: -.01em; }
 .fleet-sub .count { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); }
-.fleet-photo.still { display: block; border-radius: 12px; overflow: hidden; }
-.fleet-photo.still img { width: 64px; height: 64px; object-fit: contain; display: block; }
+.model-still { display: block; flex: none; border-radius: 12px; overflow: hidden; }
+.model-still img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.model-still.wide { width: 100%; height: auto; }
+.model-still.wide img { width: 100%; height: auto; max-height: 260px; object-fit: contain; border-radius: var(--radius-s); }
 .still-d { display: none !important; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .still-l { display: none !important; } :root:not([data-theme="light"]) .still-d { display: block !important; } }
 :root[data-theme="dark"] .still-l { display: none !important; } :root[data-theme="dark"] .still-d { display: block !important; }
