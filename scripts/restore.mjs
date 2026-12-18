@@ -12,6 +12,7 @@ import pg from 'pg';
 import readline from 'node:readline';
 import { decryptBackup, rowCount } from '../modules/backup-format.js';
 import { BACKUP_TABLES } from '../modules/backup-tables.js';
+import { restoreInto } from './lib/restore-core.mjs';
 
 const arg = (n) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : null; };
 const has = (n) => process.argv.includes(n);
@@ -42,15 +43,8 @@ if (has('--restore')) {
   const url = process.env.TARGET_DATABASE_URL; if (!url) { console.error('TARGET_DATABASE_URL must be set'); process.exit(2); }
   const c = new pg.Client({ connectionString: url, ssl: { rejectUnauthorized: false } });
   try {
-    await c.connect(); await c.query('begin'); await c.query("set local session_replication_role = replica");
-    for (const t of BACKUP_TABLES) {
-      const rows = obj.tables[t.name]; if (!rows || !rows.length) continue;
-      for (let i = 0; i < rows.length; i += 500) {
-        await c.query(`insert into public.${t.name} select * from jsonb_populate_recordset(null::public.${t.name}, $1::jsonb) on conflict do nothing`, [JSON.stringify(rows.slice(i, i + 500))]);
-      }
-      console.log(`${t.name}: ${rows.length}`);
-    }
-    await c.query('commit'); console.log('Restored. Invite the users again (Auth is not part of the backup), then run the audit chain check in the app.');
-  } catch (e) { await c.query('rollback').catch(() => {}); console.error('Restore failed and was rolled back:', String(e.message).replace(/postgres(ql)?:\/\/\S+/gi, '[url]')); process.exit(1); }
+    await c.connect(); await restoreInto({ query: (q, p) => c.query(q, p) }, obj, { log: (m) => console.log(m) });
+    console.log('Restored. Invite the users again (Auth is not part of the backup), then run the audit chain check in the app.');
+  } catch (e) { console.error('Restore failed and was rolled back:', String(e.message).replace(/postgres(ql)?:\/\/\S+/gi, '[url]')); process.exit(1); }
   finally { await c.end().catch(() => {}); }
 }
