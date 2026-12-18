@@ -304,6 +304,13 @@ details.panel-foot summary { cursor: pointer; }
 @keyframes rise { from { opacity: 0; translate: 0 8px; } to { opacity: 1; translate: 0 0; } }
 @keyframes sheet { from { translate: 0 40px; opacity: .4; } to { translate: 0 0; opacity: 1; } }
 
+/* the screen while the app is being fetched (first load, and right after login): the mark, the name and a moving line, never an empty page */
+.boot-splash { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: var(--canvas); text-align: center; animation: fade .3s ease both; }
+.boot-splash img { width: 64px; height: 64px; border-radius: 18px; animation: lw-breathe 1.6s ease-in-out infinite; filter: drop-shadow(0 6px 14px rgba(23, 71, 184, .3)); }
+.boot-title { font-family: var(--font-display); font-size: 26px; font-weight: 650; letter-spacing: -.02em; }
+.boot-text { color: var(--muted); min-height: 1.4em; }
+@media (prefers-reduced-motion: reduce) { .boot-splash img, .lw-bar i { animation: none; } }
+
 /* ---------- checklist ---------- */
 .cl-item { display: flex; align-items: flex-start; gap: 14px; padding: 14px 4px; border-bottom: 1px solid var(--border); }
 .cl-item:last-child { border-bottom: 0; }

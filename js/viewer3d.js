@@ -312,6 +312,8 @@
     var last = 0, anim = null;
     function frame(t) {
       if (!alive) return;
+      // the page was left while the view was open (the canvas is gone from the document): stop drawing and let go of the graphics memory
+      if (!canvas.isConnected) { alive = false; if (bgWatch) bgWatch(); if (locked()) document.exitPointerLock(); var lose = gl.getExtension("WEBGL_lose_context"); if (lose) lose.loseContext(); return; }
       var dt = last ? Math.min(0.05, (t - last) / 1000) : 0; last = t;
       size2();
       if (anim) { var k = Math.min(1, (t - anim.t0) / 700), e = 1 - Math.pow(1 - k, 3); ["th", "ph", "d"].forEach(function (q) { cam[q] = anim.from[q] + (anim.to[q] - anim.from[q]) * e; }); for (var i = 0; i < 3; i++) cam.t[i] = anim.from.t[i] + (anim.to.t[i] - anim.from.t[i]) * e; dirty = true; if (k >= 1) anim = null; }

@@ -118,14 +118,18 @@ function loginWait(box) {
   import('../prefetch.js').then((m) => m.warmApp()).catch(() => {});
   const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   let done = false;
-  const stop = () => { if (done) return; done = true; clearInterval(timer); el.remove(); box.classList.remove('is-waiting', 'leaving'); };
+  // the box has lifted away but the app page is still being fetched: a full-screen "Laddar Maskinpark…" holds the place (never an empty screen). The page that
+  // replaces #app takes it away with it; stop() removes it if the app never arrives.
+  let splash = null;
+  const showSplash = () => { const app = document.getElementById('app'); if (!app || splash) return; splash = document.createElement('div'); splash.innerHTML = '<div class="boot-splash" role="status" aria-live="polite"><img src="icons/icon-192.png" alt="" width="64" height="64"><div class="boot-title">Maskinpark</div><div class="boot-text">Laddar Maskinpark…</div><div class="lw-bar"><i></i></div></div>'; splash = splash.firstChild; app.appendChild(splash); };
+  const stop = () => { if (done) return; done = true; clearInterval(timer); el.remove(); if (splash) splash.remove(); box.classList.remove('is-waiting', 'leaving'); };
   return {
     stop,
     // approved: play the check, then lift the box away; resolves when the page may change
     success: (name = '') => new Promise((resolve) => {
       clearInterval(timer); el.classList.add('ok');
       text.textContent = name ? `Välkommen, ${name}!` : 'Välkommen!'; text.classList.remove('swap'); void text.offsetWidth; text.classList.add('swap');
-      setTimeout(() => { box.classList.add('leaving'); setTimeout(resolve, calm() ? 0 : 340); }, calm() ? 250 : 1250);
+      setTimeout(() => { box.classList.add('leaving'); showSplash(); setTimeout(resolve, calm() ? 0 : 340); }, calm() ? 250 : 1250);
     }),
   };
 }

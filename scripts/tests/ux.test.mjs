@@ -289,3 +289,11 @@ test('messages: page, badge in the header, API in both backends, offline shell, 
   assert.ok(fs.existsSync(path.join(root, 'supabase/live-messages.sql')));
   assert.match(read('supabase/live-messages.sql'), /create policy in_conversation/);
 });
+
+test('no empty screen while the app loads: a "Laddar Maskinpark" splash from the first byte and after the login box has lifted away', () => {
+  assert.match(read('index.html'), /<div id="app"><div class="boot-splash"[^>]*>[\s\S]*Laddar Maskinpark/);
+  const login = read('js/pages/login.js');
+  assert.match(login, /box\.classList\.add\('leaving'\); showSplash\(\)/);          // the splash is up as the box leaves, before the next page is fetched
+  assert.match(login, /if \(splash\) splash\.remove\(\)/);                          // and goes away if the app never arrives
+  assert.match(read('css/app.css'), /\.boot-splash \{[^}]*position: fixed/);
+});
