@@ -878,3 +878,35 @@ body:has(.cl-bar) .toasts { bottom: calc(150px + env(safe-area-inset-bottom)); }
   .cmsg { max-width: 88%; }
 }
 @media (prefers-reduced-motion: reduce) { .cmsg.pending { animation: none; } }
+
+/* ---------- theme switch: day / night pill (sun with clouds <-> moon with craters, rings and sparkles) ---------- */
+.theme-toggle { flex: none; position: relative; width: 64px; height: 34px; padding: 0; border: 0; border-radius: 999px; background: none; cursor: pointer; margin: 0 4px; -webkit-tap-highlight-color: transparent; }
+.theme-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+.tt-track { position: absolute; inset: 0; border-radius: 999px; overflow: hidden; background: linear-gradient(180deg, #5eb2ff, #b9e1ff); box-shadow: inset 0 2px 4px rgba(5, 30, 70, .35), 0 0 0 1px rgba(5, 30, 70, .1); transition: background .7s ease, box-shadow .7s ease; }
+.theme-toggle[aria-checked="true"] .tt-track { background: linear-gradient(135deg, #070b22, #1f2f6b); box-shadow: inset 0 2px 5px rgba(0, 0, 0, .65), 0 0 0 1px rgba(255, 255, 255, .1); }
+.tt-knob { position: absolute; top: 4px; left: 4px; width: 26px; height: 26px; border-radius: 50%; background: #ffd54a; z-index: 2;
+  box-shadow: 0 0 0 5px rgba(255, 255, 255, .22), 0 0 0 11px rgba(255, 255, 255, .12), 0 2px 5px rgba(0, 0, 0, .3);
+  transition: translate .7s cubic-bezier(.5, -.4, .3, 1.35), rotate .7s cubic-bezier(.5, 0, .3, 1), background .5s ease, box-shadow .6s ease; }
+.theme-toggle[aria-checked="true"] .tt-knob { translate: 30px 0; rotate: 200deg; background: #f1f2f8;
+  box-shadow: -7px 0 0 -1px rgba(255, 255, 255, .20), -14px 0 0 -2px rgba(255, 255, 255, .11), -21px 0 0 -3px rgba(255, 255, 255, .06), 0 2px 5px rgba(0, 0, 0, .4); }
+.theme-toggle:active .tt-knob { scale: 1.1 1; }
+.tt-cr { position: absolute; border-radius: 50%; background: #a4a8bb; opacity: 0; scale: .3; transition: opacity .45s ease .2s, scale .5s cubic-bezier(.3, 1.4, .5, 1) .2s; }
+.tt-cr.a { width: 10px; height: 10px; left: 12px; top: 10px; } .tt-cr.b { width: 6px; height: 6px; left: 6px; top: 4px; } .tt-cr.c { width: 5px; height: 5px; left: 5px; top: 16px; }
+.theme-toggle[aria-checked="true"] .tt-cr { opacity: 1; scale: 1; }
+.tt-star { position: absolute; background: #fff; opacity: 0; translate: 0 -22px; scale: .6; transition: opacity .5s ease .15s, translate .6s cubic-bezier(.3, 1.3, .5, 1) .15s, scale .5s ease .15s; }
+.tt-star.big { width: 11px; height: 11px; clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%); }
+.tt-star.dot { width: 2px; height: 2px; border-radius: 50%; }
+.tt-star.s1 { left: 18px; top: 4px; } .tt-star.s2 { left: 9px; top: 15px; width: 8px; height: 8px; } .tt-star.s3 { left: 31px; top: 20px; } .tt-star.s4 { left: 25px; top: 25px; } .tt-star.s5 { left: 6px; top: 6px; }
+.theme-toggle[aria-checked="true"] .tt-star { opacity: .95; translate: 0 0; scale: 1; animation: tt-twinkle 3.2s ease-in-out 1s infinite; }
+.theme-toggle[aria-checked="true"] .tt-star.s2 { animation-delay: 1.6s; } .theme-toggle[aria-checked="true"] .tt-star.s4 { animation-delay: 2.1s; }
+@keyframes tt-twinkle { 0%, 100% { opacity: .95; } 50% { opacity: .35; } }
+.tt-cloud { position: absolute; height: 8px; border-radius: 8px; background: rgba(255, 255, 255, .95); transition: translate .6s cubic-bezier(.4, 0, .2, 1), opacity .45s ease; }
+.tt-cloud::before { content: ''; position: absolute; left: 25%; bottom: 3px; width: 8px; height: 8px; border-radius: 50%; background: inherit; }
+@keyframes tt-drift { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(-4px); } }
+.tt-cloud { animation: tt-drift 6s ease-in-out infinite; } .tt-cloud.c2 { animation-duration: 8s; animation-direction: reverse; }
+.tt-cloud.c1 { width: 20px; right: 6px; bottom: 6px; } .tt-cloud.c2 { width: 13px; right: 20px; bottom: 15px; opacity: .8; }
+.theme-toggle[aria-checked="true"] .tt-cloud { translate: 0 26px; opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .tt-track, .tt-knob, .tt-star, .tt-cr, .tt-cloud { transition: none !important; animation: none !important; } }
+/* the page fades between the two palettes instead of jumping */
+html.theme-fade, html.theme-fade body, html.theme-fade .topbar, html.theme-fade .nav, html.theme-fade .card, html.theme-fade .main { transition: background-color .45s ease, color .45s ease, border-color .45s ease; }
+@media (prefers-reduced-motion: reduce) { html.theme-fade, html.theme-fade * { transition: none !important; } }

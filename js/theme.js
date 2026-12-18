@@ -5,12 +5,16 @@ export function getTheme() {
   try { const v = localStorage.getItem(KEY); return v === 'light' || v === 'dark' ? v : 'system'; } catch { return 'system'; }
 }
 
+/** is the page dark right now (the choice, or the system when the choice is 'system') */
+export const isDark = (mode = getTheme()) => mode === 'dark' || (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+
 export function applyTheme(mode = getTheme()) {
   const root = document.documentElement;
   if (mode === 'light' || mode === 'dark') root.setAttribute('data-theme', mode); else root.removeAttribute('data-theme');
-  const dark = mode === 'dark' || (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  const dark = isDark(mode);
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', dark ? '#171a20' : '#ffffff');
+  window.dispatchEvent(new Event('mp:theme'));
 }
 
 export function setTheme(mode) {

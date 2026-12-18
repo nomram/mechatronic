@@ -5,8 +5,9 @@ import { watchIdle } from './idle-lock.js';
 import { html, raw, asHtml, delegate, esc, $ } from './util.js';
 import { icon, logoMark, toast, openDialog, confirmDialog, closeAllDialogs, dialogsSettled } from './ui.js';
 import { looseMachineNumber, compactNumber } from '../modules/machine-number.js';
-import { applyTheme, watchSystemTheme, cycleTheme, getTheme, applySize, toggleSize, getSize } from './theme.js';
+import { applyTheme, watchSystemTheme, setTheme, getTheme, applySize, toggleSize, getSize } from './theme.js';
 import { openTour, tourDone } from './tour.js';
+import { themeToggleHtml, flipTheme } from './theme-toggle.js';
 import * as logger from './logger.js';
 import { createApi } from './api/index.js';
 import { config } from './config.js';
@@ -140,7 +141,7 @@ function topbar() {
     ${isStaff() ? html`<div class="search"><span class="ico">${icon('search')}</span>
       <input id="gsearch" type="search" placeholder="${matchMedia('(max-width: 520px)').matches ? 'Sök' : 'Sök maskin eller artikel'}" autocomplete="off" aria-label="Sök"><div id="gsuggest" class="suggest hidden"></div></div>` : html`<div class="grow"></div>`}
     ${isStaff() ? html`<a class="icon-btn msg-btn" href="#/meddelanden" aria-label="Meddelanden" title="Meddelanden">${icon('chat', 22)}<span class="msg-badge hidden" id="msgbadge" aria-hidden="true"></span></a>` : ''}
-    <button class="icon-btn" data-act="theme" title="Tema (system / ljust / mörkt)" aria-label="Byt tema">${icon('theme')}</button>
+    ${raw(themeToggleHtml())}
     ${user ? html`<button class="icon-btn" data-act="usermenu" aria-label="Konto" title="${user.display_name || user.email}">${icon('user')}</button>`
       : html`<a class="btn" href="#/login">Logga in</a>`}
   </header>`;
@@ -173,12 +174,11 @@ async function showLog() {
 }
 
 async function showUserMenu() {
-  const mode = { system: 'Systemets tema', light: 'Ljust', dark: 'Mörkt' }[getTheme()];
   await openDialog({
     body: html`<div class="row"><div class="grow"><h2>${user.display_name || user.email}</h2><div class="muted">${user.email} · ${user.role === 'admin' ? 'Administratör' : user.role === 'mechanic' ? 'Mekaniker' : 'Väntar på godkännande'}</div></div>
       <button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div>
       <div class="stack" style="gap:8px">
-        <button class="btn block" data-act="theme2">${icon('theme', 18)} Tema: ${mode}</button>
+        <div class="row wrap" style="gap:10px"><span class="muted">${icon('theme', 18)} Tema</span><div class="seg" role="group" aria-label="Tema">${[['system', 'Systemet'], ['light', 'Ljust'], ['dark', 'Mörkt']].map(([k, l]) => html`<button type="button" data-act="themeset" data-k="${k}" aria-pressed="${getTheme() === k}">${l}</button>`)}</div></div>
         <a class="btn block" href="#/anteckningar" data-act="notes">${icon('note', 18)} Mina anteckningar</a>
         <button class="btn block" data-act="size">${icon('edit', 18)} Stor text: ${getSize() === 'large' ? 'på' : 'av'}</button>
         <button class="btn block" data-act="tour">${icon('book', 18)} Visa guiden</button>
@@ -189,7 +189,7 @@ async function showUserMenu() {
         <button class="btn block danger" data-act="logout">${icon('logout', 18)} Logga ut</button>
       </div>`,
     on: {
-      theme2: (el) => { cycleTheme(); el.innerHTML = asHtml(html`${icon('theme', 18)} Tema: ${{ system: 'Systemets tema', light: 'Ljust', dark: 'Mörkt' }[getTheme()]}`); },
+      themeset: (el, e, c) => { document.documentElement.classList.add('theme-fade'); setTimeout(() => document.documentElement.classList.remove('theme-fade'), 500); setTheme(el.dataset.k); c.dlg.querySelectorAll('[data-act="themeset"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === getTheme()))); },
       log: (el, e, c) => { c.close(); showLog(); },
       logpage: (el, e, c) => { c.close(); go('#/loggar'); },
       notes: (el, e, c) => { c.close(); go('#/anteckningar'); },
@@ -277,7 +277,7 @@ function wireGlobals() {
   if (globalsWired) return;
   globalsWired = true;
   delegate(app, {
-    theme: () => { const m = cycleTheme(); toast(`Tema: ${{ system: 'systemets', light: 'ljust', dark: 'mörkt' }[m]}`, { ms: 1400 }); },
+    theme: () => flipTheme(),
     usermenu: () => showUserMenu(),
     'reset-demo': async () => { await api.resetDemo(); toast('Demodata återställd'); user = null; go('#/'); },
   });
