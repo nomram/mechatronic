@@ -4,6 +4,7 @@ import { html, raw, delegate, $, formField, labelUrl, modelPhoto, fmtDate, fmtDa
 import { icon, openDialog, confirmDialog, toast } from '../ui.js';
 import { stateLabel, daysRemainingLabel } from '../../modules/availability.js';
 import { formatRange, isoToStockholm, stockholmToIso } from '../../modules/calendar-range.js';
+import { rentalDays } from '../../modules/range-pick.js';
 import { dueTasks, sortDue, latestHours, oddHours, STATUS_LABEL } from '../../modules/service-due.js';
 import { describeInterval } from '../../modules/seed-service.js';
 import { progress, isLocked, lockLabel, nextOpenIndex, itemLocked, itemEditable, canFinish, isLive, resultOf, countResults, maySign, RESULT_LABEL, STATUS_LABEL as INSP_STATUS } from '../../modules/checklist.js';
@@ -17,6 +18,7 @@ import * as logger from '../logger.js';
 import { osmLink, cleanPoint } from '../../modules/geo.js';
 
 const TABS = [['', 'Översikt'], ['tillganglighet', 'Tillgänglighet'], ['historik', 'Historik'], ['service', 'Service'], ['besiktning', 'Besiktning']];
+const addDaysIso = (d, n) => { const t = new Date(`${d}T00:00:00Z`); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
 const KIND_LABEL = { rental: 'Uthyrning', service: 'Service', reserved: 'Reserverad' };
 
 export async function render(ctx) {
@@ -185,10 +187,16 @@ async function availabilityTab(ctx, m) {
   const from = new Date(Date.now() - 60 * 864e5).toISOString(); const to = new Date(Date.now() + 400 * 864e5).toISOString();
   const events = (await api.events.list({ from, to })).filter((e) => e.machine_id === m.id).sort((a, b) => new Date(a.starts_at) - new Date(b.starts_at));
   const a = m.availability;
+  const rentInfo = (e) => {                      // a rental also says how many days it is: every day, minus weekends and public holidays
+    if (e.kind !== 'rental' || e.cancelled_at) return '';
+    const a = isoToStockholm(e.starts_at).date; let b = isoToStockholm(e.ends_at); b = b.time === '00:00' && b.date > a ? addDaysIso(b.date, -1) : b.date;
+    const r = rentalDays(a, b);
+    return r.freeDays ? ` · ${r.rentDays} hyresdagar (${r.days} dagar − ${r.freeDays} helg- och röda dagar)` : ` · ${r.days} ${r.days === 1 ? 'hyresdag' : 'hyresdagar'}`;
+  };
   const row = (e) => html`<div class="${e.cancelled_at ? 'muted' : ''}" data-act="ev" data-id="${e.id}" style="cursor:pointer">
       <span class="badge ${e.kind === 'rental' ? 'rental' : e.kind === 'service' ? 'service' : ''}">${KIND_LABEL[e.kind]}</span>
-      <div class="grow"><div style="${e.cancelled_at ? 'text-decoration:line-through' : ''}">${formatRange(e)}</div>${e.title ? html`<div class="muted">${e.title}</div>` : ''}</div>
-      ${e.cancelled_at ? html`<span class="badge">Avbokad</span>` : ''}</div>`;
+      <div class="grow"><div style="${e.cancelled_at ? 'text-decoration:line-through' : ''}">${formatRange(e)}</div><div class="muted">${e.title || ''}${rentInfo(e)}</div></div>
+      ${e.cancelled_at ? html`<span class="badge">Avbokad</span>` : html`<span class="row-actions"><button type="button" class="icon-btn" data-act="ev" data-id="${e.id}" aria-label="Ändra bokningen" title="Ändra">${icon('edit', 18)}</button><button type="button" class="icon-btn" data-act="evdel" data-id="${e.id}" aria-label="Ta bort bokningen" title="Ta bort">${icon('trash', 18)}</button></span>`}</div>`;
   return {
     html: html`<div class="stack">
       <div class="card flat"><div class="row wrap"><div class="grow"><div style="font-size:22px;font-weight:500">${stateLabel(a)}${a.days_remaining ? ' · ' + daysRemainingLabel(a.days_remaining) : ''}</div>
@@ -199,7 +207,12 @@ async function availabilityTab(ctx, m) {
     mount(root) {
       delegate(root, {
         book: async () => { const ms = await api.machines.list(); if (await openEventDialog({ api, machines: ms, machineId: m.id })) ctx.refresh(); },
-        ev: async (el) => { const e = events.find((x) => x.id === el.dataset.id); const ms = await api.machines.list(); if (await openEventDialog({ api, machines: ms, event: e })) ctx.refresh(); },
+        ev: async (el, e0) => { e0.stopPropagation(); const e = events.find((x) => x.id === el.dataset.id); const ms = await api.machines.list(); if (await openEventDialog({ api, machines: ms, event: e })) ctx.refresh(); },
+        evdel: async (el, e0) => {
+          e0.stopPropagation(); const e = events.find((x) => x.id === el.dataset.id); if (!e) return;
+          if (!(await confirmDialog({ title: 'Ta bort bokningen?', text: `${formatRange(e)}${e.title ? ' · ' + e.title : ''}. Den försvinner från kalendern; raden finns kvar i loggen som avbokad.`, ok: 'Ta bort', danger: true }))) return;
+          try { await api.events.cancel(e.id); toast('Bokningen är borttagen'); ctx.refresh(); } catch (err) { toast(err.message || 'Det gick inte att ta bort bokningen.', { error: true }); }
+        },
       });
     },
   };
@@ -377,7 +390,9 @@ async function inspectionView(ctx, m, id) {
   const cur = running ? nextOpenIndex(insp.items) : null;
   // the selected point (arrow keys move it; it starts at the first unsigned one)
   const selIdx = running ? (() => { const i = selState.insp === insp.id ? insp.items.findIndex((x) => x.id === selState.id) : -1; return i >= 0 ? i : cur; })() : null;
-  const nextText = (i) => (i === null ? ['', ''] : [resultOf(insp.items[i]) ? 'Gå till nästa punkt' : i === cur ? 'OK på nästa punkt' : 'OK på vald punkt', insp.items[i].label]);
+  const unsigned = insp.items.filter((x) => !resultOf(x)).length;
+  const lastStep = (i) => i !== null && i !== undefined && !resultOf(insp.items[i]) && unsigned === 1;      // signing this one completes the whole checklist
+  const nextText = (i) => (i === null ? ['', ''] : [resultOf(insp.items[i]) ? 'Gå till nästa punkt' : lastStep(i) ? 'OK på sista punkten' : i === cur ? 'OK på nästa punkt' : 'OK på vald punkt', insp.items[i].label]);
   const drafts = allDrafts();
   const key = (itemId) => `${ctx.user.id}:${itemId}`;
   const me = ctx.user.display_name || ctx.user.email;
@@ -416,8 +431,8 @@ async function inspectionView(ctx, m, id) {
       <div class="card">${insp.items.map(itemRow)}</div>
       ${parts.length ? html`<div class="card flat"><div class="row"><h3 class="grow">Delar för den här besiktningen</h3><button class="btn text" data-act="orders">Beställningslistan</button></div>
         <div class="list">${parts.map((r) => html`<div><div class="grow"><b>${r.qty} ×</b> ${r.part_number ? r.part_number + ' ' : ''}${r.name}<div class="muted" style="font-size:12px">${r.requested_by_name || ''} ${fmtDateTime(r.created_at)}</div></div><span class="badge ${r.status === 'received' ? 'ok' : ''}">${PARTS_STATUS[r.status]}</span></div>`)}</div></div>` : ''}
-      ${running ? html`<div class="cl-bar"><div class="row wrap">${selIdx === null ? '' : html`<button class="btn primary big next-btn" data-act="next"><span><span class="nb-t">${nextText(selIdx)[0]}</span><small class="nb-s">${nextText(selIdx)[1]}</small></span></button>`}
-        <button class="btn big ${cur === null ? 'primary' : ''}" data-act="finish" ${canFinish(insp.items) ? '' : 'disabled'}>Avsluta besiktningen</button></div>
+      ${running ? html`<div class="cl-bar"><div class="row wrap">${selIdx === null ? '' : html`<button class="btn ${lastStep(selIdx) ? 'ok' : 'primary'} big next-btn" data-act="next"><span><span class="nb-t">${nextText(selIdx)[0]}</span><small class="nb-s">${nextText(selIdx)[1]}</small></span></button>`}
+        <button class="btn big ${cur === null ? 'ok' : ''}" data-act="finish" ${canFinish(insp.items) ? '' : 'disabled'}>Avsluta besiktningen</button></div>
         <div class="muted small kbd-hint">Tangentbord: Enter = OK och nästa punkt · pil ned/höger = nästa · pil upp/vänster = föregående</div></div>` : ''}
       ${live ? html`<div><button class="btn text danger-text" data-act="cancel">Startad av misstag? Avbryt besiktningen</button></div>` : ''}
     </div>`,
@@ -464,6 +479,7 @@ async function inspectionView(ctx, m, id) {
         cursor = i; selState = { insp: insp.id, id: insp.items[i].id };
         const rows = root.querySelectorAll('.cl-item'); rows.forEach((r, k) => r.classList.toggle('current', k === i));
         const [t, l] = nextText(i); const bt = root.querySelector('.nb-t'); const bs = root.querySelector('.nb-s'); if (bt) bt.textContent = t; if (bs) bs.textContent = l;
+        const nb = root.querySelector('.next-btn'); if (nb) { const last = lastStep(i); nb.classList.toggle('ok', last); nb.classList.toggle('primary', !last); }
         const row = rows[i]; if (row) row.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
         if (focus) { const f = field(insp.items[i].id); if (f && !f.disabled) f.focus({ preventScroll: true }); }
       };

@@ -39,6 +39,7 @@ const P = {
   user: 'M12 11.5a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 21c0-3.6 3.4-6 7.5-6s7.5 2.4 7.5 6',
   logout: 'M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4M16 8l4 4-4 4M20 12H9',
   camera: 'M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1zM12 17a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z',
+  trash: 'M5 7h14M10 7V4.500h4V7M7 7l1 13h8l1-13M10.500 11v6M13.500 11v6',
   edit: 'M4 20l1-4.5L16 4.5a2.1 2.1 0 0 1 3 3L8 18.5zM14 6.5l3 3',
   minus: 'M6 12h12',
   warn: 'M12 4L2.5 20h19zM12 10v4M12 17h.01',
@@ -60,6 +61,14 @@ const P = {
   expand: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
   spark: 'M11 3l2 5.5 5.5 2-5.5 2-2 5.5-2-5.5-5.5-2 5.5-2zM18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z',
   shield: 'M12 3l8 3v5c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6zM8.5 12l2.5 2.5 4.5-4.5',
+};
+
+// The Maskinpark mark: a blue tile, an "M" drawn as one pump hose, and a drop of grout from its end (orange, as in the Betongåkuten logo).
+// Inline, so it needs no request and can draw itself (draw = true); every copy gets its own gradient id.
+let logoCount = 0;
+export const logoMark = (size = 32, { draw = false, className = '' } = {}) => {
+  const id = `lgm${++logoCount}`;
+  return raw(`<svg class="logo${draw ? ' draw' : ''} ${className}" viewBox="0 0 64 64" width="${size}" height="${size}" aria-hidden="true" focusable="false"><defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4f93ff"/><stop offset="1" stop-color="#1747b8"/></linearGradient></defs><rect width="64" height="64" rx="18" fill="url(#${id})"/><path d="M0 18C0 8 8 0 18 0h28c10 0 18 8 18 18v6C46 34 20 32 0 22z" fill="#fff" opacity=".1"/><path class="lg-m" pathLength="100" d="M18 46V20l14 17 14-17v14" fill="none" stroke="#fff" stroke-width="6.6" stroke-linecap="round" stroke-linejoin="round"/><circle class="lg-drop" cx="46" cy="46" r="4.6" fill="#ffa43a"/></svg>`);
 };
 
 export const icon = (name, size = 24) => {

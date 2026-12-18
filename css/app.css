@@ -19,7 +19,7 @@
   --primary-soft: #e9f0fd;
   --danger: #bf2a1f;
   --danger-soft: #fcebe9;
-  --ok: #146c3c;
+  --ok: #146c3c; --ok-ink: #fff;
   --ok-soft: #e4f4ea;
   --warn: #8a5200;
   --warn-soft: #fcf1da;
@@ -41,7 +41,7 @@
   :root:not([data-theme="light"]) {
     --canvas: #0e1014; --bg: #171a20; --surface: #1c2027; --surface-2: #242933; --text: #e8eaf0; --muted: #9ba4b5; --border: #272c36; --border-strong: #3a414e;
     --primary: #8cb0ff; --primary-hover: #a6c2ff; --primary-ink: #0c1530; --primary-soft: #1d2a47; --danger: #ff958a; --danger-soft: #3b1f1e;
-    --ok: #7fd3a0; --ok-soft: #173024; --warn: #f2c25c; --warn-soft: #33280f;
+    --ok: #7fd3a0; --ok-ink: #08210f; --ok-soft: #173024; --warn: #f2c25c; --warn-soft: #33280f;
     --rental: #8cb0ff; --service: #f8ac66; --reserved: #bfa9f2;
     --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 2px 10px rgba(0, 0, 0, .3); --shadow-lg: 0 2px 8px rgba(0, 0, 0, .45), 0 20px 52px -8px rgba(0, 0, 0, .65); --card-shadow: none;
     color-scheme: dark;
@@ -88,8 +88,14 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .topbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 8px; height: 64px; padding: 0 12px 0 8px; background: color-mix(in srgb, var(--bg) 86%, transparent); border-bottom: 1px solid var(--border); -webkit-backdrop-filter: saturate(1.6) blur(14px); backdrop-filter: saturate(1.6) blur(14px); }
 .brand { display: flex; align-items: center; gap: 11px; min-width: 216px; font: 650 16.5px/1 var(--font-display); letter-spacing: -.015em; color: var(--text); padding: 0 8px; white-space: nowrap; }
 .brand:hover { text-decoration: none; }
-.logo { flex: none; width: 32px; height: 32px; border-radius: 10px; background: linear-gradient(145deg, #3f83f0, #1a55c4); color: #fff; display: grid; place-items: center; font: 750 16px/1 var(--font-display); box-shadow: 0 1px 2px rgba(18, 40, 90, .25), inset 0 1px 0 rgba(255, 255, 255, .22); }
-.logo.lg { width: 52px; height: 52px; border-radius: 15px; font-size: 25px; margin: 0 auto; }
+.logo { flex: none; display: block; width: 32px; height: 32px; border-radius: 10px; filter: drop-shadow(0 1px 2px rgba(18, 40, 90, .28)); }
+.logo-wrap { display: block; text-align: center; line-height: 0; }
+.logo-wrap .logo { display: inline-block; border-radius: 16px; filter: drop-shadow(0 6px 14px rgba(23, 71, 184, .3)); }
+/* the mark draws itself once: the hose first, then the drop falls from its end */
+.logo.draw .lg-m { stroke-dasharray: 100; stroke-dashoffset: 100; animation: lg-draw .8s cubic-bezier(.5, 0, .2, 1) .1s forwards; }
+.logo.draw .lg-drop { transform-box: fill-box; transform-origin: 50% 0; animation: lg-drop .55s cubic-bezier(.3, 1.6, .5, 1) .75s backwards; }
+@keyframes lg-draw { to { stroke-dashoffset: 0; } }
+@keyframes lg-drop { 0% { transform: translateY(-14px) scale(.2); opacity: 0; } 100% { transform: none; opacity: 1; } }
 .search { flex: 1 1 auto; max-width: 560px; margin: 0 auto; position: relative; }
 .search input, .search input[type="search"] { width: 100%; height: 42px; min-height: 42px; border: 1px solid transparent; border-radius: 12px; background: var(--surface-2); padding: 0 16px 0 44px; transition: background .15s, border-color .15s, box-shadow .15s; }
 .search input:focus, .search input[type="search"]:focus { background: var(--bg); border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent); outline: none; }
@@ -136,6 +142,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .btn.primary { background: var(--primary); color: var(--primary-ink); border-color: transparent; box-shadow: 0 1px 2px rgba(18, 40, 90, .18); }
 .btn.primary:hover { background: var(--primary-hover); }
 .btn.primary svg { color: inherit; }
+/* green: the step that finishes everything (last point of a checklist) */
+.btn.ok { background: var(--ok); color: var(--ok-ink); border-color: transparent; box-shadow: 0 1px 2px rgba(10, 60, 30, .25); }
+.btn.ok:hover { filter: brightness(1.08); }
+.btn.ok svg { color: inherit; }
 .btn.danger { color: var(--danger); }
 .btn.danger svg { color: inherit; }
 .btn.danger:hover { background: var(--danger-soft); border-color: transparent; }
@@ -706,25 +716,64 @@ html[data-size="large"] body { zoom: 1.18; }
 /* the admin tabs scroll sideways: a fade on the right edge shows there is more */
 .tabs { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); padding-right: 24px; }
 
-/* login waiting animation */
-.box.is-waiting { position: relative; }
-.box.is-waiting > *:not(.login-wait) { opacity: .12; pointer-events: none; transition: opacity .25s; }
-.login-wait { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; z-index: 5; text-align: center; padding: 24px; }
-.lw-ring { overflow: visible; }
-.lw-track { fill: none; stroke: var(--surface-2); stroke-width: 4; }
-.lw-arc { fill: none; stroke: var(--primary); stroke-width: 4; stroke-linecap: round; stroke-dasharray: 40 124; transform-origin: 30px 30px; animation: lw-spin 1.1s cubic-bezier(.5,.1,.5,.9) infinite; }
-.lw-check { fill: none; stroke: var(--ok, #16a34a); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 40; stroke-dashoffset: 40; opacity: 0; }
-.login-wait.ok .lw-arc { animation: none; stroke: var(--ok, #16a34a); stroke-dasharray: 164 0; transition: stroke .2s; }
-.login-wait.ok .lw-check { opacity: 1; animation: lw-draw .45s ease-out .1s forwards; }
+/* login: waiting, approved, and the way into the app */
+.box.is-waiting { position: relative; overflow: hidden; }
+.box.is-waiting > *:not(.login-wait) { opacity: 0; pointer-events: none; transform: scale(.97); transition: opacity .28s, transform .28s; }
+.login-wait { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; z-index: 5; text-align: center; padding: 24px; animation: lw-in .35s ease-out both; }
+.lw-stage { position: relative; width: 112px; height: 112px; display: grid; place-items: center; }
+.lw-ring { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.lw-track { fill: none; stroke: var(--surface-2); stroke-width: 3.5; }
+.lw-arc { fill: none; stroke: var(--primary); stroke-width: 3.5; stroke-linecap: round; stroke-dasharray: 62 158; transform-origin: 40px 40px; animation: lw-spin 1.15s cubic-bezier(.5, .1, .5, .9) infinite; transition: opacity .15s; }
+.lw-seal { fill: none; stroke: var(--ok, #16a34a); stroke-width: 4; stroke-linecap: round; stroke-dasharray: 220; stroke-dashoffset: 220; transform-origin: 40px 40px; transform: rotate(-90deg); }
+.lw-disc { fill: var(--ok, #16a34a); opacity: 0; transform-box: fill-box; transform-origin: center; }
+.lw-ripple { fill: none; stroke: var(--ok, #16a34a); stroke-width: 2; opacity: 0; transform-box: fill-box; transform-origin: center; }
+.lw-check { fill: none; stroke: #fff; stroke-width: 5.5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 100; stroke-dashoffset: 100; }
+.lw-logo { position: relative; display: block; line-height: 0; animation: lw-breathe 1.6s ease-in-out infinite; transition: opacity .2s, transform .25s; }
+.lw-logo .logo { width: 52px; height: 52px; border-radius: 15px; }
+.lw-dots { position: absolute; inset: 0; pointer-events: none; }
+.lw-dots i { position: absolute; left: 50%; top: 50%; width: 7px; height: 7px; margin: -3.5px; border-radius: 50%; background: var(--c, #16a34a); opacity: 0; }
 .lw-text { font-weight: 600; min-height: 1.4em; animation: lw-fade .5s ease both; }
+.lw-text.swap { animation: lw-fade .45s ease both; }
 .lw-bar { width: 160px; height: 4px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
 .lw-bar i { display: block; height: 100%; width: 40%; border-radius: 4px; background: var(--primary); animation: lw-slide 1.3s ease-in-out infinite; }
-.login-wait.ok .lw-bar { visibility: hidden; }
+/* approved: the arc closes into a green ring, a green disc pops in with a check that draws itself, a ripple and a few sparks leave it */
+.login-wait.ok .lw-arc { animation: none; opacity: 0; }
+.login-wait.ok .lw-logo { opacity: 0; transform: scale(.6); animation: none; }
+.login-wait.ok .lw-seal { animation: lw-seal .42s cubic-bezier(.4, 0, .2, 1) forwards; }
+.login-wait.ok .lw-disc { animation: lw-pop .5s cubic-bezier(.3, 1.5, .5, 1) .34s forwards; }
+.login-wait.ok .lw-check { animation: lw-draw .38s cubic-bezier(.5, 0, .2, 1) .6s forwards; }
+.login-wait.ok .lw-ripple { animation: lw-ripple .75s ease-out .5s forwards; }
+.login-wait.ok .lw-dots i { animation: lw-spark .7s cubic-bezier(.2, .7, .3, 1) .55s forwards; }
+.login-wait.ok .lw-bar { opacity: 0; transition: opacity .15s; }
+.login-wait.ok .lw-text { color: var(--ok, #16a34a); font-size: 1.12rem; }
+/* leaving the login box, then arriving: bar, menu and the first cards slide in one after another */
+.box.leaving { animation: lw-leave .36s cubic-bezier(.4, 0, 1, 1) forwards; }
+body.welcome .topbar { animation: wl-down .6s cubic-bezier(.2, .8, .2, 1) backwards; }
+body.welcome .nav { animation: wl-left .6s cubic-bezier(.2, .8, .2, 1) .1s backwards; }
+body.welcome #page > * { animation: wl-up .65s cubic-bezier(.2, .8, .2, 1) backwards; }
+body.welcome #page > *:nth-child(1) { animation-delay: .18s; } body.welcome #page > *:nth-child(2) { animation-delay: .26s; } body.welcome #page > *:nth-child(3) { animation-delay: .34s; }
+body.welcome #page > *:nth-child(4) { animation-delay: .42s; } body.welcome #page > *:nth-child(5) { animation-delay: .5s; } body.welcome #page > *:nth-child(n+6) { animation-delay: .58s; }
+body.welcome #page.enter { animation: none; }
 @keyframes lw-spin { to { transform: rotate(360deg); } }
 @keyframes lw-draw { to { stroke-dashoffset: 0; } }
-@keyframes lw-fade { from { opacity: 0; transform: translateY(4px); } }
+@keyframes lw-seal { to { stroke-dashoffset: 0; } }
+@keyframes lw-in { from { opacity: 0; } }
+@keyframes lw-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.07); } }
+@keyframes lw-pop { 0% { opacity: 0; transform: scale(.4); } 100% { opacity: 1; transform: scale(1); } }
+@keyframes lw-ripple { 0% { opacity: .55; transform: scale(.85); } 100% { opacity: 0; transform: scale(1.75); } }
+@keyframes lw-spark { 0% { opacity: 1; transform: rotate(var(--a)) translateY(-44px) scale(1); } 100% { opacity: 0; transform: rotate(var(--a)) translateY(-82px) scale(.2); } }
+@keyframes lw-fade { from { opacity: 0; transform: translateY(5px); } }
 @keyframes lw-slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(350%); } }
-@media (prefers-reduced-motion: reduce) { .lw-arc, .lw-bar i, .lw-text, .lw-check { animation: none !important; } .lw-check { stroke-dashoffset: 0; } }
+@keyframes lw-leave { to { opacity: 0; transform: translateY(-14px) scale(1.04); filter: blur(5px); } }
+@keyframes wl-down { from { translate: 0 -100%; opacity: 0; } }
+@keyframes wl-left { from { translate: -24px 0; opacity: 0; } }
+@keyframes wl-up { from { translate: 0 22px; opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .lw-arc, .lw-bar i, .lw-text, .lw-logo, .login-wait, .logo.draw .lg-m, .logo.draw .lg-drop, .box.leaving, body.welcome .topbar, body.welcome .nav, body.welcome #page > * { animation: none !important; }
+  .logo.draw .lg-m { stroke-dashoffset: 0; }
+  .login-wait.ok .lw-seal, .login-wait.ok .lw-check { stroke-dashoffset: 0; animation: none; } .login-wait.ok .lw-disc { opacity: 1; animation: none; } .login-wait.ok .lw-dots, .login-wait.ok .lw-ripple { display: none; }
+  .box.leaving { opacity: 0; }
+}
 
 /* map (OpenStreetMap) */
 .osm { position: relative; overflow: hidden; background: #e9e6df; border: 1px solid var(--border); border-radius: var(--radius); touch-action: none; cursor: grab; user-select: none; outline-offset: 2px; }
@@ -745,3 +794,14 @@ html[data-size="large"] body { zoom: 1.18; }
 @media (hover: none) { .cl-bar .kbd-hint { display: none; } }
 @media (max-width: 860px) { .cl-bar { bottom: calc(72px + env(safe-area-inset-bottom)); } }
 body:has(.cl-bar) .toasts { bottom: calc(150px + env(safe-area-inset-bottom)); }      /* the messages stay above the sticky button */
+
+/* booking picker: drag from day to day, undoable choices, rental days */
+.rp { user-select: none; -webkit-user-select: none; }
+.rp-d[data-act="rp-day"] { cursor: pointer; }
+.rp.dragging, .rp.dragging .rp-d { cursor: grabbing; }
+.rp-opts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.rp-opts .chip { height: 32px; font-size: 13px; }
+.rp-sum .rp-rent { display: block; margin-top: 4px; }
+.rp-sum .rp-rent b { color: var(--text); }
+.row-actions { display: inline-flex; gap: 2px; flex: none; }
+.row-actions .icon-btn { width: 36px; height: 36px; }

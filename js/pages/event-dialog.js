@@ -1,5 +1,5 @@
 // The booking dialog, shared by the calendar and the machine page: pick type, machine, date + exact time (or whole days).
-// Mechanics and admins both use it. Nothing is deleted: "Avboka" marks the booking cancelled and it stays in the log.
+// Mechanics and admins both use it. "Ta bort bokningen" takes it out of the calendar; the row itself is kept (marked cancelled) so the log stays whole.
 import { html } from '../util.js';
 import { openDialog, toast, confirmDialog, icon } from '../ui.js';
 import { buildEventRange, formatRange, isoToStockholm, todayStockholm, stockholmToIso } from '../../modules/calendar-range.js';
@@ -49,15 +49,15 @@ export async function openEventDialog({ api, machines, event = null, machineId =
         <div id="hint" class="muted"></div>
         <label class="field"><span>Rubrik (valfritt)</span><input type="text" name="title" maxlength="120" value="${v.title}"></label>
         <label class="field"><span>Anteckning</span><textarea name="note" maxlength="2000">${v.note}</textarea></label>
-        <div class="actions">${event && !event.cancelled_at ? html`<button type="button" class="btn danger" data-act="cancel" style="margin-right:auto">Avboka</button>` : ''}
+        <div class="actions">${event && !event.cancelled_at ? html`<button type="button" class="btn danger" data-act="cancel" style="margin-right:auto">${icon('trash', 18)} Ta bort bokningen</button>` : ''}
           <button type="button" class="btn text" data-act="close">Stäng</button><button class="btn primary" type="submit">Spara</button></div>
       </form>`,
     on: {
       mode: (el, e, c) => { mode = el.dataset.m; c.dlg.querySelectorAll('[data-act="mode"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.m === mode))); c.dlg.__setMode(mode); },
       kind: (el, e, c) => { v.kind = el.dataset.k; c.dlg.querySelectorAll('[data-act="kind"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === v.kind))); },
       cancel: async (el, e, c) => {
-        if (await confirmDialog({ title: 'Avboka bokningen?', text: 'Den tas inte bort - den markeras som avbokad och finns kvar i loggen.', ok: 'Avboka', danger: true })) {
-          await api.events.cancel(event.id); saved = true; toast('Bokningen är avbokad'); c.close();
+        if (await confirmDialog({ title: 'Ta bort bokningen?', text: 'Den försvinner från kalendern. Raden finns kvar i loggen som avbokad.', ok: 'Ta bort', danger: true })) {
+          await api.events.cancel(event.id); saved = true; toast('Bokningen är borttagen'); c.close();
         }
       },
     },

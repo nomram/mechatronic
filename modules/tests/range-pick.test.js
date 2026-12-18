@@ -1,7 +1,7 @@
 // Run: node --test "modules/tests/*.test.js"
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { newState, pickDay, previewRange, withMode, describeRange, weekStart, weekEnd, conflicts, busyDays, eventDaySpan, daysBetween } from '../range-pick.js';
+import { newState, pickDay, previewRange, withMode, describeRange, rentalDays, weekStart, weekEnd, conflicts, busyDays, eventDaySpan, daysBetween } from '../range-pick.js';
 import { layoutWeek } from '../calendar-layout.js';
 import { stockholmToIso } from '../calendar-range.js';
 
@@ -74,4 +74,16 @@ test('more bars than rows: the extra ones are counted per day', () => {
   const evs = ['a', 'b', 'c', 'd', 'e'].map((id) => allDay(id, '2026-12-08', '2026-12-09'));
   const L = layoutWeek(days, evs, 3);
   assert.equal(L.segments.length, 3); assert.equal(L.lanes, 3); assert.deepEqual(L.hidden, [0, 2, 2, 0, 0, 0, 0]);
+});
+
+test('rental days: count every day, then take away weekends and public holidays - each day once', () => {
+  // Mon 7 - Sun 20 Dec 2026: 14 days, 4 weekend days
+  assert.deepEqual(rentalDays('2026-12-07', '2026-12-20'), { days: 14, freeDays: 4, rentDays: 10 });
+  // counting the days off keeps them in
+  assert.deepEqual(rentalDays('2026-12-07', '2026-12-20', { countHolidays: true }), { days: 14, freeDays: 4, rentDays: 14 });
+  // Christmas Day (Fri) and Boxing Day (Sat) 2026: Friday is a holiday, Saturday is both weekend and holiday -> counted once
+  assert.deepEqual(rentalDays('2026-12-25', '2026-12-27'), { days: 3, freeDays: 3, rentDays: 0 });
+  assert.deepEqual(rentalDays('2026-12-23', '2026-12-28'), { days: 6, freeDays: 3, rentDays: 3 });     // Wed, Thu (an eve is a work day), Fri holiday, Sat, Sun, Mon
+  assert.deepEqual(rentalDays('2026-12-08', '2026-12-08'), { days: 1, freeDays: 0, rentDays: 1 });
+  assert.deepEqual(rentalDays('', ''), { days: 0, freeDays: 0, rentDays: 0 });
 });

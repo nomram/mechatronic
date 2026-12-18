@@ -218,7 +218,8 @@ test('preloading is idle-time, skipped on data saver and warms the manual from t
 
 test('the login wait animation respects reduced motion and the week view defaults to 07-19', () => {
   const css = read('css/app.css');
-  assert.match(css, /prefers-reduced-motion: reduce\) \{ \.lw-arc/);
+  assert.match(css, /prefers-reduced-motion: reduce\) \{\s*\.lw-arc/);
+  assert.match(css, /\.login-wait\.ok \.lw-check/); assert.match(css, /body\.welcome \.topbar/);        // approved check mark, and the arrival after it
   const cal = read('js/pages/calendar.js');
   assert.match(cal, /H0 = fullDay \? 0 : 7/); assert.match(cal, /H1 = fullDay \? 24 : 19/);
 });
@@ -261,4 +262,20 @@ test('notifications: preferences dialog, nudge after changes, function, schedule
   assert.match(read('.github/workflows/status-tick.yml'), /cron: '\*\/10 \* \* \* \*'/);
   assert.doesNotMatch(read('.github/workflows/status-tick.yml'), /secrets\./);                       // the schedule needs no secret
   assert.match(fn, /claim_status_tick/); assert.match(fn, /First sight|first sight/i);                // one round at a time; the first look sends nothing
+});
+
+test('login: the check mark, the welcome by first name and the arrival animation', () => {
+  const l = read('js/pages/login.js'); const m = read('js/main.js');
+  assert.match(l, /lw-check/); assert.match(l, /Välkommen, \$\{name\}!/); assert.match(l, /mp_welcome/); assert.match(l, /classList\.add\('leaving'\)/);
+  assert.match(m, /function arriveAnimation/); assert.match(m, /classList\.add\('welcome'\)/); assert.match(m, /logoMark\(32\)/);
+  assert.match(read('js/ui.js'), /export const logoMark/);
+});
+
+test('bookings: visible edit and remove, drag in the picker, holiday switches that can be switched off, green last step', () => {
+  const mp = read('js/pages/machine.js'); const rp = read('js/range-picker.js'); const ed = read('js/pages/event-dialog.js'); const css = read('css/app.css');
+  assert.match(mp, /data-act="evdel"/); assert.match(mp, /aria-label="Ändra bokningen"/); assert.match(mp, /rentalDays\(/);
+  assert.match(ed, /Ta bort bokningen/);
+  assert.match(rp, /pointerdown/); assert.match(rp, /pointerup/); assert.match(rp, /justDragged/);
+  assert.match(rp, /weekendFrom/); assert.match(rp, /rp-count/); assert.match(rp, /mp_count_holidays/);
+  assert.match(mp, /lastStep\(selIdx\) \? 'ok' : 'primary'/); assert.match(css, /\.btn\.ok \{ background: var\(--ok\)/);
 });

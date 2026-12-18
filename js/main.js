@@ -3,7 +3,7 @@
 // ctx = { api, user, parts (route segments), query, go(hash), refresh(), toast }.
 import { watchIdle } from './idle-lock.js';
 import { html, raw, asHtml, delegate, esc, $ } from './util.js';
-import { icon, toast, openDialog, confirmDialog, closeAllDialogs, dialogsSettled } from './ui.js';
+import { icon, logoMark, toast, openDialog, confirmDialog, closeAllDialogs, dialogsSettled } from './ui.js';
 import { looseMachineNumber, compactNumber } from '../modules/machine-number.js';
 import { applyTheme, watchSystemTheme, cycleTheme, getTheme, applySize, toggleSize, getSize } from './theme.js';
 import { openTour, tourDone } from './tour.js';
@@ -109,6 +109,7 @@ async function route() {
   else app.innerHTML = shellHtml(shell, asHtml(body), first, !!ctx.wide);
   const root = shell === 'bare' ? app : $('#page', app);
   if (shell !== 'bare') wireShell();
+  if (shell !== 'bare') arriveAnimation();
   if (moved && shell !== 'bare' && root) root.classList.add('enter');
   if (out && typeof out.mount === 'function') { try { const c = out.mount(root, ctx); if (typeof c === 'function') currentCleanup = c; } catch (e) { logger.error('Fel i sidans funktioner:', e); } }
   if (shell !== 'bare') navHistory.retargetBack(root);
@@ -134,7 +135,7 @@ function demoBanner() {
 
 function topbar() {
   return html`<header class="topbar" role="banner">
-    <a class="brand" href="#/"><span class="logo">M</span><span class="name">${config.appName}</span></a>
+    <a class="brand" href="#/">${logoMark(32)}<span class="name">${config.appName}</span></a>
     ${isStaff() ? html`<div class="search"><span class="ico">${icon('search')}</span>
       <input id="gsearch" type="search" placeholder="${matchMedia('(max-width: 520px)').matches ? 'Sök' : 'Sök maskin eller artikel'}" autocomplete="off" aria-label="Sök"><div id="gsuggest" class="suggest hidden"></div></div>` : html`<div class="grow"></div>`}
     <button class="icon-btn" data-act="theme" title="Tema (system / ljust / mörkt)" aria-label="Byt tema">${icon('theme')}</button>
@@ -240,6 +241,14 @@ function changePassword() {
       catch (err) { toast('Lösenordet kunde inte sparas. Välj ett längre eller mer ovanligt lösenord.', { error: true }); }
     },
   });
+}
+
+// Right after a login the app does not just appear: bar, menu and the first cards slide in one after another (css: body.welcome)
+function arriveAnimation() {
+  let flag = null; try { flag = sessionStorage.getItem('mp_welcome'); sessionStorage.removeItem('mp_welcome'); } catch { /* none */ }
+  if (!flag) return;
+  document.body.classList.add('welcome');
+  setTimeout(() => document.body.classList.remove('welcome'), 1500);
 }
 
 let globalsWired = false;

@@ -2,7 +2,7 @@
 // many days remain, the manual, and one-tap ways to extend the rental or reach the contact (mail / SMS / phone).
 // It never shows repair history, notes, serial or order numbers: the database's public_machine() does not return them.
 import { html, raw, delegate, $, labelUrl, modelPhoto, fmtDate, formField } from '../util.js';
-import { icon, openDialog, toast } from '../ui.js';
+import { icon, logoMark, openDialog, toast } from '../ui.js';
 import { stateLabel, daysRemainingLabel } from '../../modules/availability.js';
 import { isJpegDataUrl } from '../../modules/machine-images.js';
 import { prolongMessage, mailtoLink, smsLink, telLink, shareLinks, normalizePhone } from '../../modules/contact-links.js';
@@ -19,7 +19,7 @@ export async function render(ctx) {
   // landing
   return {
     html: html`<div class="landing"><div class="box stack">
-        <div><span class="logo lg" aria-hidden="true">M</span></div>
+        <div class="logo-wrap">${logoMark(56, { draw: true })}</div>
         <h1>${ctx.config.appName}</h1>
         <div class="row wrap" style="justify-content:center"><a class="btn primary" href="#/login">Logga in</a></div>
         <p class="muted">Skanna QR-koden på maskinen för att se status och manual.</p></div></div>`,

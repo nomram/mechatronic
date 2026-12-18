@@ -6,7 +6,7 @@ import { html, asHtml } from './util.js';
 import { icon } from './ui.js';
 import { monthGrid, monthName, todayStockholm, prettyDate } from '../modules/calendar-range.js';
 import { addDays, dayInfo, isoWeek, weekdayOf } from '../modules/holidays-se.js';
-import { newState, pickDay, previewRange, withMode, describeRange, conflicts, busyDays, weekdayName, longDate, weekEnd } from '../modules/range-pick.js';
+import { newState, pickDay, previewRange, withMode, describeRange, rentalDays, conflicts, busyDays, weekdayName, longDate, weekEnd } from '../modules/range-pick.js';
 
 const KIND = { rental: 'Uthyrning', service: 'Service', reserved: 'Reserverad' };
 const WD = ['m', 't', 'o', 't', 'f', 'l', 's'];
@@ -19,6 +19,9 @@ export function createRangePicker({ start, end, mode = 'days', events = () => []
   let st = newState(start, end || start, mode);
   let view = { y: Number(st.start.slice(0, 4)), m: Number(st.start.slice(5, 7)) };
   let hover = null;
+  let weekendFrom = null;                       // the end date before "with Saturday and Sunday" was switched on (so it can be switched off again)
+  let drag = null;                              // mouse / pen: press on one day, release on another
+  let countHolidays = false; try { countHolidays = localStorage.getItem('mp_count_holidays') === '1'; } catch { /* default: not counted */ }
   const today = todayStockholm();
   const monthsShown = () => (el.clientWidth >= 520 || (!el.clientWidth && window.innerWidth >= 700) ? 2 : 1);
   const shift = (n) => { const d = new Date(Date.UTC(view.y, view.m - 1 + n, 1)); view = { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1 }; };
@@ -44,9 +47,13 @@ export function createRangePicker({ start, end, mode = 'days', events = () => []
     const d = describeRange(st.start, st.end);
     const cs = hasRange ? conflicts(st.start, st.end, events(), { ignoreId }) : [];
     const endsFriday = weekdayOf(st.end) === 5 && st.start <= st.end;
+    const rd = rentalDays(st.start, st.end, { countHolidays });
     return html`<div class="rp-sum"><b>${d.text}</b>
-      ${d.weekendDays && !d.weeks ? html`<span class="muted"> · ${d.weekendDays} ${d.weekendDays === 1 ? 'helgdag' : 'helgdagar'} ingår</span>` : ''}
-      ${endsFriday && d.days > 1 ? html` <button type="button" class="btn text rp-add" data-act="rp-weekend">Inkludera lördag och söndag</button>` : ''}
+      ${rd.freeDays ? html`<span class="rp-rent">${rd.days} ${rd.days === 1 ? 'dag' : 'dagar'}${countHolidays ? html` · helg- och röda dagar räknas med = <b>${rd.rentDays} hyresdagar</b>` : html` − ${rd.freeDays} helg- och röda dagar = <b>${rd.rentDays} ${rd.rentDays === 1 ? 'hyresdag' : 'hyresdagar'}</b>`}</span>` : ''}
+      <div class="rp-opts">
+        ${rd.freeDays ? html`<button type="button" class="chip" data-act="rp-count" aria-pressed="${countHolidays}">Räkna med helgdagar</button>` : ''}
+        ${(endsFriday && rd.days > 1) || weekendFrom ? html`<button type="button" class="chip" data-act="rp-weekend" aria-pressed="${!!weekendFrom}">${weekendFrom ? icon('check', 14) : ''} Med lördag och söndag</button>` : ''}
+      </div>
       ${cs.length ? html`<div class="banner rp-warn">Maskinen är redan bokad: ${cs.slice(0, 3).map((c) => `${KIND[c.kind]}${c.title ? ' "' + c.title + '"' : ''} ${c.first === c.last ? prettyDate(c.first) : prettyDate(c.first) + '-' + prettyDate(c.last)}`).join(' · ')}${cs.length > 3 ? ` och ${cs.length - 3} till` : ''}.</div>` : ''}</div>`;
   }
 
@@ -69,18 +76,48 @@ export function createRangePicker({ start, end, mode = 'days', events = () => []
     if (act === 'rp-prev') { shift(-1); hover = null; render(); }
     else if (act === 'rp-next') { shift(1); hover = null; render(); }
     else if (act === 'rp-today') { view = { y: Number(today.slice(0, 4)), m: Number(today.slice(5, 7)) }; render(); }
-    else if (act === 'rp-day') { st = pickDay(st, b.dataset.d, mode); hover = null; render(); emit(!st.picking); }
+    else if (act === 'rp-day') { if (justDragged) return; st = pickDay(st, b.dataset.d, mode); weekendFrom = null; hover = null; render(); emit(!st.picking); }
     else if (act === 'rp-wk') {                                   // a week number: the whole week, Monday to Sunday (a second one extends it)
       const mon = b.dataset.d;
       if (st.picking && mode === 'weeks') st = pickDay(st, mon, 'weeks');
       else if (mode === 'weeks') st = pickDay(newState(mon, mon, 'weeks'), mon, 'weeks');
       else if (st.picking) { const lo = st.anchor < mon ? st.anchor : mon; const hi = st.anchor < mon ? weekEnd(mon) : weekEnd(st.anchor); st = { start: lo, end: hi, anchor: null, picking: false }; }
       else st = { start: mon, end: weekEnd(mon), anchor: mon, picking: true };
-      hover = null; render(); emit(!st.picking);
-    } else if (act === 'rp-weekend') { st = { start: st.start, end: addDays(st.end, 2), anchor: null, picking: false }; render(); emit(true); }
+      weekendFrom = null; hover = null; render(); emit(!st.picking);
+    } else if (act === 'rp-weekend') {                             // a switch: on adds Saturday and Sunday, off puts the end back
+      if (weekendFrom) { st = { start: st.start, end: weekendFrom, anchor: null, picking: false }; weekendFrom = null; }
+      else { weekendFrom = st.end; st = { start: st.start, end: addDays(st.end, 2), anchor: null, picking: false }; }
+      render(); emit(true);
+    } else if (act === 'rp-count') { countHolidays = !countHolidays; try { localStorage.setItem('mp_count_holidays', countHolidays ? '1' : '0'); } catch { /* not remembered */ } render(); }
+  });
+  // mouse / pen: press on a day, drag to another day, release = the whole period (touch keeps tap-tap: a drag would scroll the page)
+  let justDragged = false;
+  const paintPreview = (r, hoverDay) => { hover = r; if (hover) hover.hoverDay = hoverDay; el.querySelectorAll('.rp-d[data-d]').forEach((x) => x.classList.toggle('pv', !!hover && x.dataset.d >= hover.start && x.dataset.d <= hover.end)); };
+  el.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'touch' || e.button !== 0) return;
+    const c = e.target.closest('.rp-d[data-act="rp-day"]'); if (!c) return;
+    drag = { from: c.dataset.d, to: c.dataset.d };
   });
   el.addEventListener('pointerover', (e) => {
-    if (!st.picking || e.pointerType === 'touch') return;
+    if (!drag) return;
+    const c = e.target.closest('.rp-d[data-act="rp-day"]'); if (!c || c.dataset.d === drag.to) return;
+    drag.to = c.dataset.d; el.classList.add('dragging');
+    paintPreview(previewRange({ picking: true, anchor: drag.from }, drag.to, mode), drag.to);
+  });
+  const endDrag = (e) => {
+    if (!drag) return;
+    const d = drag; drag = null; el.classList.remove('dragging');
+    const under = e && Number.isFinite(e.clientX) ? document.elementFromPoint(e.clientX, e.clientY) : null;      // where it was let go, even if no move event was seen on the way
+    const at = under && under.closest && under.closest('.rp-d[data-act="rp-day"]'); if (at && el.contains(at)) d.to = at.dataset.d;
+    if (d.to === d.from) return;                                        // no movement: it was a click, the click handler does the rest
+    const r = previewRange({ picking: true, anchor: d.from }, d.to, mode); if (!r) return;
+    st = { start: r.start, end: r.end, anchor: null, picking: false }; weekendFrom = null; hover = null;
+    justDragged = true; setTimeout(() => { justDragged = false; }, 0);
+    render(); emit(true);
+  };
+  document.addEventListener('pointerup', endDrag); document.addEventListener('pointercancel', () => { drag = null; el.classList.remove('dragging'); });
+  el.addEventListener('pointerover', (e) => {
+    if (drag || !st.picking || e.pointerType === 'touch') return;
     const c = e.target.closest('[data-d]'); const d = c && c.dataset.act === 'rp-day' ? c.dataset.d : null; if (!d || (hover && d === hover.hoverDay)) return;
     hover = previewRange(st, d, mode); if (hover) hover.hoverDay = d;
     el.querySelectorAll('.rp-d[data-d]').forEach((x) => x.classList.toggle('pv', !!hover && x.dataset.d >= hover.start && x.dataset.d <= hover.end));
@@ -93,7 +130,7 @@ export function createRangePicker({ start, end, mode = 'days', events = () => []
     el,
     get range() { return { start: st.start, end: st.end }; },
     get picking() { return st.picking; },
-    setRange(s, e2) { st = newState(s, e2 || s, mode); jumpTo(st.start); render(); },
+    setRange(s, e2) { st = newState(s, e2 || s, mode); weekendFrom = null; jumpTo(st.start); render(); },
     setMode(m) { mode = m; st = withMode({ ...st, picking: false }, m); hover = null; render(); emit(true); },
     refresh() { render(); },
   };

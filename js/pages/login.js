@@ -1,7 +1,7 @@
 // Login: e-post + lösenord, "kom ihåg mig", drag-to-verify after failed attempts, password reset.
-import { html, raw, delegate, $, formField } from '../util.js';
+import { html, raw, asHtml, delegate, $, formField } from '../util.js';
 import { armIdleLock } from '../idle-lock.js';
-import { icon, openDialog, toast } from '../ui.js';
+import { icon, logoMark, openDialog, toast } from '../ui.js';
 import { sliderHtml, mountSlider } from '../slider.js';
 
 export async function render(ctx) {
@@ -17,7 +17,7 @@ export async function render(ctx) {
     </div></div>` : html`
     <div class="auth"><div class="box">
       <div class="stack">
-        <div style="text-align:center"><span class="logo lg" aria-hidden="true">M</span>
+        <div style="text-align:center"><span class="logo-wrap">${logoMark(56, { draw: true })}</span>
         <h1 style="margin-top:14px;font-size:22px">Logga in</h1><div class="muted">${ctx.config.appName}</div></div>
         ${api.mode === 'local' ? html`<div class="banner">${api.label}<br>Demokonton: <b>admin@demo.local</b> eller <b>mekaniker@demo.local</b>, lösenord <b>demo</b>.</div>` : ''}
         ${sessionStorage.getItem('mp_idled') ? html`<div class="banner">Du loggades ut efter en månad utan aktivitet.</div>` : ''}
@@ -78,7 +78,8 @@ export async function render(ctx) {
           form.elements.password.value = '';
           armIdleLock(!f.remember); sessionStorage.removeItem('mp_idled');
           const back = sessionStorage.getItem('mp_return'); sessionStorage.removeItem('mp_return');
-          await wait.success();                                   // a short "welcome" while the first pages are fetched in the background
+          try { sessionStorage.setItem('mp_welcome', '1'); } catch { /* the arrival animation is a courtesy */ }
+          await wait.success(firstName(u));                       // the check mark and "welcome" while the first pages are fetched in the background
           ctx.go(u.role === 'pending' ? '#/login' : (back && back.startsWith('#/') ? back : '#/'));
         } catch (err) {
           wait.stop();
@@ -94,23 +95,33 @@ export async function render(ctx) {
 }
 
 /**
- * The waiting animation after pressing "Logga in": a ring that draws itself while short status lines rotate (honest ones: what happens next),
- * and on success a check mark pops before the page changes. It also warms up the first pages so the app opens quickly.
- * Reduced-motion users get the same text without movement (see css).
+ * After pressing "Logga in": the Maskinpark mark breathes inside a turning ring while short, honest status lines rotate (what happens next).
+ * When the server says yes the ring closes into green, a disc with a check mark pops in (ripple and a few sparks), the line turns into
+ * "Välkommen, <first name>!", and the box lifts away. The app then arrives in stages (see body.welcome in the css). It also warms up the
+ * first pages so the app opens quickly. Reduced-motion users get the same words without movement.
  */
 function loginWait(box) {
   const steps = ['Kontrollerar uppgifterna…', 'Skapar en säker anslutning…', 'Hämtar din maskinpark…'];
   const el = document.createElement('div');
   el.className = 'login-wait'; el.setAttribute('role', 'status'); el.setAttribute('aria-live', 'polite');
-  el.innerHTML = '<svg class="lw-ring" viewBox="0 0 60 60" width="64" height="64" aria-hidden="true"><circle class="lw-track" cx="30" cy="30" r="26"/><circle class="lw-arc" cx="30" cy="30" r="26"/><path class="lw-check" d="M18 31l8 8 16-17"/></svg><div class="lw-text"></div><div class="lw-bar"><i></i></div>';
+  const colors = ['#16a34a', '#ffa43a', '#4f93ff', '#16a34a', '#ffa43a', '#4f93ff', '#16a34a', '#ffa43a'];
+  el.innerHTML = `<div class="lw-stage"><svg class="lw-ring" viewBox="0 0 80 80" aria-hidden="true"><circle class="lw-track" cx="40" cy="40" r="35"/><circle class="lw-arc" cx="40" cy="40" r="35"/><circle class="lw-seal" cx="40" cy="40" r="35"/><circle class="lw-disc" cx="40" cy="40" r="33"/><circle class="lw-ripple" cx="40" cy="40" r="35"/><path class="lw-check" pathLength="100" d="M27 41.500l9 9 18-20"/></svg><span class="lw-logo">${asHtml(logoMark(52))}</span><span class="lw-dots" aria-hidden="true">${colors.map((c, n) => `<i style="--a:${n * 45}deg;--c:${c}"></i>`).join('')}</span></div><div class="lw-text"></div><div class="lw-bar"><i></i></div>`;
   const text = el.querySelector('.lw-text'); text.textContent = steps[0];
   box.classList.add('is-waiting'); box.appendChild(el);
-  let i = 0; const timer = setInterval(() => { i = Math.min(i + 1, steps.length - 1); text.textContent = steps[i]; }, 1100);
+  let i = 0; const timer = setInterval(() => { i = Math.min(i + 1, steps.length - 1); text.textContent = steps[i]; text.classList.remove('swap'); void text.offsetWidth; text.classList.add('swap'); }, 1100);
   import('../prefetch.js').then((m) => m.warmApp()).catch(() => {});
+  const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   let done = false;
-  const stop = () => { if (done) return; done = true; clearInterval(timer); el.remove(); box.classList.remove('is-waiting'); };
+  const stop = () => { if (done) return; done = true; clearInterval(timer); el.remove(); box.classList.remove('is-waiting', 'leaving'); };
   return {
     stop,
-    success: () => new Promise((resolve) => { clearInterval(timer); el.classList.add('ok'); text.textContent = 'Välkommen!'; setTimeout(() => { resolve(); }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 150 : 700); }),
+    // approved: play the check, then lift the box away; resolves when the page may change
+    success: (name = '') => new Promise((resolve) => {
+      clearInterval(timer); el.classList.add('ok');
+      text.textContent = name ? `Välkommen, ${name}!` : 'Välkommen!'; text.classList.remove('swap'); void text.offsetWidth; text.classList.add('swap');
+      setTimeout(() => { box.classList.add('leaving'); setTimeout(resolve, calm() ? 0 : 340); }, calm() ? 250 : 1250);
+    }),
   };
 }
+
+const firstName = (u) => String((u && (u.display_name || '')) || '').trim().split(/\s+/)[0].slice(0, 24);

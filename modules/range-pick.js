@@ -63,6 +63,19 @@ export function describeRange(start, end) {
   return { days, weeks, weekLabel, weekendDays, redDays, text: `${span} · ${parts.join(' · ')}` };
 }
 
+/**
+ * Rental days: every calendar day counted as is, then the days off taken away (Saturday, Sunday and public holidays - each day once, even when a
+ * holiday falls on a Saturday). With countHolidays the days off stay in. A range of 14 days with 4 days off is 10 rental days.
+ * @returns {{days:number, freeDays:number, rentDays:number}}
+ */
+export function rentalDays(start, end, { countHolidays = false } = {}) {
+  if (!start || !end || end < start) return { days: 0, freeDays: 0, rentDays: 0 };
+  const days = daysBetween(start, end) + 1;
+  let freeDays = 0;
+  for (let i = 0, d = start; i < days && i < 800; i++, d = addDays(d, 1)) if (isWeekend(d) || dayInfo(d).red) freeDays++;
+  return { days, freeDays, rentDays: countHolidays ? days : days - freeDays };
+}
+
 /** first and last calendar day (Stockholm) an event touches; an end at exactly midnight belongs to the day before */
 export function eventDaySpan(ev) {
   const a = isoToStockholm(ev.starts_at); const b = isoToStockholm(ev.ends_at);

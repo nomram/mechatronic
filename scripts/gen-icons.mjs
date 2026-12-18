@@ -1,4 +1,4 @@
-// Draws the app icon (a white "M" on the accent blue) as PNG files with no dependencies - a tiny anti-aliased rasteriser plus
+// Draws the app icon (the Maskinpark mark: a white "M" hose with an orange drop on a blue tile) as PNG files with no dependencies - a tiny anti-aliased rasteriser plus
 // a PNG encoder (zlib from Node). Run once; the PNGs are committed:   node scripts/gen-icons.mjs
 //   icons/icon-192.png, icons/icon-512.png        - "any" purpose (rounded square)
 //   icons/icon-maskable-512.png                   - full bleed, glyph inside the safe zone (Android adaptive icons)
@@ -31,16 +31,19 @@ const segDist = (px, py, ax, ay, bx, by) => {
   return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 };
 
-function render(size, { rounded, glyph }) {
+// The mark, in a 64-unit grid (the same numbers as logoMark() in js/ui.js): an "M" drawn as one pump hose, its right end dripping a drop of grout.
+const MARK = { strokes: [[18, 46, 18, 20], [18, 20, 32, 37], [32, 37, 46, 20], [46, 20, 46, 34]], width: 6.6, drop: [46, 46, 4.6] };
+const lerp = (a, b, t) => a + (b - a) * t;
+
+function render(size, { rounded, k }) {
   const buf = Buffer.alloc(size * size * 4);
-  const bg = [0x1a, 0x73, 0xe8]; const radius = rounded ? size * 0.22 : 0;
-  // the M as four strokes inside a glyph box (fractions of the size)
-  const g = glyph; const L = 0.5 - g / 2; const R = 0.5 + g / 2; const T = 0.5 - g / 2 * 1.05; const B = 0.5 + g / 2 * 1.05;
-  const pts = [[L, B, L, T], [L, T, 0.5, 0.5 + g * 0.12], [0.5, 0.5 + g * 0.12, R, T], [R, T, R, B]].map((s) => s.map((v) => v * size));
-  const stroke = size * 0.085;
+  const radius = rounded ? size * 0.28 : 0;
+  const to = (v) => (0.5 + (v - 32) / 64 * k) * size;               // grid unit -> pixel, k = how much of the tile the mark may use
+  const strokes = MARK.strokes.map((s) => s.map(to)); const sw = MARK.width / 64 * k * size;
+  const drop = [to(MARK.drop[0]), to(MARK.drop[1]), MARK.drop[2] / 64 * k * size];
+  const c0 = [0x4f, 0x93, 0xff]; const c1 = [0x17, 0x47, 0xb8]; const orange = [0xff, 0xa4, 0x3a];
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-    // 3x3 supersampling for smooth edges
-    let cov = 0; let ink = 0;
+    let cov = 0; let ink = 0; let dr = 0;
     for (let sy = 0; sy < 3; sy++) for (let sx = 0; sx < 3; sx++) {
       const px = x + (sx + 0.5) / 3; const py = y + (sy + 0.5) / 3;
       let inside = true;
@@ -48,18 +51,25 @@ function render(size, { rounded, glyph }) {
         const cx = Math.min(Math.max(px, radius), size - radius); const cy = Math.min(Math.max(py, radius), size - radius);
         inside = Math.hypot(px - cx, py - cy) <= radius;
       }
-      if (inside) { cov++; if (pts.some((s) => segDist(px, py, s[0], s[1], s[2], s[3]) <= stroke / 2)) ink++; }
+      if (!inside) continue;
+      cov++;
+      if (Math.hypot(px - drop[0], py - drop[1]) <= drop[2]) dr++;
+      else if (strokes.some((s) => segDist(px, py, s[0], s[1], s[2], s[3]) <= sw / 2)) ink++;
     }
-    const i = (y * size + x) * 4; const a = cov / 9; const f = cov ? ink / cov : 0;
-    buf[i] = Math.round(bg[0] * (1 - f) + 255 * f); buf[i + 1] = Math.round(bg[1] * (1 - f) + 255 * f); buf[i + 2] = Math.round(bg[2] * (1 - f) + 255 * f); buf[i + 3] = Math.round(a * 255);
+    const i = (y * size + x) * 4; const a = cov / 9;
+    const t = Math.min(1, Math.max(0, ((x + 0.5) + (y + 0.5)) / (2 * size)));
+    const bg = [0, 1, 2].map((n) => lerp(c0[n], c1[n], t));
+    const fi = cov ? ink / cov : 0; const fd = cov ? dr / cov : 0;
+    for (let n = 0; n < 3; n++) buf[i + n] = Math.round(bg[n] * (1 - fi - fd) + 255 * fi + orange[n] * fd);
+    buf[i + 3] = Math.round(a * 255);
   }
   return buf;
 }
 
 const files = [
-  ['icon-192.png', 192, { rounded: true, glyph: 0.46 }],
-  ['icon-512.png', 512, { rounded: true, glyph: 0.46 }],
-  ['icon-maskable-512.png', 512, { rounded: false, glyph: 0.34 }],
-  ['apple-touch-icon.png', 180, { rounded: false, glyph: 0.4 }],
+  ['icon-192.png', 192, { rounded: true, k: 0.78 }],
+  ['icon-512.png', 512, { rounded: true, k: 0.78 }],
+  ['icon-maskable-512.png', 512, { rounded: false, k: 0.56 }],
+  ['apple-touch-icon.png', 180, { rounded: false, k: 0.66 }],
 ];
 for (const [name, size, opt] of files) { fs.writeFileSync(path.join(out, name), png(size, render(size, opt))); console.log('wrote icons/' + name); }
