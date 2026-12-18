@@ -957,3 +957,21 @@ dialog > .incoming { position: sticky; top: 0; left: auto; transform: none; widt
 .ai-bar label { display: flex; align-items: center; gap: 4px; }
 .ai-bar span { color: var(--muted, #667); }
 .ai-bar select { min-height: 32px; padding: 2px 6px; font-size: 12px; max-width: 46vw; }
+
+/* ---- speed on phones -------------------------------------------------------------------------------------------------------------- */
+/* a blurred, see-through bar that scrolling content passes under is re-drawn every frame: on a phone that is the main reason for lag, so the bars are solid there */
+@media (max-width: 860px) {
+  .topbar { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--bg); }
+  .nav { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--bg); }
+  dialog::backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+a, button, [data-act], summary, label, select { touch-action: manipulation; }       /* no waiting for a possible double-tap before a tap counts */
+a, button { -webkit-tap-highlight-color: transparent; }
+/* a thin bar at the top while a page is loading (only shown when it takes more than a moment) */
+body::before { content: ""; position: fixed; z-index: 100; left: 0; top: 0; height: 2px; width: 100%; background: var(--primary); transform: scaleX(0); transform-origin: 0 50%; opacity: 0; pointer-events: none; }
+body.navigating::before { opacity: 1; animation: navbar 1.6s cubic-bezier(.2, .6, .2, 1) forwards; }
+@keyframes navbar { to { transform: scaleX(.92); } }
+body.navigating #page { opacity: .72; transition: opacity .15s; }
+/* the pieces of a long page that are far off screen are not laid out or painted until they come close (long lists, many cards) */
+.list > *, .card.row-card { content-visibility: auto; contain-intrinsic-size: auto 56px; }
+@media (prefers-reduced-motion: reduce) { body.navigating::before { animation: none; transform: scaleX(.6); } }

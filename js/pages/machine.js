@@ -55,13 +55,15 @@ export async function render(ctx) {
 // ---------------------------------------------------------------------------------------------------------------------
 async function overview(ctx, m) {
   const { api } = ctx;
-  const users = ctx.isAdmin ? await api.users.list().catch(() => []) : [];
   const url = labelUrl(m.public_token);          // what customers get: the random token, never the number
   const f = (k) => m[k] || '';
-  const gallery = await galleryPanel(ctx, m);
-  const docs = await api.documents.list(m.model_code).catch(() => []);       // spare parts list, circuits ... of this model
-  // for mechanics only (the public QR page never loads these): notes from the running inspection and parts waiting to be ordered for this machine
-  const [notes, wanted, running] = await Promise.all([api.inspections.notes().then((l) => l.filter((n) => n.machine_id === m.id)).catch(() => []),
+  // everything this page shows is asked at the same time (it used to be six waits in a row); the model's spare parts list, circuits ... are `docs`.
+  // For mechanics only (the public QR page never loads these): notes from the running inspection and parts waiting to be ordered for this machine
+  const [users, gallery, docs, notes, wanted, running] = await Promise.all([
+    ctx.isAdmin ? api.users.list().catch(() => []) : [],
+    galleryPanel(ctx, m),
+    api.documents.list(m.model_code).catch(() => []),
+    api.inspections.notes().then((l) => l.filter((n) => n.machine_id === m.id)).catch(() => []),
     api.parts.list({ status: ['requested', 'ordered'] }).then((l) => l.filter((p) => p.machine_id === m.id)).catch(() => []),
     api.inspections.board().then((l) => l.filter((i) => i.machine_id === m.id && isLive(i))).catch(() => [])]);
   const inspUrl = (id) => `#/m/${encodeURIComponent(m.number)}/besiktning/${id}`;
@@ -310,7 +312,8 @@ async function inspectionTab(ctx, m) {
 async function inspectionList(ctx, m) {
   const { api } = ctx;
   const [list, templates] = await Promise.all([api.inspections.list(m.id), api.inspections.templates()]);
-  const withProg = await Promise.all(list.map(async (i) => { const { items } = await api.inspections.get(i.id); return { i, p: progress(items), f: countResults(items).fault }; }));
+  const itemsBy = await api.inspections.itemsFor(list.map((i) => i.id));                // ONE question for all of them (it used to be two per inspection)
+  const withProg = list.map((i) => { const items = itemsBy[i.id] || []; return { i, p: progress(items), f: countResults(items).fault }; });
   return {
     html: html`<div class="stack">
       <div class="row wrap"><div class="grow muted">Checklistor för maskinen. Varje punkt signeras med ditt namn och är låst 24 timmar efter signeringen. Besiktningen kan pausas och återupptas.</div>

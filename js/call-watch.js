@@ -7,7 +7,7 @@ import * as logger from './logger.js';
 
 let ctx = null;                          // { api, getUser, open(incoming) }
 let on = false, loaded = false, loadedFor = null;
-let lastPing = 0, polling = false;
+let lastPing = 0, polling = false, lastPoll = 0;
 const declined = new Set();
 let shownId = null;
 
@@ -30,6 +30,7 @@ export function initCallWatch(c) {
   ctx = c;
   setInterval(tick, 5000);
   window.addEventListener('mp:duty-changed', paintDuty);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') tick(); });
   setTimeout(tick, 300);
 }
 
@@ -40,6 +41,9 @@ function paintDuty() {
 
 async function tick() {
   if (!ctx || polling) return;
+  // a hidden tab (phone locked, other app in front) asks only every 30 s: less battery, less load on the server when several people are on duty
+  if (document.visibilityState === 'hidden' && Date.now() - lastPoll < 30000) return;
+  lastPoll = Date.now();
   const u = ctx.getUser();
   if (!isStaff(u)) { if (loadedFor) { loadedFor = null; loaded = false; on = false; hideBanner(); } return; }
   polling = true;

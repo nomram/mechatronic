@@ -54,7 +54,13 @@ function reloadOnceIfStale(e, looksStale) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-async function route() {
+// While a page loads (its code, then its data) a thin bar runs at the top, but only if it takes longer than a moment - fast pages never flash it.
+let loadingCount = 0, loadingTimer = null;
+function loadingStart() { if (++loadingCount === 1) { clearTimeout(loadingTimer); loadingTimer = setTimeout(() => document.body.classList.add('navigating'), 150); } }
+function loadingEnd() { if (--loadingCount <= 0) { loadingCount = 0; clearTimeout(loadingTimer); document.body.classList.remove('navigating'); } }
+async function route() { loadingStart(); try { await routeInner(); } finally { loadingEnd(); } }
+
+async function routeInner() {
   const token = ++navToken;
   // a dialog never outlives the page it was opened from
   closeAllDialogs();
@@ -106,10 +112,24 @@ async function route() {
   const moved = location.hash !== shownHash;
   shownHash = location.hash;
   const body = out && out.html !== undefined ? out.html : out;
-  if (shell === 'bare') app.innerHTML = asHtml(body);
-  else app.innerHTML = shellHtml(shell, asHtml(body), first, !!ctx.wide);
-  const root = shell === 'bare' ? app : $('#page', app);
-  if (shell !== 'bare') wireShell();
+  // Between two pages of the staff app only the page itself is replaced: the top bar, the menu, the search box and their listeners stay (the
+  // phone no longer rebuilds and re-wires the whole screen on every tap). Anything else (login, the public pages, another user) builds it all.
+  const shellKey = shell === 'staff' ? `${user && user.id}|${user && user.role}|${api.mode}` : '';
+  const keep = shell === 'staff' && shownShell === shellKey && !!app.querySelector('.topbar') && !!app.querySelector('.nav') && !!document.getElementById('page') && !sessionStorage.getItem('mp_welcome');
+  let root;
+  if (keep) {
+    // a NEW #page element (one node, cheap): the pages hang their click handlers on it, and the old element takes all of those with it
+    const old = document.getElementById('page'); root = document.createElement('div'); root.id = 'page';
+    root.innerHTML = asHtml(body); old.replaceWith(root);
+    const links = [...app.querySelectorAll('.nav > a')];
+    links.forEach((a, i) => { const on = i < NAV.length ? NAV[i][3](first) : (a.getAttribute('href') === '#/admin' && first === 'admin'); a.setAttribute('aria-current', on ? 'page' : 'false'); });
+  } else {
+    if (shell === 'bare') app.innerHTML = asHtml(body);
+    else app.innerHTML = shellHtml(shell, asHtml(body), first, !!ctx.wide);
+    root = shell === 'bare' ? app : $('#page', app);
+    if (shell !== 'bare') wireShell();
+  }
+  shownShell = shell === 'staff' ? shellKey : '';
   if (shell !== 'bare') arriveAnimation();
   if (shell !== 'bare') refreshMsgBadge();
   if (moved && shell !== 'bare' && root) root.classList.add('enter');
@@ -280,6 +300,7 @@ function arriveAnimation() {
 }
 
 let globalsWired = false;
+let shownShell = '';          // which kind of screen is on show (see route): '' = none / not reusable
 function wireGlobals() {
   if (globalsWired) return;
   globalsWired = true;

@@ -431,6 +431,7 @@ export function createLocalApi() {
     inspections: {
       async openAll() { needStaff(); return clone(db.inspections.filter((i) => i.status === 'open')); },
       async templates() { needStaff(); return clone(db.templates.filter((t) => !t.archived_at)); },
+      async itemsFor(ids) { needStaff(); return Object.fromEntries([...new Set(ids || [])].map((id) => [id, db.items.filter((x) => x.inspection_id === id).map((x) => ({ done: x.done, result: x.result }))])); },
       async saveTemplate(p) {
         needStaff();
         const items = (p.items || []).map((i) => cleanText(i, { max: 200 })).filter(Boolean).slice(0, 60);

@@ -2,8 +2,9 @@
 import { config } from '../config.js';
 import { createLocalApi } from './local.js';
 import { createSupabaseApi } from './supabase.js';
+import { withReadCache } from './cache.js';
 
 export function createApi() {
-  if (config.supabaseUrl && config.supabaseAnonKey && window.supabase) return createSupabaseApi(config);
+  if (config.supabaseUrl && config.supabaseAnonKey && window.supabase) return withReadCache(createSupabaseApi(config));          // the demo backend is local and instant: no cache there
   return createLocalApi();
 }

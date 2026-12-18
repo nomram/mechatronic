@@ -132,12 +132,13 @@ export function createSupabaseApi(cfg) {
       async list({ includeArchived = false } = {}) {
         let q = sb.from('machines').select('*, machine_models(name, manufacturer), workshops(name)').order('model_code').order('seq');
         if (!includeArchived) q = q.is('archived_at', null);
-        const rows = unwrap(await q);
-        // current and future bookings in ONE query, then the same availability rule as everywhere else
-        const evs = unwrap(await sb.from('calendar_events').select('machine_id, kind, starts_at, ends_at').is('cancelled_at', null).gt('ends_at', new Date().toISOString()));
+        // the machines, their current and future bookings and the running incoming inspections are asked TOGETHER (one network wait, not three), then the same availability rule as everywhere else
+        const [machinesR, evsR, checkR] = await Promise.all([q, sb.from('calendar_events').select('machine_id, kind, starts_at, ends_at').is('cancelled_at', null).gt('ends_at', new Date().toISOString()),
+          sb.from('inspections').select('machine_id').eq('kind', 'incoming').in('status', ['open', 'paused'])]);
+        const rows = unwrap(machinesR); const evs = unwrap(evsR);
         const by = new Map();
         for (const e of evs) { if (!by.has(e.machine_id)) by.set(e.machine_id, []); by.get(e.machine_id).push(e); }
-        const checking = new Set(unwrap(await sb.from('inspections').select('machine_id').eq('kind', 'incoming').in('status', ['open', 'paused'])).map((i) => i.machine_id));
+        const checking = new Set(unwrap(checkR).map((i) => i.machine_id));
         return rows.map((m) => ({ ...m, availability: toApiShape(availability(by.get(m.id) || [], new Date(), { inspecting: checking.has(m.id) })), model_name: m.machine_models?.name || m.model_code, workshop_name: m.workshops?.name || '' }));
       },
       async get(number) {
@@ -282,6 +283,14 @@ export function createSupabaseApi(cfg) {
         return unwrap(await sb.from('inspection_templates').insert({ name, items, kind: p.kind || 'other', created_by: s.session.user.id }).select().single());
       },
       async list(machineId) { return unwrap(await sb.from('inspections').select('*').eq('machine_id', machineId).order('created_at', { ascending: false })); },
+      // the signed/fault state of many inspections in ONE question: { [inspectionId]: [{ done, result }] }
+      async itemsFor(ids) {
+        const list = [...new Set((ids || []).filter(Boolean))].slice(0, 200); if (!list.length) return {};
+        const rows = unwrap(await sb.from('inspection_items').select('inspection_id, done, result').in('inspection_id', list).limit(10000));
+        const out = Object.fromEntries(list.map((id) => [id, []]));
+        for (const r of rows) out[r.inspection_id].push({ done: r.done, result: r.result });
+        return out;
+      },
       async get(id) {
         const i = unwrap(await sb.from('inspections').select('*').eq('id', id).maybeSingle());
         if (!i) return null;
