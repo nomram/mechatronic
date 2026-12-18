@@ -35,7 +35,9 @@ function seed() {
   const users = [
     { id: uid(), email: 'admin@demo.local', password: 'demo', display_name: 'Demo Admin', role: 'admin', active: true, created_at: iso(t) },
     { id: uid(), email: 'mekaniker@demo.local', password: 'demo', display_name: 'Demo Mekaniker', role: 'mechanic', active: true, created_at: iso(t) },
+    { id: uid(), email: 'mekaniker2@demo.local', password: 'demo', display_name: 'Kim Mekaniker', role: 'mechanic', active: true, created_at: iso(t) },
   ];
+  const chatId = uid();
   const models = SEED_MODELS.map((m) => ({ code: m.code, name: m.name, manufacturer: m.manufacturer, manual_url: '', manual_path: m.code === 'IC325' ? DEMO_MANUAL_PATH : null, manual_public: m.code === 'IC325', notes: '', created_at: iso(t) }));
   const tasks = SERVICE_TEMPLATES.flatMap((tpl) => tpl.tasks.map((x) => ({
     id: uid(), model_code: tpl.model, task: x.task, kind: x.kind, every_days: x.days, every_months: x.months,
@@ -61,6 +63,8 @@ function seed() {
     { id: 1, sender_id: users[0].id, recipient_id: null, machine_id: null, body: 'Välkommen till Maskinpark! Skriv här när något gäller en maskin, så ser alla det.', created_at: iso(t - 2 * day) },
     { id: 2, sender_id: users[1].id, recipient_id: users[0].id, machine_id: machines[0].id, body: 'Hej! IC325-1 är genomgången nu, hydrauloljan är fylld på.', created_at: iso(t - 3 * 3600000) },
     { id: 3, sender_id: users[0].id, recipient_id: users[1].id, machine_id: null, body: 'Tack! Då kan den hyras ut i morgon.', created_at: iso(t - 2 * 3600000) },
+    { id: 4, sender_id: users[1].id, recipient_id: users[2].id, machine_id: null, body: 'Kan du ta pumpen vid port 2 i morgon? 👍', created_at: iso(t - 90 * 60000) },
+    { id: 5, sender_id: users[2].id, recipient_id: null, chat_id: chatId, machine_id: null, body: 'Vem tar bilen till bygget på fredag?', created_at: iso(t - 60 * 60000) },
   ];
   const events = [ev(machines[0], 'rental', -3, 6.5, 'Hyra'), ev(machines[1], 'service', -1, 2, 'Service'), ev(machines[2], 'reserved', 10, 14, 'Bokad')];
   const products = [
@@ -69,7 +73,8 @@ function seed() {
     ['415.007', 'Ventilkula 38 mm', 'Valve ball 38 mm'], ['415.010', 'Ventilsäte', 'Valve seat'],
   ].map(([p, sv, en]) => ({ id: uid(), manufacturer: 'DEMO', part_number: p, btk: '', name_sv: sv, name_en: en, alt_numbers: '', comments: 'Demodata', link: '', archived_at: null }));
   return {
-    v: 2, manualKeys: { IC325: DEMO_MANUAL_KEY }, messages: msgs, cursors: [], users, workshops: [{ id: W, name: 'Verkstad 1', created_at: iso(t), archived_at: null }], models, machines, events, tasks, records: [], templates,
+    v: 2, manualKeys: { IC325: DEMO_MANUAL_KEY }, messages: msgs, cursors: [], chats: [{ id: chatId, name: 'Bygget', created_by: users[2].id, created_at: iso(t - 3600000) }],
+    members: users.map((u) => ({ chat_id: chatId, user_id: u.id })), reactions: [], msgImages: {}, users, workshops: [{ id: W, name: 'Verkstad 1', created_at: iso(t), archived_at: null }], models, machines, events, tasks, records: [], templates,
     inspections: [], items: [], parts: [], images: [], products, audit: [], attempts: [], subs: [],
     settings: { contact_name: 'Demokontakt', contact_phone: '070-000 00 00', contact_email: 'kontakt@example.com', allowed_countries: ['SE', 'NO', 'DK', 'FI'], hidden_manufacturers: ['nycander', 'mapei', 'brutus', 'weber', 'cementa', 'heidelberg', 'kraft tool', 'ecobeton'], sms_gateways: [], order_email: '', order_company: '', mechanics_see_location: true },
   };
@@ -77,7 +82,8 @@ function seed() {
 
 let db;
 const load = () => {
-  try { const raw = localStorage.getItem(KEY); if (raw) { const d = JSON.parse(raw); if (d && d.v === 2) { d.parts = d.parts || []; d.images = d.images || []; for (const m of d.machines) if (!m.public_token) m.public_token = newToken(); d.settings = { order_email: '', order_company: '', ...d.settings }; return d; } } } catch { /* corrupt or blocked: start fresh */ }
+  try { const raw = localStorage.getItem(KEY); if (raw) { const d = JSON.parse(raw); if (d && d.v === 2) { d.parts = d.parts || []; d.images = d.images || []; d.chats = d.chats || []; d.members = d.members || []; d.reactions = d.reactions || []; d.msgImages = d.msgImages || {};
+      if (!d.users.some((u) => u.email === 'mekaniker2@demo.local') && d.users.some((u) => u.email === 'mekaniker@demo.local')) d.users.push({ id: uid(), email: 'mekaniker2@demo.local', password: 'demo', display_name: 'Kim Mekaniker', role: 'mechanic', active: true, created_at: iso(Date.now()) }); for (const m of d.machines) if (!m.public_token) m.public_token = newToken(); d.settings = { order_email: '', order_company: '', ...d.settings }; return d; } } } catch { /* corrupt or blocked: start fresh */ }
   return seed();
 };
 let emergency = false;                                                  // opened from a backup file: nothing is ever stored
@@ -105,6 +111,19 @@ const liveProducts = () => db.products.filter((p) => !p.archived_at && !mfHidden
 const noLink = (p) => (me && me.role === 'admin' ? p : { ...p, link: '' });
 const seeLoc = () => !!me && (me.role === 'admin' || db.settings.mechanics_see_location !== false);   // shelf locations: administrators always, mechanics unless switched off
 const needAdmin = () => { if (!me || !me.active || me.role !== 'admin') throw new ApiError('forbidden', 'Det här kräver administratörsrättigheter.'); };
+const REACTIONS = ['👍', '❤️', '😂', '😊', '🎉', '🙏', '👏'];
+// can the signed-in person read this message (their own chats, the announcements, the groups they are in)? Never true for other people's chats.
+const canRead = (id) => { const m = (db.messages || []).find((x) => x.id === id); return !!m && !!me && (m.chat_id ? db.members.some((x) => x.chat_id === m.chat_id && x.user_id === me.id) : (m.sender_id === me.id || m.recipient_id === me.id || m.recipient_id === null)); };
+// pictures are kept for 90 days (the database does the same with purge_old_message_images()): the picture goes, the message and its text stay
+async function purgeMessageImages() {
+  let n = 0; const limit = Date.now() - 90 * day;
+  for (const [id, i] of Object.entries(db.msgImages || {})) {
+    if (i.removed_at || Date.parse(i.created_at) >= limit) continue;
+    i.photo = null; i.thumb = null; i.removed_at = new Date().toISOString(); n++;
+    const m = db.messages.find((x) => x.id === Number(id)); if (m) m.image_removed_at = i.removed_at;
+  }
+  if (n) { await audit('message.images_purged', 'messages', null, { count: n }); save(); }
+}
 const nameOf = (id) => { const u = db.users.find((x) => x.id === id); return id ? (u && u.display_name) || 'Mekaniker' : ''; };
 const pub = (u) => (u ? { id: u.id, email: u.email, display_name: u.display_name, role: u.role, active: u.active } : null);
 const eventsOf = (machineId) => db.events.filter((e) => e.machine_id === machineId && !e.cancelled_at);
@@ -679,21 +698,44 @@ export function createLocalApi(opts = {}) {
     },
 
     messages: {
-      // the demo version of the same thing: kept in this browser, one demo account at a time
+      // the demo version of the same thing: kept in this browser, one demo account at a time. The rules are the database's (schema.sql): see there.
       async people() { needStaff(); return clone(db.users.filter((u) => u.active && ['mechanic', 'admin'].includes(u.role)).map((u) => ({ id: u.id, name: u.display_name || (u.role === 'admin' ? 'Administratör' : 'Mekaniker'), role: u.role }))); },
-      async list() {
-        needStaff();
-        const messages = (db.messages || []).filter((m) => m.sender_id === me.id || m.recipient_id === me.id || m.recipient_id === null);
-        return clone({ messages, cursors: (db.cursors || []).filter((c) => c.user_id === me.id || c.thread === me.id) });
+      async list({ all = false } = {}) {
+        needStaff(); await purgeMessageImages();
+        const chatIds = new Set(db.members.filter((x) => x.user_id === me.id).map((x) => x.chat_id));
+        const mine = (m) => (m.chat_id ? chatIds.has(m.chat_id) : (m.sender_id === me.id || m.recipient_id === me.id || m.recipient_id === null));
+        const view = (m) => ({ id: m.id, sender_id: m.sender_id, recipient_id: m.recipient_id || null, chat_id: m.chat_id || null, machine_id: m.machine_id, body: m.body, created_at: m.created_at, image: !!m.image, image_removed_at: m.image_removed_at || null });
+        let messages = (db.messages || []).filter(mine).map(view);
+        let chats = db.chats.filter((c) => chatIds.has(c.id)); let members = db.members.filter((x) => chatIds.has(x.chat_id));
+        if (all) {
+          needAdmin();
+          const other = db.messages.filter((m) => !mine(m) && (m.chat_id || m.recipient_id)).slice(-500);
+          const foreignChats = db.chats.filter((c) => !chatIds.has(c.id));
+          messages = [...messages, ...other.map((m) => ({ ...view(m), foreign: true }))].sort((x, y) => x.id - y.id);
+          chats = [...chats, ...foreignChats]; members = [...members, ...db.members.filter((x) => !chatIds.has(x.chat_id))];
+          // reading other people's chats leaves a trace: one audit entry per ten minutes of reading
+          const recent = db.audit.some((a) => a.action === 'message.admin_overview' && a.actor === me.id && Date.now() - Date.parse(a.ts) < 600000);
+          if (!recent) await audit('message.admin_overview', 'messages', null, { messages: other.length, group_chats: foreignChats.length, up_to_message: other.reduce((n, m) => Math.max(n, m.id), 0) || null });
+        }
+        const visible = new Set(messages.filter((m) => !m.foreign).map((m) => m.id));
+        return clone({ messages, cursors: (db.cursors || []).filter((c) => c.user_id === me.id || c.thread === me.id), chats, members, reactions: db.reactions.filter((r) => visible.has(r.message_id)), all: !!all });
       },
-      async send(to, body, machineId) {
-        needStaff(); const b = String(body || '').trim();
-        if (b.length < 1 || b.length > 2000) throw new ApiError('invalid', 'Ett meddelande är 1 till 2000 tecken.');
-        if (!to && me.role !== 'admin') throw new ApiError('forbidden', 'Bara administratörer kan skriva till alla.');
-        if (to) { if (to === me.id) throw new ApiError('invalid', 'Du kan inte skriva till dig själv.'); if (!db.users.some((u) => u.id === to && u.active && ['mechanic', 'admin'].includes(u.role))) throw new ApiError('invalid', 'Den personen kan inte ta emot meddelanden.'); }
+      async send(to, body, machineId, opts = {}) {
+        needStaff(); const b = String(body || '').trim(); const pic = !!opts.photo;
+        if (b.length > 2000 || (b.length < 1 && !pic)) throw new ApiError('invalid', 'Ett meddelande är 1 till 2000 tecken.');
+        if (pic && (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(opts.photo) || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(opts.thumb || '') || opts.photo.length > 400000 || opts.thumb.length > 40000)) throw new ApiError('invalid', 'Bilden måste vara en liten JPEG.');
+        if (opts.chat) {
+          if (to) throw new ApiError('invalid', 'En gruppchatt har ingen enskild mottagare.');
+          if (!db.members.some((x) => x.chat_id === opts.chat && x.user_id === me.id)) throw new ApiError('forbidden', 'Du är inte med i den chatten.');
+        } else {
+          if (!to && me.role !== 'admin') throw new ApiError('forbidden', 'Bara administratörer kan skriva till alla.');
+          if (to) { if (to === me.id) throw new ApiError('invalid', 'Du kan inte skriva till dig själv.'); if (!db.users.some((u) => u.id === to && u.active && ['mechanic', 'admin'].includes(u.role))) throw new ApiError('invalid', 'Den personen kan inte ta emot meddelanden.'); }
+        }
         db.messages = db.messages || [];
         const id = db.messages.reduce((n, m) => Math.max(n, m.id), 0) + 1;
-        db.messages.push({ id, sender_id: me.id, recipient_id: to || null, machine_id: machineId || null, body: b, created_at: new Date().toISOString() });
+        db.messages.push({ id, sender_id: me.id, recipient_id: to || null, chat_id: opts.chat || null, machine_id: machineId || null, body: b, image: pic, image_removed_at: null, created_at: new Date().toISOString() });
+        if (pic) db.msgImages[id] = { photo: opts.photo, thumb: opts.thumb, created_at: new Date().toISOString(), removed_at: null };
+        await audit('message.send', 'messages', String(id), { everyone: !to && !opts.chat, group: !!opts.chat, machine: !!machineId, image: pic });
         save(); return id;
       },
       async markRead(thread, upto) {
@@ -704,8 +746,36 @@ export function createLocalApi(opts = {}) {
       },
       async unread() {
         needStaff();
-        return (db.messages || []).filter((m) => m.sender_id !== me.id && (m.recipient_id === null || m.recipient_id === me.id)
-          && m.id > ((db.cursors || []).find((c) => c.user_id === me.id && c.thread === (m.recipient_id === null ? 'all' : m.sender_id)) || { read_upto: 0 }).read_upto).length;
+        const chatIds = new Set(db.members.filter((x) => x.user_id === me.id).map((x) => x.chat_id));
+        return (db.messages || []).filter((m) => m.sender_id !== me.id && (m.chat_id ? chatIds.has(m.chat_id) : (m.recipient_id === null || m.recipient_id === me.id))
+          && m.id > ((db.cursors || []).find((c) => c.user_id === me.id && c.thread === (m.chat_id || (m.recipient_id === null ? 'all' : m.sender_id))) || { read_upto: 0 }).read_upto).length;
+      },
+      async createChat(name, memberIds) {
+        needStaff(); const nm = String(name || '').trim();
+        if (nm.length > 40) throw new ApiError('invalid', 'Gruppens namn får vara högst 40 tecken.');
+        const ids = [...new Set((memberIds || []).filter((x) => x && x !== me.id))];
+        if (ids.length < 2 || ids.length > 19) throw new ApiError('invalid', 'En grupp är du och 2 till 19 andra.');
+        if (ids.some((id) => !db.users.some((u) => u.id === id && u.active && ['mechanic', 'admin'].includes(u.role)))) throw new ApiError('invalid', 'Den personen kan inte ta emot meddelanden.');
+        const chat = { id: uid(), name: nm || null, created_by: me.id, created_at: new Date().toISOString() };
+        db.chats.push(chat); for (const u of [...ids, me.id]) db.members.push({ chat_id: chat.id, user_id: u });
+        await audit('chat.create', 'chats', chat.id, { members: ids.length + 1, named: !!nm }); save(); return chat.id;
+      },
+      async react(messageId, emoji) {
+        needStaff(); const e = String(emoji || '').replace(/\uFE0F/g, '');
+        const m = db.messages.find((x) => x.id === messageId);
+        const may = m && (m.chat_id ? db.members.some((x) => x.chat_id === m.chat_id && x.user_id === me.id) : (m.sender_id === me.id || m.recipient_id === me.id || m.recipient_id === null));
+        if (!may) throw new ApiError('forbidden', 'Du har inte behörighet till det här.');
+        if (!REACTIONS.some((r) => r.replace(/\uFE0F/g, '') === e)) throw new ApiError('invalid', 'Den reaktionen finns inte.');
+        const i = db.reactions.findIndex((r) => r.message_id === messageId && r.user_id === me.id && r.emoji === e);
+        if (i >= 0) { db.reactions.splice(i, 1); save(); return false; }
+        db.reactions.push({ message_id: messageId, user_id: me.id, emoji: e, created_at: new Date().toISOString() }); save(); return true;
+      },
+      async thumbs(ids) { needStaff(); return clone(ids.filter((id) => db.msgImages[id] && canRead(id)).map((id) => ({ message_id: id, thumb: db.msgImages[id].thumb, removed_at: db.msgImages[id].removed_at }))); },
+      async photo(id) { needStaff(); const i = db.msgImages[id]; return i && canRead(id) ? clone({ message_id: id, photo: i.photo, removed_at: i.removed_at }) : null; },
+      async adminPhoto(id) {
+        needAdmin(); const i = db.msgImages[id]; if (!i) return null;
+        if (!canRead(id)) await audit('message.admin_image', 'messages', String(id), {});
+        return clone({ photo: i.photo, thumb: i.thumb, removed_at: i.removed_at });
       },
     },
 

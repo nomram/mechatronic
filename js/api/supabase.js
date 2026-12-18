@@ -432,18 +432,40 @@ export function createSupabaseApi(cfg) {
     },
 
     messages: {
-      // staff only. Conversations are between two people, or 'all' (announcements by administrators); see schema.sql
+      // staff only. Conversations: 'all' (announcements by administrators), one person, or a group chat; see schema.sql.
+      // list({ all: true }) is the administrators' overview ("Visa alla chattar"): it adds the chats they are NOT in, read only, marked foreign: true.
+      // That goes through admin_all_chats(), which writes every use to the tamper-evident audit log - there is no way to read those chats without it.
       async people() { return unwrap(await sb.rpc('message_directory')) || []; },
-      async list() {
-        const [m, c] = await Promise.all([
-          sb.from('messages').select('id, sender_id, recipient_id, machine_id, body, created_at').order('id', { ascending: false }).limit(500),
+      async list({ all = false } = {}) {
+        const [m, c, ch, mem, rx] = await Promise.all([
+          sb.from('messages').select('id, sender_id, recipient_id, chat_id, machine_id, body, created_at, image, image_removed_at').order('id', { ascending: false }).limit(500),
           sb.from('message_cursors').select('user_id, thread, read_upto'),
+          sb.from('chats').select('id, name, created_at'),
+          sb.from('chat_members').select('chat_id, user_id'),
+          sb.from('message_reactions').select('message_id, user_id, emoji').order('message_id', { ascending: false }).limit(4000),
         ]);
-        return { messages: unwrap(m).reverse(), cursors: unwrap(c) };
+        let messages = unwrap(m).reverse(); let chats = unwrap(ch); let members = unwrap(mem);
+        if (all) {
+          const x = unwrap(await sb.rpc('admin_all_chats')) || {};
+          messages = [...messages, ...(x.messages || []).map((y) => ({ ...y, foreign: true }))].sort((p, q) => p.id - q.id);
+          chats = [...chats, ...(x.chats || [])]; members = [...members, ...(x.members || [])];
+        }
+        return { messages, cursors: unwrap(c), chats, members, reactions: unwrap(rx), all: !!all };
       },
-      async send(to, body, machineId) { const r = unwrap(await sb.rpc('send_message', { p_to: to || null, p_body: String(body || ''), p_machine: machineId || null })); return r; },
+      /** opts: { chat: group chat id, photo, thumb: small JPEG data addresses } */
+      async send(to, body, machineId, opts = {}) {
+        return unwrap(await sb.rpc('send_message', { p_to: to || null, p_body: String(body || ''), p_machine: machineId || null, p_chat: opts.chat || null, p_photo: opts.photo || null, p_thumb: opts.thumb || null }));
+      },
       async markRead(thread, upto) { unwrap(await sb.rpc('mark_thread_read', { p_thread: thread, p_upto: upto })); },
       async unread() { return Number(unwrap(await sb.rpc('unread_messages'))) || 0; },
+      async createChat(name, memberIds) { return unwrap(await sb.rpc('create_chat', { p_name: String(name || ''), p_members: memberIds })); },
+      /** on/off; true = the reaction is now there */
+      async react(messageId, emoji) { return unwrap(await sb.rpc('toggle_reaction', { p_message: messageId, p_emoji: emoji })) === true; },
+      /** the small copies of the pictures of these messages: [{message_id, thumb, removed_at}] */
+      async thumbs(ids) { if (!ids.length) return []; return unwrap(await sb.from('message_images').select('message_id, thumb, removed_at').in('message_id', ids)) || []; },
+      async photo(id) { return unwrap(await sb.from('message_images').select('message_id, photo, removed_at').eq('message_id', id).maybeSingle()); },
+      /** a picture from a chat the administrator is not in: every opening is written to the audit log */
+      async adminPhoto(id) { return unwrap(await sb.rpc('admin_message_image', { p_message: id })); },
     },
 
     calls: {

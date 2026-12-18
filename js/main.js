@@ -85,6 +85,7 @@ async function routeInner() {
     } else if (first === '' && !isStaff()) { sessionStorage.removeItem('mp_return'); page = await import('./pages/public.js'); ctx.view = 'landing'; shell = 'public'; }
     else if (first === '' && isStaff()) { page = await import('./pages/dashboard.js'); }
     else if (first === 'manual' && parts[1]) { page = await import('./pages/manual.js'); shell = isStaff() ? 'staff' : 'public'; }
+    else if (first === 'villkor') { page = await import('./pages/terms.js'); shell = isStaff() ? 'staff' : 'public'; }
     else if (first === 'msg') { page = await import('./pages/public.js'); ctx.view = 'msg'; shell = 'public'; }
     else if (STAFF_ROUTES.has(first)) {
       if (!isStaff()) { sessionStorage.setItem('mp_return', location.hash); return go('#/login'); }
@@ -174,7 +175,7 @@ function topbar() {
 
 function shellHtml(shell, body, first, wide) {
   if (shell === 'public') {
-    return `${asHtml(topbar())}<div id="offline" class="offline hidden" role="status">Du är offline - det går inte att spara just nu.</div>${asHtml(demoBanner())}<main class="public-main${wide ? ' wide' : ''}" id="page">${body}</main>`;
+    return `${asHtml(topbar())}<div id="offline" class="offline hidden" role="status">Du är offline - det går inte att spara just nu.</div>${asHtml(demoBanner())}<main class="public-main${wide ? ' wide' : ''}" id="page">${body}<footer class="site-foot"><a href="#/villkor">Villkor och personuppgifter</a></footer></main>`;
   }
   const items = NAV.map(([href, label, ic, on, cls]) => html`<a class="${cls || ''}" href="${href || '#/'}" aria-current="${on(first) ? 'page' : 'false'}">${icon(ic)}<span>${label}</span></a>`);
   const adminLink = isAdmin() ? html`<div class="sep"></div><a href="#/admin" aria-current="${first === 'admin' ? 'page' : 'false'}">${icon('people')}<span>Admin</span></a>` : '';
@@ -205,6 +206,7 @@ async function showUserMenu() {
       <div class="stack" style="gap:8px">
         <div class="row wrap" style="gap:10px"><span class="muted">${icon('theme', 18)} Tema</span><div class="seg" role="group" aria-label="Tema">${[['system', 'Systemet'], ['light', 'Ljust'], ['dark', 'Mörkt']].map(([k, l]) => html`<button type="button" data-act="themeset" data-k="${k}" aria-pressed="${getTheme() === k}">${l}</button>`)}</div></div>
         <a class="btn block" href="#/anteckningar" data-act="notes">${icon('note', 18)} Mina anteckningar</a>
+        <a class="btn block" href="#/villkor" data-act="terms">${icon('shield', 18)} Villkor och personuppgifter</a>
         <button class="btn block" data-act="size">${icon('edit', 18)} Stor text: ${getSize() === 'large' ? 'på' : 'av'}</button>
         <button class="btn block" data-act="tour">${icon('book', 18)} Visa guiden</button>
         <button class="btn block" data-act="myphone">${icon('phone', 18)} Notiser och mobilnummer</button>
@@ -218,6 +220,7 @@ async function showUserMenu() {
       log: (el, e, c) => { c.close(); showLog(); },
       logpage: (el, e, c) => { c.close(); go('#/loggar'); },
       notes: (el, e, c) => { c.close(); go('#/anteckningar'); },
+      terms: (el, e, c) => { c.close(); go('#/villkor'); },
       size: (el) => { const v = toggleSize(); el.innerHTML = asHtml(html`${icon('edit', 18)} Stor text: ${v === 'large' ? 'på' : 'av'}`); },
       tour: (el, e, c) => { c.close(); openTour(); },
       myphone: (el, e, c) => { c.close(); myPhone(); },

@@ -7,7 +7,7 @@ export const BACKUP_TABLES = [
   { name: 'machines', core: true }, { name: 'calendar_events', core: true }, { name: 'service_tasks', core: true }, { name: 'service_records', core: true },
   { name: 'inspection_templates', core: true }, { name: 'inspections', core: true }, { name: 'inspection_items', core: true }, { name: 'parts_requests', core: true },
   { name: 'products', core: true }, { name: 'product_kits', core: false }, { name: 'product_kit_items', core: false }, { name: 'product_images', core: false },
-  { name: 'settings', core: true }, { name: 'subscriptions', core: false }, { name: 'machine_images', core: true }, { name: 'messages', core: false },
+  { name: 'settings', core: true }, { name: 'subscriptions', core: false }, { name: 'machine_images', core: true }, { name: 'chats', core: false }, { name: 'chat_members', core: false }, { name: 'messages', core: false }, { name: 'message_images', core: false }, { name: 'message_reactions', core: false },
   { name: 'staff_phones', core: false }, { name: 'notify_prefs', core: false }, { name: 'audit_log', core: true },
 ];
 export const TABLE_NAMES = BACKUP_TABLES.map((t) => t.name);

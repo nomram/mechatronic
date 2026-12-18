@@ -46,7 +46,7 @@ test('icon-only buttons have an accessible name', () => {
 test('links point at routes that exist', () => {
   const main = read('js/main.js');
   const routes = new Set([...main.matchAll(/'([a-z]+)':\s*['"`]/g)].map((m) => m[1]));
-  const firstSegments = new Set(['', 'login', 'nodlage', 'm', 'q', 'maskiner', 'kalender', 'katalog', 'skanna', 'assistent', 'loggar', 'admin', 'manual', 'anteckningar', 'meddelanden']);
+  const firstSegments = new Set(['', 'login', 'nodlage', 'm', 'q', 'maskiner', 'kalender', 'katalog', 'skanna', 'assistent', 'loggar', 'admin', 'manual', 'anteckningar', 'meddelanden', 'villkor']);
   const bad = [];
   for (const f of uiFiles) for (const m of read(f).matchAll(/href="#\/([a-z]*)/g)) if (!firstSegments.has(m[1]) && !routes.has(m[1])) bad.push(`${f}: #/${m[1]}`);
   assert.deepEqual(bad, []);
@@ -283,7 +283,7 @@ test('bookings: visible edit and remove, drag in the picker, holiday switches th
 test('messages: page, badge in the header, API in both backends, offline shell, live SQL file', () => {
   const m = read('js/main.js'); const p = read('js/pages/messages.js'); const sw = read('sw.js');
   assert.match(m, /meddelanden: 'messages'/); assert.match(m, /id="msgbadge"/); assert.match(m, /mp:messages-changed/);
-  for (const f of ['js/api/supabase.js', 'js/api/local.js']) { const a = read(f); for (const fn of ['people', 'list', 'send', 'markRead', 'unread']) assert.match(a, new RegExp(`async ${fn}[(]`), `${f} ${fn}`); }
+  for (const f of ['js/api/supabase.js', 'js/api/local.js']) { const a = read(f); for (const fn of ['people', 'list', 'send', 'markRead', 'unread', 'createChat', 'react', 'thumbs', 'photo', 'adminPhoto']) assert.match(a, new RegExp(`async ${fn}[(]`), `${f} ${fn}`); }
   assert.match(sw, /js\/pages\/messages\.js/); assert.match(sw, /modules\/messages-view\.js/);
   assert.match(p, /clearInterval\(timer\)/); assert.match(p, /visibilitychange/);                    // the polling stops when the page is left, and pauses while hidden
   assert.ok(fs.existsSync(path.join(root, 'supabase/live-messages.sql')));
@@ -296,4 +296,88 @@ test('no empty screen while the app loads: a "Laddar Maskinpark" splash from the
   assert.match(login, /box\.classList\.add\('leaving'\); showSplash\(\)/);          // the splash is up as the box leaves, before the next page is fetched
   assert.match(login, /if \(splash\) splash\.remove\(\)/);                          // and goes away if the app never arrives
   assert.match(read('css/app.css'), /\.boot-splash \{[^}]*position: fixed/);
+});
+
+// --- messages v2 in the demo backend: names, group chats, pictures (removed after 90 days), reactions, the administrators' overview ------------------
+const loginAs = async (api, email) => { await api.auth.logout(); await api.auth.login({ email, password: 'demo', remember: false }); };
+const MJPG = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD';
+
+test('demo messages: a group chat, a picture, reactions - only members can read, write or react', async () => {
+  const api = await loggedIn('admin');
+  const people = await api.messages.people();
+  const idOf = (n) => people.find((p) => p.name === n).id;
+  const [mech, kim] = [idOf('Demo Mekaniker'), idOf('Kim Mekaniker')];
+  await assert.rejects(() => api.messages.createChat('Två', [mech]), /2 till 19/);
+  const chat = await api.messages.createChat('  Bygget 2  ', [mech, kim]);
+  const mid = await api.messages.send(null, '', null, { chat, photo: MJPG, thumb: MJPG });                   // a picture alone is fine
+  await assert.rejects(() => api.messages.send(null, '', null, { chat }), /1 till 2000/);                      // no text and no picture is not
+  await assert.rejects(() => api.messages.send(null, 'x', null, { chat, photo: 'data:image/png;base64,AAAA', thumb: MJPG }), /JPEG/);
+  const l = await api.messages.list();
+  assert.ok(l.chats.some((c) => c.id === chat && c.name === 'Bygget 2')); assert.equal(l.members.filter((m) => m.chat_id === chat).length, 3);
+  assert.ok(l.messages.find((m) => m.id === mid).image);
+  assert.equal(await api.messages.react(mid, '👍'), true); assert.equal(await api.messages.react(mid, '❤️'), true);
+  assert.equal((await api.messages.list()).reactions.length, 2);
+  assert.equal(await api.messages.react(mid, '👍'), false, 'a second tap takes it away');
+  await assert.rejects(() => api.messages.react(mid, '💩'), /reaktionen/);
+  await loginAs(api, 'mekaniker@demo.local');
+  assert.equal((await api.messages.list()).messages.some((m) => m.id === mid), true);
+  assert.equal((await api.messages.thumbs([mid]))[0].thumb, MJPG);
+  await assert.rejects(() => api.messages.list({ all: true }), /administratör/);                                 // not for mechanics
+  await assert.rejects(() => api.messages.adminPhoto(mid), /administratör/);
+  // somebody who is not in the chat reads nothing of it
+  await loginAs(api, 'admin@demo.local');
+  await api.users.invite({ email: 'ny@demo.local', display_name: 'Ny Person', role: 'mechanic' });
+  const outsider = (await api.users.list()).find((u) => u.email === 'ny@demo.local');
+  assert.ok(outsider);
+  await loginAs(api, 'ny@demo.local');
+  const seen = await api.messages.list();
+  assert.ok(!seen.messages.some((m) => m.id === mid || m.chat_id === chat), 'a non-member sees nothing of the group'); assert.ok(!seen.chats.some((c) => c.id === chat));
+  await assert.rejects(() => api.messages.send(null, 'hej', null, { chat }), /inte med/);
+  await assert.rejects(() => api.messages.react(mid, '👍'), /behörighet/);
+  assert.deepEqual(await api.messages.thumbs([mid]), [], 'nor of its pictures'); assert.equal(await api.messages.photo(mid), null);
+});
+
+test('demo messages: the administrators\' overview is read only and leaves a trace in the audit log; nobody else gets it', async () => {
+  const api = await loggedIn('admin');
+  const plain = await api.messages.list();
+  assert.ok(!plain.messages.some((m) => m.body.includes('port 2')), 'by default an administrator sees only their own chats');
+  const all = await api.messages.list({ all: true });
+  const foreign = all.messages.filter((m) => m.foreign);
+  assert.ok(foreign.some((m) => m.body.includes('port 2')), 'the colleagues\' private chat shows up in the overview');
+  const entries = (await api.audit.list(50)).filter((a) => a.action === 'message.admin_overview');
+  assert.equal(entries.length, 1); assert.ok(entries[0].details.messages >= 1); assert.ok(!JSON.stringify(entries[0].details).includes('port 2'), 'never the text');
+  await api.messages.list({ all: true });
+  assert.equal((await api.audit.list(50)).filter((a) => a.action === 'message.admin_overview').length, 1, 'once per ten minutes of reading');
+  await assert.rejects(() => api.messages.react(foreign[0].id, '👍'), /behörighet/);                              // read only
+  await assert.rejects(() => api.messages.thumbs([foreign[0].id]).then((r) => { if (r.length) throw new Error('visible'); throw new Error('nothing to see'); }), /nothing to see/);
+});
+
+test('demo messages: pictures are removed after 90 days, the message text stays and says the picture is gone', async () => {
+  const api = await loggedIn('admin');
+  const people = await api.messages.people(); const mech = people.find((p) => p.name === 'Demo Mekaniker').id;
+  const id = await api.messages.send(mech, 'Se här', null, { photo: MJPG, thumb: MJPG });
+  const fresh = await api.messages.send(mech, 'Ny bild', null, { photo: MJPG, thumb: MJPG });
+  const raw = JSON.parse(store.get('mp_local_v1')); raw.msgImages[id].created_at = new Date(Date.now() - 91 * 86400000).toISOString(); store.set('mp_local_v1', JSON.stringify(raw));
+  const api2 = createLocalApi(); await api2.auth.init(); await loginAs(api2, 'admin@demo.local');
+  const l = await api2.messages.list();
+  const old = l.messages.find((m) => m.id === id);
+  assert.equal(old.body, 'Se här'); assert.equal(old.image, true); assert.ok(old.image_removed_at, 'marked as removed');
+  assert.equal(await api2.messages.photo(id).then((r) => r.photo), null);
+  assert.ok((await api2.messages.photo(fresh)).photo, 'a young picture stays');
+  assert.equal((await api2.audit.list(100)).filter((a) => a.action === 'message.images_purged').length, 1);
+});
+
+test('messages v2: the terms page, the contact address that is not in the source, the basket icon, new tables in the backup', () => {
+  const terms = read('js/pages/terms.js'); const main = read('js/main.js');
+  assert.match(main, /first === 'villkor'/); assert.match(read('js/pages/login.js'), /href="#\/villkor"/); assert.match(read('js/pages/messages.js'), /href="#\/villkor"/);
+  assert.match(terms, /johnny \[snabel-a\] betongakuten/); assert.match(terms, /String\.fromCharCode\(64\)/); assert.match(terms, /mailto:/);
+  for (const f of ['js/pages/terms.js', 'js/main.js', 'index.html', 'js/pages/messages.js', 'js/pages/public.js', 'README.md', 'js/config.js']) if (fs.existsSync(path.join(root, f))) assert.doesNotMatch(read(f), /johnny@betongakuten|johnny\s*@\s*betongakuten/i, `${f} must not hold the address in one piece`);
+  assert.match(terms, /GDPR/); assert.match(terms, /granskningslogg/i); assert.match(terms, /Administratörer kan läsa alla chattar/);
+  for (const f of uiFiles) assert.doesNotMatch(read(f), /icon\('cart'/, `${f}: ordering uses the basket icon`);
+  assert.match(read('js/ui.js'), /^\s+basket:/m); assert.match(read('js/pages/catalog.js'), /icon\('basket', 18\)\} Lägg i korg/);
+  const bt = read('modules/backup-tables.js');
+  for (const t of ['chats', 'chat_members', 'message_images', 'message_reactions']) { assert.match(bt, new RegExp(`name: '${t}'`)); assert.match(read('supabase/live-backup.sql'), new RegExp(`'${t}'`)); assert.match(read('supabase/schema.sql'), new RegExp(`'${t}', `)); }
+  const live = read('supabase/live-messages.sql'); const all = read('supabase/live-all.sql');
+  for (const needle of ['create table if not exists public.chats', 'create or replace function public.admin_all_chats', 'purge_old_message_images', 'message.admin_overview']) { assert.ok(live.includes(needle), needle); assert.ok(all.includes(needle), 'live-all ' + needle); }
+  assert.match(read('supabase/schema.sql'), /begin perform public\.purge_old_message_images\(\)/);                // the keep-alive does the clean-up
 });

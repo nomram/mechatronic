@@ -75,7 +75,7 @@ async function overview(ctx, m) {
         <button class="btn primary big" data-act="incoming">${icon('checklist', 20)} Maskin inkommen - starta besiktning</button>
         ${m.model && (m.model.manual_path || m.model.manual_url) ? html`<a class="btn big" href="${m.model.manual_path ? '#/manual/' + encodeURIComponent(m.model_code) : m.model.manual_url}" ${m.model.manual_path ? '' : html`target="_blank" rel="noopener noreferrer"`}>${icon('book', 20)} Manual</a>` : ''}
         ${docs.map((d) => html`<a class="btn big" href="#/manual/${encodeURIComponent(d.code)}">${icon('book', 20)} ${d.title}</a>`)}
-        <button class="btn big" data-act="rent">${icon('cart', 20)} Hyr ut</button>
+        <button class="btn big" data-act="rent">${icon('basket', 20)} Hyr ut</button>
         <button class="btn big" data-act="svc">${icon('wrench', 20)} Service</button>
         <button class="btn big" data-act="book">${icon('calendar', 20)} Boka</button>
         <button class="btn big" data-act="share">${icon('share', 20)} Dela</button>
@@ -84,7 +84,7 @@ async function overview(ctx, m) {
       ${running.length || notes.length || wanted.length ? html`<section class="panel"><div class="panel-head">${icon('wrench', 20)}<h2>Pågående arbete</h2><span class="grow"></span><span class="muted small">Syns bara för mekaniker</span></div>
         ${running.map((i) => html`<a class="item" href="${inspUrl(i.id)}">${icon('checklist', 20)}<span class="grow"><span class="title">${i.name}</span> <span class="badge ${i.status === 'paused' ? 'service' : ''}">${INSP_STATUS[i.status]}</span>${i.faults ? html` <span class="badge danger">${i.faults} fel</span>` : ''}<br><span class="muted small">Mottagen ${fmtDateTime(i.created_at)}${i.started_by_name ? ' av ' + i.started_by_name : ''} · ${i.done}/${i.total} signerade</span></span>${icon('next', 16)}</a>`)}
         ${notes.map((n) => html`<a class="item top" href="${inspUrl(n.inspection_id)}">${icon(n.fault ? 'warn' : 'note', 20)}<span class="grow"><div class="title">${n.fault ? html`<span class="badge danger">Fel</span> ` : ''}${n.note}</div><div class="muted small">${n.label}</div><div class="muted small">${n.by_name || ''} ${n.at ? fmtDateTime(n.at) : ''}</div></span></a>`)}
-        ${wanted.length ? html`<div class="item">${icon('cart', 20)}<div class="grow row wrap" style="gap:6px">${wanted.map((p) => html`<span class="badge ${p.status === 'ordered' ? 'service' : ''}">${p.qty} × ${p.part_number ? p.part_number : p.name} · ${PARTS_STATUS[p.status]}</span>`)}</div></div>` : ''}</section>` : ''}
+        ${wanted.length ? html`<div class="item">${icon('basket', 20)}<div class="grow row wrap" style="gap:6px">${wanted.map((p) => html`<span class="badge ${p.status === 'ordered' ? 'service' : ''}">${p.qty} × ${p.part_number ? p.part_number : p.name} · ${PARTS_STATUS[p.status]}</span>`)}</div></div>` : ''}</section>` : ''}
       ${gallery.html}
       ${model3d ? model3d.html : ''}
       <div class="row wrap" style="align-items:flex-start;gap:16px">
@@ -415,7 +415,7 @@ async function inspectionView(ctx, m, id) {
       <div class="grow"><div class="label">${it.label}</div>
         ${r ? html`<div class="sig">${RESULT_LABEL[r]} · ${it.done_by_name || 'Okänd'} · ${fmtDateTime(it.done_at)}${itemLocked(it) ? html` <span class="muted">${icon('lock', 12)} låst</span>` : ''}</div>` : ''}
         <div class="row note-row"><input type="text" class="note grow" data-id="${it.id}" placeholder="Anteckning" maxlength="1000" value="${unsaved ? draft : it.note}" ${ed ? '' : 'disabled'}>
-          <button class="icon-btn" data-act="itemorder" data-id="${it.id}" aria-label="Beställ del till: ${it.label}" title="Beställ del">${icon('cart', 20)}</button></div>
+          <button class="icon-btn" data-act="itemorder" data-id="${it.id}" aria-label="Beställ del till: ${it.label}" title="Beställ del">${icon('basket', 20)}</button></div>
         <div class="unsaved ${unsaved ? '' : 'hidden'}">${icon('warn', 16)} <span class="grow">Anteckningen är inte sparad.</span>${ed ? html`<button class="btn sm" data-act="savenote" data-id="${it.id}">Spara</button>` : ''}</div>
         ${otherAuthor ? html`<div class="muted small">Anteckning av ${it.note_by_name} ${fmtDateTime(it.note_at)}</div>` : ''}
         ${ed && mine ? html`<div class="finds">${['fault', 'na'].map((k) => html`<button class="chip find-${k}" data-act="find" data-id="${it.id}" data-r="${k}" aria-pressed="${r === k}">${icon(k === 'fault' ? 'warn' : 'minus', 16)} ${RESULT_LABEL[k]}</button>`)}</div>` : ''}
@@ -434,7 +434,7 @@ async function inspectionView(ctx, m, id) {
       ${live ? html`<div class="row wrap" style="gap:8px">
         ${running ? html`<button class="btn" data-act="pause">${icon('pause', 18)} Pausa</button>` : html`<button class="btn primary" data-act="resume">${icon('play', 18)} Återuppta</button>`}
         ${service ? '' : html`<button class="btn" data-act="svc">${icon('wrench', 18)} Starta service</button>`}
-        <button class="btn" data-act="order">${icon('cart', 18)} Beställ del</button></div>` : ''}
+        <button class="btn" data-act="order">${icon('basket', 18)} Beställ del</button></div>` : ''}
       <div><div class="progress"><i style="width:${p.percent}%"></i></div><div class="muted" style="margin-top:6px">${p.done} av ${p.total} signerade${n.fault ? ` · ${n.fault} fel` : ''}${running ? ' · signera de punkter du hunnit med, resten kan vänta' : ''}</div></div>
       ${running ? html`<div class="signer">${icon('user', 18)}<span class="grow">Du signerar som <b>${me}</b></span><button class="btn sm" data-act="switch">Byt användare</button></div>` : ''}
       <div class="card">${insp.items.map(itemRow)}</div>

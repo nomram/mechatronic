@@ -30,6 +30,13 @@ test('restore round trip: the backup of a working database rebuilds the same dat
   await a.query(`insert into auth.users (email) values ('admin@test.se'), ('mech@test.se')`);
   await a.exec(`select public.bootstrap_first_admin('admin@test.se')`);
   assert.ok(await count(a, 'audit_log') > 0);
+  // a group chat with a picture and a reaction must come back too (the tables of messages v2 are in the backup, parents first)
+  await a.exec(`insert into public.chats (id, name) values ('22222222-2222-4222-8222-222222222222', 'Bygget');
+    insert into public.chat_members (chat_id, user_id) select '22222222-2222-4222-8222-222222222222', id from public.profiles;
+    insert into public.messages (sender_id, chat_id, body, image) select id, '22222222-2222-4222-8222-222222222222', 'hej', true from public.profiles limit 1;
+    insert into public.message_images (message_id, photo, thumb) select id, 'data:image/jpeg;base64,/9j/AAAA', 'data:image/jpeg;base64,/9j/AAAA' from public.messages;
+    insert into public.message_reactions (message_id, user_id, emoji) select m.id, m.sender_id, U&'\\+01F44D' from public.messages m;`);
+  assert.equal(await count(a, 'message_images'), 1);
 
   const obj = await dump(a);
   const key = newKey(); const opened = await decryptBackup(await encryptBackup(obj, key), key);   // through the real file format
@@ -39,6 +46,7 @@ test('restore round trip: the backup of a working database rebuilds the same dat
 
   for (const t of BACKUP_TABLES) assert.equal(await count(b, t.name), await count(a, t.name), `${t.name}: same number of rows`);
   assert.equal(await count(b, 'service_tasks'), 120);
+  for (const t of ['chats', 'chat_members', 'messages', 'message_images', 'message_reactions']) assert.ok(await count(b, t) > 0, t + ' came back');
   const ra = (await a.query('select to_jsonb(t) d from public.machines t order by id')).rows.map((r) => r.d);
   const rb = (await b.query('select to_jsonb(t) d from public.machines t order by id')).rows.map((r) => r.d);
   assert.deepEqual(rb, ra);                                                                        // identical content, not just counts

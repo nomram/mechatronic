@@ -138,7 +138,7 @@ export async function openPartRequest(ctx, { machine, inspectionId = null, hint 
   const addedHtml = () => (added.length ? `<div class="banner ok" style="margin-top:8px"><b>Tillagt:</b> ${added.map((a) => `${a.qty} × ${esc(a.name)}`).join(' · ')}</div>` : '');
   await openDialog({
     wide: true,
-    body: html`<div class="row"><h2 class="grow">${icon('cart', 22)} Beställ del - ${machine.number}</h2><button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div>
+    body: html`<div class="row"><h2 class="grow">${icon('basket', 22)} Beställ del - ${machine.number}</h2><button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div>
       ${hint ? html`<p class="muted" style="margin:0">Gäller: ${hint}</p>` : ''}
       <label class="field" style="margin-top:8px"><span class="sr">Sök del</span><input type="search" id="pq" placeholder="Sök artikelnummer eller benämning, t.ex. kolvtätning" autocomplete="off" autofocus></label>
       <div class="list" id="pr" style="margin-top:6px;max-height:34vh;overflow:auto"></div>
@@ -204,13 +204,13 @@ export async function openOrderDialog(ctx) {
         <textarea readonly rows="10" style="width:100%;font:13px/1.5 ui-monospace,Consolas,monospace" id="ptext">${preview.body}</textarea>
         <div class="row wrap" style="margin-top:8px">${mt.url ? html`<a class="btn primary" href="${mt.url}" data-act="opened" data-native="1">${icon('share', 18)} Öppna i e-post</a>` : ''}<button class="btn" data-act="copy">${icon('copy', 18)} Kopiera text</button><span class="grow"></span>
           <button class="btn" data-act="back">Tillbaka</button><button class="btn primary" data-act="mark">Markera som beställda (${preview.count})</button></div>
-        <div class="row wrap" style="margin-top:12px"><button class="btn primary big" data-act="tostock" ${sending ? 'disabled' : ''}>${icon('cart', 20)} ${sending ? 'Skickar…' : 'Skicka till lagret'}</button></div>
+        <div class="row wrap" style="margin-top:12px"><button class="btn primary big" data-act="tostock" ${sending ? 'disabled' : ''}>${icon('basket', 20)} ${sending ? 'Skickar…' : 'Skicka till lagret'}</button></div>
         <p class="muted" style="margin:6px 0 0">Skickar beställningen som e-post till lagret och ett SMS med bekräftelse till dig (om ditt mobilnummer är sparat). Delarna markeras som beställda.</p>
         <p class="muted" style="margin:6px 0 0">Appen skickar inget själv: e-posten öppnas i ditt eget program. Tryck <b>Markera som beställda</b> när den är skickad.</p>`;
     }
     return html`<div class="stack" style="gap:12px">
       <div><h3>Att beställa <span class="muted">${want.length}</span></h3>${want.length ? html`<div class="list">${want.map(row)}</div>` : html`<div class="empty" style="padding:10px">Inget väntar. Lägg till delar från en besiktning eller med <b>Beställ del</b>.</div>`}
-        ${want.length ? html`<div class="row" style="margin-top:8px"><button class="btn primary big" data-act="order">${icon('cart', 20)} Skicka beställning (${want.length})</button></div>` : ''}</div>
+        ${want.length ? html`<div class="row" style="margin-top:8px"><button class="btn primary big" data-act="order">${icon('basket', 20)} Skicka beställning (${want.length})</button></div>` : ''}</div>
       ${ord.length ? html`<div><h3>Beställda - väntar på leverans <span class="muted">${ord.length}</span></h3><div class="list">${ord.map(row)}</div></div>` : ''}</div>`;
   };
   const draw = (dlg) => { box = dlg; dlg.querySelector('#ol').innerHTML = view().__raw; };
@@ -224,7 +224,7 @@ export async function openOrderDialog(ctx) {
   const removeAll = async () => { for (const id of [...leaving.keys()]) await remove(id); };
   await openDialog({
     wide: true,
-    body: html`<div class="row"><h2 class="grow">${icon('cart', 22)} Beställningar</h2><button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div><div id="ol"></div>`,
+    body: html`<div class="row"><h2 class="grow">${icon('basket', 22)} Beställningar</h2><button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div><div id="ol"></div>`,
     on: {
       st: async (el, e, c) => {
         const { id, s } = el.dataset;

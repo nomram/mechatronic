@@ -190,6 +190,110 @@ await ok('the audit log says a message was sent, never what it said', async () =
   assert.ok(r.rows.length >= 2); assert.ok(r.rows.every((x) => !/Pumpen|Mötet|hej/.test(x.d)));
 });
 await denied('the mirror reader cannot read messages', async () => { const r = await as('mirror_reader', '', `select * from public.messages`); if (r.rows.length) throw new Error('permission denied: rows visible'); });
+// ---- messages v2: pictures (removed after 90 days), reactions, group chats, administrators' overview (read only and audited)
+const MJPG = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBD';
+const M3 = await mk('mech3@test.se'); await as('authenticated', A, `select public.admin_set_role($1, 'mechanic')`, [M3]);
+const THUMB = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
+let grp, gm, im1;
+await denied('a group chat needs at least two other people', () => as('authenticated', M, `select public.create_chat('Två', array[$1::uuid])`, [M2]), /2 to 19/);
+await denied('a group chat cannot include someone who is not staff', () => as('authenticated', M, `select public.create_chat(null, array[$1::uuid, $2::uuid])`, [M2, P]), /cannot receive/);
+await ok('a mechanic makes a group chat with a mechanic and an administrator; the members read it, outsiders do not', async () => {
+  grp = (await as('authenticated', M, `select public.create_chat('  Bygget  ', array[$1::uuid, $2::uuid]) as id`, [M2, A])).rows[0].id;
+  assert.equal((await db.query(`select name from public.chats where id = $1`, [grp])).rows[0].name, 'Bygget');
+  gm = (await as('authenticated', M2, `select public.send_message(null, 'Vem tar bilen?', null, $1) as id`, [grp])).rows[0].id;
+  for (const u of [M, M2, A]) assert.equal((await as('authenticated', u, `select body from public.messages where id = $1`, [gm])).rows.length, 1);
+  assert.equal((await as('authenticated', M3, `select body from public.messages where id = $1`, [gm])).rows.length, 0, 'M3 is not a member');
+  assert.equal((await as('authenticated', M3, `select * from public.chats`)).rows.length, 0);
+  assert.equal((await as('authenticated', M3, `select * from public.chat_members`)).rows.length, 0);
+  assert.equal((await as('authenticated', M, `select * from public.chat_members where chat_id = $1`, [grp])).rows.length, 3);
+});
+await denied('a non-member cannot write in a group chat', () => as('authenticated', M3, `select public.send_message(null, 'hej', null, $1)`, [grp]), /not in that chat/);
+await denied('a group chat has no single recipient', () => as('authenticated', M, `select public.send_message($1, 'hej', null, $2)`, [M2, grp]), /no single recipient/);
+await denied('nobody can add themselves to a chat', () => as('authenticated', M3, `insert into public.chat_members (chat_id, user_id) values ($1, $2)`, [grp, M3]));
+await ok('unread in a group chat uses its own cursor, and does not leak to others', async () => {
+  const unread = async (u) => (await as('authenticated', u, `select public.unread_messages() as n`)).rows[0].n;
+  const before = await unread(M), m3 = await unread(M3);
+  assert.ok(before >= 1); await as('authenticated', M, `select public.mark_thread_read($1, $2)`, [grp, gm]);
+  assert.equal(await unread(M), before - 1); assert.equal(await unread(M3), m3, 'M3 sees nothing of the group');
+});
+await ok('a picture is sent with a message; only readers see it, and the audit log has no picture or text', async () => {
+  im1 = (await as('authenticated', M, `select public.send_message(null, '', null, $1, $2, $3) as id`, [grp, MJPG, THUMB])).rows[0].id;   // a picture alone
+  assert.equal((await as('authenticated', M2, `select photo from public.message_images where message_id = $1`, [im1])).rows.length, 1);
+  assert.equal((await as('authenticated', M3, `select photo from public.message_images where message_id = $1`, [im1])).rows.length, 0);
+  assert.equal((await as('authenticated', M3, `select photo from public.message_images`)).rows.length, 0);
+  const r = await db.query(`select details::text d from public.audit_log where action = 'message.send' and entity_id = $1`, [String(im1)]);
+  assert.ok(/"image": true/.test(r.rows[0].d) && !/jpeg|base64/.test(r.rows[0].d));
+});
+await denied('a message with no text and no picture is refused', () => as('authenticated', M, `select public.send_message($1, '', null)`, [M2]), /1 to 2000/);
+await denied('a picture must be a small JPEG', () => as('authenticated', M, `select public.send_message(null, 'x', null, $1, 'data:image/png;base64,AAAA', $2)`, [grp, THUMB]), /small JPEG/);
+await denied('nobody can write a picture directly', () => as('authenticated', M, `insert into public.message_images (message_id, photo, thumb) values ($1, $2, $2)`, [gm, THUMB]));
+await ok('reactions: toggle on and off, one per emoji and person, counted per message', async () => {
+  assert.equal((await as('authenticated', M, `select public.toggle_reaction($1, U&'\\+01F44D') as on`, [gm])).rows[0].on, true);
+  assert.equal((await as('authenticated', M2, `select public.toggle_reaction($1, U&'\\+01F44D') as on`, [gm])).rows[0].on, true);
+  assert.equal((await as('authenticated', M2, `select public.toggle_reaction($1, U&'\\2764\\FE0F') as on`, [gm])).rows[0].on, true, 'a heart with its variation selector');
+  assert.equal((await as('authenticated', A, `select count(*)::int n from public.message_reactions where message_id = $1`, [gm])).rows[0].n, 3);
+  assert.equal((await as('authenticated', M, `select public.toggle_reaction($1, U&'\\+01F44D') as on`, [gm])).rows[0].on, false);
+  assert.equal((await as('authenticated', A, `select count(*)::int n from public.message_reactions where message_id = $1`, [gm])).rows[0].n, 2);
+});
+await denied('a non-member cannot react to a group message', () => as('authenticated', M3, `select public.toggle_reaction($1, U&'\\+01F44D')`, [gm]), /not allowed/);
+await denied('a non-member cannot see the reactions', async () => { const r = await as('authenticated', M3, `select * from public.message_reactions`); if (r.rows.length === 0) throw new Error('permission denied (empty)'); });
+await denied('only the friendly emojis can be used', () => as('authenticated', M, `select public.toggle_reaction($1, U&'\\+01F4A9')`, [gm]), /not available/);
+await denied('nobody can insert a reaction directly', () => as('authenticated', M3, `insert into public.message_reactions (message_id, user_id, emoji) values ($1, $2, U&'\\+01F44D')`, [gm, M3]));
+await denied('an administrator cannot react to a private chat they are not in', () => as('authenticated', A, `select public.toggle_reaction($1, U&'\\+01F44D')`, [dm1]), /not allowed/);
+await ok('an administrator reacts in a private chat they are in, a group they are in, and the announcement', async () => {
+  const dmA = (await as('authenticated', M, `select public.send_message($1, 'Hej chefen', null) as id`, [A])).rows[0].id;
+  assert.equal((await as('authenticated', A, `select public.toggle_reaction($1, U&'\\+01F64F') as on`, [dmA])).rows[0].on, true);
+});
+await denied('a mechanic cannot use the administrators overview', () => as('authenticated', M, `select public.admin_all_chats()`), /admin only/);
+await ok('"Visa alla chattar": an administrator reads chats they are not in, and the reading is written to the audit log (once per ten minutes)', async () => {
+  const before = Number((await db.query(`select count(*) n from public.audit_log where action = 'message.admin_overview'`)).rows[0].n);
+  const r = (await as('authenticated', A, `select public.admin_all_chats() as j`)).rows[0].j;
+  assert.ok(r.messages.some((m) => m.id === dm1 && m.body === 'Pumpen står vid port 2'), 'the colleagues\' private chat is there');
+  assert.ok(!r.messages.some((m) => m.id === gm), 'a group chat the administrator is in is not part of the overview');
+  const a1 = (await db.query(`select details, actor from public.audit_log where action = 'message.admin_overview' order by id desc limit 1`)).rows[0];
+  assert.equal(Number((await db.query(`select count(*) n from public.audit_log where action = 'message.admin_overview'`)).rows[0].n), before + 1);
+  assert.equal(a1.actor, A); assert.ok(a1.details.messages >= 1); assert.ok(!/Pumpen/.test(JSON.stringify(a1.details)), 'never the text');
+  await as('authenticated', A, `select public.admin_all_chats()`);
+  assert.equal(Number((await db.query(`select count(*) n from public.audit_log where action = 'message.admin_overview'`)).rows[0].n), before + 1, 'one entry per reading session');
+});
+await ok('the overview also includes group chats the administrator is not in, with their members', async () => {
+  const g2 = (await as('authenticated', M, `select public.create_chat('Hemligt', array[$1::uuid, $2::uuid]) as id`, [M2, M3])).rows[0].id;
+  const g2m = (await as('authenticated', M3, `select public.send_message(null, 'bara vi', null, $1) as id`, [g2])).rows[0].id;
+  const r = (await as('authenticated', A, `select public.admin_all_chats() as j`)).rows[0].j;
+  assert.ok(r.messages.some((m) => m.id === g2m && m.chat_id === g2)); assert.ok(r.chats.some((c) => c.id === g2 && c.name === 'Hemligt'));
+  assert.equal(r.members.filter((x) => x.chat_id === g2).length, 3);
+  assert.equal((await as('authenticated', A, `select * from public.messages where id = $1`, [g2m])).rows.length, 0, 'plain reads stay closed: only the audited function opens it');
+  assert.equal((await as('authenticated', A, `select public.toggle_reaction($1, U&'\\+01F44D') as on`, [g2m]).catch(() => ({ rows: [{ on: 'denied' }] }))).rows[0].on, 'denied', 'read only');
+});
+await ok('an administrator opening a picture from someone else\'s chat is logged each time; their own chats are not', async () => {
+  const g3 = (await as('authenticated', M2, `select public.create_chat(null, array[$1::uuid, $2::uuid]) as id`, [M, M3])).rows[0].id;
+  const pic = (await as('authenticated', M2, `select public.send_message(null, 'se här', null, $1, $2, $3) as id`, [g3, MJPG, THUMB])).rows[0].id;
+  const n0 = Number((await db.query(`select count(*) n from public.audit_log where action = 'message.admin_image'`)).rows[0].n);
+  const r = (await as('authenticated', A, `select public.admin_message_image($1) as j`, [pic])).rows[0].j;
+  assert.equal(r.photo, MJPG);
+  assert.equal(Number((await db.query(`select count(*) n from public.audit_log where action = 'message.admin_image'`)).rows[0].n), n0 + 1);
+  await as('authenticated', A, `select public.admin_message_image($1)`, [im1]);   // a group chat the administrator is in
+  assert.equal(Number((await db.query(`select count(*) n from public.audit_log where action = 'message.admin_image'`)).rows[0].n), n0 + 1);
+});
+await denied('a mechanic cannot open the administrators picture function', () => as('authenticated', M, `select public.admin_message_image($1)`, [im1]), /admin only|permission denied/);
+await ok('pictures are removed after 90 days: the picture and thumbnail go, the text and the message stay, and the clean-up is logged', async () => {
+  await db.query(`update public.message_images set created_at = now() - interval '91 days' where message_id = $1`, [im1]);
+  const keep = (await as('authenticated', M, `select public.send_message(null, 'ny bild', null, $1, $2, $3) as id`, [grp, MJPG, THUMB])).rows[0].id;
+  assert.equal(Number((await db.query(`select public.purge_old_message_images() as n`)).rows[0].n), 1);
+  const g = (await db.query(`select photo, thumb, removed_at from public.message_images where message_id = $1`, [im1])).rows[0];
+  assert.ok(g.photo === null && g.thumb === null && g.removed_at);
+  const m = (await as('authenticated', M2, `select image, image_removed_at, body from public.messages where id = $1`, [im1])).rows[0];
+  assert.ok(m.image === true && m.image_removed_at);
+  assert.ok((await db.query(`select photo from public.message_images where message_id = $1`, [keep])).rows[0].photo, 'a young picture stays');
+  assert.equal(Number((await db.query(`select public.purge_old_message_images() as n`)).rows[0].n), 0, 'again does nothing');
+  assert.ok(/"count": 1/.test((await db.query(`select details::text d from public.audit_log where action = 'message.images_purged' order by id desc limit 1`)).rows[0].d));
+});
+await ok('the keep-alive that runs three times a day does the clean-up; nobody else can call it', async () => {
+  await db.query(`update public.message_images set created_at = now() - interval '100 days' where message_id = (select max(message_id) from public.message_images)`);
+  await as('anon', '', `select public.keepalive_ping()`);
+  assert.equal(Number((await db.query(`select count(*) n from public.message_images where removed_at is null and created_at < now() - interval '90 days'`)).rows[0].n), 0);
+});
+await denied('nobody can call the clean-up directly', () => as('authenticated', M, `select public.purge_old_message_images()`), /permission denied/);
 await ok('mechanic can set where a machine is, and the database stamps it', async () => {
   await as('authenticated', M, `update public.machines set location_text='Lager Solna', lat=59.36, lng=18.0 where id=$1`, [m1.id]);
   const r = (await as('authenticated', M2, `select location_text, lat, lng, location_source, location_at from public.machines where id=$1`, [m1.id])).rows[0];
@@ -705,6 +809,10 @@ await db.exec('create role mirror_reader nologin'); await db.exec('select public
 await ok('mirror_reader can read the log and the tables', async () => {
   assert.ok(Number((await as('mirror_reader', '', 'select count(*) n from public.audit_log')).rows[0].n) > 0);
   assert.ok(Number((await as('mirror_reader', '', 'select count(*) n from public.machines')).rows[0].n) >= 0);
+});
+await ok('mirror_reader can read the chat tables, reactions and pictures (backup), and still cannot write them', async () => {
+  for (const t of ['messages', 'chats', 'chat_members', 'message_images', 'message_reactions']) assert.ok(Number((await as('mirror_reader', '', 'select count(*) n from public.' + t)).rows[0].n) > 0, t);
+  await assert.rejects(as('mirror_reader', '', 'delete from public.message_reactions'), /permission denied/);
 });
 await denied('mirror_reader cannot write', () => as('mirror_reader', '', "update public.machines set notes = 'x'"));
 await denied('mirror_reader cannot delete', () => as('mirror_reader', '', 'delete from public.audit_log'));

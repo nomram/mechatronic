@@ -24,13 +24,13 @@ export async function render(ctx) {
   const stockText = (n) => (n === null || n === undefined ? '' : n > 0 ? `${n} i lager` : 'slut i lager');
   const thumb = (u) => (https(u) ? html`<img src="${u}" alt="" loading="lazy" decoding="async" style="width:48px;height:48px;object-fit:cover;border-radius:8px;flex:none;background:var(--surface-2,#eee)">` : '');
   const row = (p, i) => html`<div data-act="open" data-i="${i}" style="cursor:pointer">${thumb(p.image_thumb_url)}<div class="grow"><b>${p.part_number}</b> <span>${p.name_sv || p.name_en}</span>
-      <div class="muted">${[p.manufacturer, p.btk, p.name_sv && p.name_en && p.name_en !== p.name_sv ? p.name_en : '', p.alt_numbers, stockText(p.stock), p.location].filter(Boolean).join(' · ')}</div></div><button class="icon-btn" data-act="addb" data-i="${i}" aria-label="Lägg i korg" title="Lägg i korg">${icon('cart', 20)}</button>${icon('next', 20)}</div>`;
+      <div class="muted">${[p.manufacturer, p.btk, p.name_sv && p.name_en && p.name_en !== p.name_sv ? p.name_en : '', p.alt_numbers, stockText(p.stock), p.location].filter(Boolean).join(' · ')}</div></div><button class="icon-btn" data-act="addb" data-i="${i}" aria-label="Lägg i korg" title="Lägg i korg">${icon('basket', 20)}</button>${icon('next', 20)}</div>`;
 
   return {
     title: 'Katalog',
     html: html`<div class="stack">
       <div class="row wrap"><h1 class="grow">Katalog</h1><span class="muted">${count} artiklar</span>
-        <button class="btn primary hidden" id="basketbtn" data-act="basket" type="button">${icon('cart', 18)} <span id="basketlabel">Korg</span></button>
+        <button class="btn primary hidden" id="basketbtn" data-act="basket" type="button">${icon('basket', 18)} <span id="basketlabel">Korg</span></button>
         ${ctx.isAdmin ? html`<button class="btn" data-act="sync">${icon('upload', 18)} Hämta från lagret</button>` : ''}
         ${ctx.isAdmin ? html`<label class="btn" style="cursor:pointer">${icon('upload', 18)} Importera CSV<input id="csv" type="file" accept=".csv,text/csv" class="sr"></label>` : ''}</div>
       <div class="search" style="max-width:none;margin:0"><span class="ico">${icon('search')}</span>
@@ -197,7 +197,7 @@ export async function render(ctx) {
                 <button class="icon-btn" data-act="del" data-id="${x.id}" aria-label="Ta bort ${x.part_number} ur korgen">${icon('trash', 18)}</button></div></div>`)}</div></div>
             <label class="field"><span>Meddelande till lagret (valfritt)</span><input id="bnote" maxlength="200" value="${note}" placeholder="t.ex. behövs till fredag"></label>`
             : html`<div class="empty">Korgen är tom.</div>`}
-          <div class="actions"><button class="btn text" data-act="close">Till katalogen</button>${basket.length ? html`<button class="btn" data-act="clear">Töm korgen</button><button class="btn primary" data-act="send" ${sending ? 'disabled' : ''}>${icon('cart', 18)} ${sending ? 'Skickar…' : `Skicka till lagret (${basket.length})`}</button>` : ''}</div>
+          <div class="actions"><button class="btn text" data-act="close">Till katalogen</button>${basket.length ? html`<button class="btn" data-act="clear">Töm korgen</button><button class="btn primary" data-act="send" ${sending ? 'disabled' : ''}>${icon('basket', 18)} ${sending ? 'Skickar…' : `Skicka till lagret (${basket.length})`}</button>` : ''}</div>
           <p class="muted" style="margin:6px 0 0">Beställningen mejlas till lagret och du får ett SMS som bekräftar den (om ditt mobilnummer är sparat).</p>`;
         const draw = (dlg) => { if (dlg.isConnected) dlg.querySelector('.dlg').innerHTML = view().__raw; };
         const save = (dlg) => { saveBasket(uid, basket); refreshBasketBtn(); draw(dlg); };
@@ -290,7 +290,7 @@ export async function render(ctx) {
                 <div class="row wrap" style="gap:6px"><span class="muted small">Sök på:</span><button type="button" class="chip" data-act="mfill" data-q="${p.part_number}">${p.part_number}</button>${title ? html`<button type="button" class="chip" data-act="mfill" data-q="${title}">${title}</button>` : ''}${nums.slice(0, 3).map((n) => html`<button type="button" class="chip" data-act="mfill" data-q="${n}">${n}</button>`)}</div>
                 <div id="mres" class="stack" style="gap:6px" role="status" aria-live="polite"></div>`
                 : html`<div class="muted">Inga manualer med sökbar text är inlagda än.</div>`}</div>
-            <div class="actions">${p.link && ctx.isAdmin ? html`<a class="btn" href="${p.link}" target="_blank" rel="noopener noreferrer">Öppna länk</a>` : ''}<button class="btn" data-act="copy">${icon('copy', 18)} Kopiera artikelnummer</button><button class="btn primary" data-act="tobasket">${icon('cart', 18)} Lägg i korg</button></div></div>`,
+            <div class="actions">${p.link && ctx.isAdmin ? html`<a class="btn" href="${p.link}" target="_blank" rel="noopener noreferrer">Öppna länk</a>` : ''}<button class="btn" data-act="copy">${icon('copy', 18)} Kopiera artikelnummer</button><button class="btn primary" data-act="tobasket">${icon('basket', 18)} Lägg i korg</button></div></div>`,
           on: {
             tobasket: (el, e, c) => { next = { basket: true }; c.close(); },
             copy: async () => { try { await navigator.clipboard.writeText(p.part_number); toast('Kopierat'); } catch { toast(p.part_number); } },

@@ -94,7 +94,7 @@ export async function render(ctx) {
 
   const toOrder = parts.filter((p) => p.status === 'requested').length;
   const partsPanel = parts.length ? html`<section class="panel">
-    <div class="panel-head">${icon('cart', 20)}<h2>Reservdelar</h2><span class="count" title="Att beställa">${toOrder}</span><span class="grow"></span><button class="btn sm ${toOrder ? 'primary' : ''}" data-act="orders">${toOrder ? 'Beställ' : 'Beställningslistan'}</button></div>
+    <div class="panel-head">${icon('basket', 20)}<h2>Reservdelar</h2><span class="count" title="Att beställa">${toOrder}</span><span class="grow"></span><button class="btn sm ${toOrder ? 'primary' : ''}" data-act="orders">${toOrder ? 'Beställ' : 'Beställningslistan'}</button></div>
     ${parts.slice(0, 6).map((p) => html`<div class="item"><div class="grow"><div class="title">${p.qty} × ${p.part_number ? p.part_number + ' ' : ''}${p.name}</div><div class="muted small">${p.machine_number}</div></div><span class="badge ${p.status === 'ordered' ? 'service' : ''}">${REQ_STATUS[p.status]}</span></div>`)}
     ${parts.length > 6 ? html`<div class="panel-foot">+ ${parts.length - 6} till</div>` : ''}</section>` : '';
 

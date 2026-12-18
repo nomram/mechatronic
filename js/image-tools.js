@@ -2,6 +2,7 @@
 // and a small copy (480 px). Done in the browser, so nothing large is ever sent. The photo's rotation is applied, and the
 // EXIF data (including any GPS position) is dropped because the canvas only keeps the pixels.
 import { fitSize, MAX_SIDE, MAX_THUMB_SIDE, MAX_PHOTO_CHARS, MAX_THUMB_CHARS } from '../modules/machine-images.js';
+import { MSG_PHOTO_SIDE, MSG_THUMB_SIDE, MSG_PHOTO_CHARS, MSG_THUMB_CHARS } from '../modules/messages-view.js';
 
 async function decode(file) {
   if (window.createImageBitmap) {
@@ -26,13 +27,14 @@ function encode(source, max, maxChars) {
   throw new Error('Bilden blev för stor. Prova en annan bild.');
 }
 
-/** file -> { photo, thumb } (JPEG data addresses within the database's limits) */
-export async function prepareImage(file) {
+/** file -> { photo, thumb } (JPEG data addresses within the database's limits). Sizes: a machine's pictures, or - for a chat message - smaller ones (they are removed after 3 months). */
+export const prepareMessageImage = (file) => prepareImage(file, { photoSide: MSG_PHOTO_SIDE, thumbSide: MSG_THUMB_SIDE, photoChars: MSG_PHOTO_CHARS, thumbChars: MSG_THUMB_CHARS });
+export async function prepareImage(file, { photoSide = MAX_SIDE, thumbSide = MAX_THUMB_SIDE, photoChars = MAX_PHOTO_CHARS, thumbChars = MAX_THUMB_CHARS } = {}) {
   if (!file || !/^image\//.test(file.type)) throw new Error('Välj en bildfil.');
   if (file.size > 30 * 1024 * 1024) throw new Error('Bilden är för stor (max 30 MB).');
   let source;
   try { source = await decode(file); } catch { throw new Error('Bilden kunde inte läsas. Prova en JPEG- eller PNG-bild.'); }
-  const result = { photo: encode(source, MAX_SIDE, MAX_PHOTO_CHARS), thumb: encode(source, MAX_THUMB_SIDE, MAX_THUMB_CHARS) };
+  const result = { photo: encode(source, photoSide, photoChars), thumb: encode(source, thumbSide, thumbChars) };
   if (source.close) source.close();
   return result;
 }
