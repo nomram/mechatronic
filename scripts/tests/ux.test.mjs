@@ -381,3 +381,11 @@ test('messages v2: the terms page, the contact address that is not in the source
   for (const needle of ['create table if not exists public.chats', 'create or replace function public.admin_all_chats', 'purge_old_message_images', 'message.admin_overview']) { assert.ok(live.includes(needle), needle); assert.ok(all.includes(needle), 'live-all ' + needle); }
   assert.match(read('supabase/schema.sql'), /begin perform public\.purge_old_message_images\(\)/);                // the keep-alive does the clean-up
 });
+
+test('the messages screen fills exactly the space under the top bar, also with a banner above it (composer never below the screen)', () => {
+  const css = read('css/app.css');
+  assert.match(css, /\.main:has\(#page > \.msgs\)\s*\{[^}]*height: calc\(100dvh - 64px\)/);
+  assert.match(css, /\.main:has\(#page > \.msgs\) \.msgs\s*\{[^}]*height: 100%/);
+  assert.match(css, /\.main:has\(#page > \.msgs\)\s*\{[^}]*height: calc\(100dvh - 64px - 64px/);          // phones: and above the bottom bar
+  assert.doesNotMatch(read('js/pages/messages.js'), /placeholder="[^"]*Skriv ett meddelande/);                  // too long for a phone: it wrapped and was cut
+});

@@ -815,7 +815,12 @@ body:has(.cl-bar) .toasts { bottom: calc(150px + env(safe-area-inset-bottom)); }
 .row-actions .icon-btn { width: 36px; height: 36px; }
 
 /* ---------- messages ---------- */
-.main:has(> .msgs) { padding: 0; max-width: none; }
+/* the page sits inside #page (and the demo / emergency banner may sit above it): the messages screen fills what is left under the top bar, so the
+   composer is never pushed below the screen */
+.main:has(> .msgs), .main:has(#page > .msgs) { padding: 0; max-width: none; }
+.main:has(#page > .msgs) { display: flex; flex-direction: column; height: calc(100vh - 64px); height: calc(100dvh - 64px); overflow: hidden; }
+.main:has(#page > .msgs) > #page { flex: 1 1 auto; min-height: 0; }
+.main:has(#page > .msgs) .msgs { height: 100%; min-height: 0; }
 .msgs { display: grid; grid-template-columns: 340px minmax(0, 1fr); height: calc(100vh - 64px); height: calc(100dvh - 64px); min-height: 420px; background: var(--bg); }
 .msg-side { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid var(--border); background: var(--bg); }
 .msg-side-h { padding: 18px 18px 8px; }
@@ -922,6 +927,7 @@ body:has(.cl-bar) .toasts { bottom: calc(150px + env(safe-area-inset-bottom)); }
 .site-foot { margin: 28px auto 12px; padding: 0 16px; text-align: center; font-size: 13px; color: var(--muted); }
 @media (max-width: 860px) {
   .msgs { grid-template-columns: 1fr; height: calc(100dvh - 64px - 64px - env(safe-area-inset-bottom)); }
+  .main:has(#page > .msgs) { height: calc(100dvh - 64px - 64px - env(safe-area-inset-bottom)); }
   .msgs[data-view="list"] .msg-main, .msgs[data-view="thread"] .msg-side { display: none; }
   .msg-side { border-right: 0; }
   .msg-back { display: inline-grid; }

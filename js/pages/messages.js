@@ -138,7 +138,7 @@ export async function render(ctx) {
             <button type="button" class="icon-btn" data-act="pic" aria-label="Skicka en bild" title="Skicka en bild (sparas i cirka 3 månader)">${icon('photo', 22)}</button>
             <button type="button" class="icon-btn" data-act="emojis" aria-label="Emojis" title="Emojis" aria-expanded="false">${icon('smile', 22)}</button>
             <input type="file" id="picfile" accept="image/*" hidden>
-            <textarea name="body" rows="1" maxlength="2000" placeholder="${open === 'all' ? 'Skriv till alla…' : 'Skriv ett meddelande…'}" aria-label="Meddelande" enterkeyhint="send"></textarea>
+            <textarea name="body" rows="1" maxlength="2000" placeholder="${open === 'all' ? 'Skriv till alla…' : 'Meddelande…'}" aria-label="Meddelande" enterkeyhint="send"></textarea>
             <button class="msg-send" type="submit" aria-label="Skicka" title="Skicka (Enter)">${icon('send', 20)}</button></div>
           <div class="muted small msg-count hidden" id="cnt"></div>
           <div class="muted small msg-note">${icon('photo', 14)} Bilder tas bort efter cirka 3 månader. Administratörer kan läsa alla chattar (loggas). <a href="#/villkor">Villkor</a></div></form>`
