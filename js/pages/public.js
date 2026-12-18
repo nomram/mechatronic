@@ -45,6 +45,7 @@ async function machinePage(ctx) {
   const url = labelUrl(token);
   const manual = cleanUrl(m.manual_url);   // belt and braces: only an http(s) link can ever become a clickable href
   const prolong = prolongMessage({ number: m.number, until: a.until || '', name: '' });
+  const canRing = await api.public.helpAvailable().catch(() => false);      // only while a mechanic has taken calls on
 
   return {
     title: m.number,
@@ -61,6 +62,7 @@ async function machinePage(ctx) {
       </div>
 
       <div class="actions-big">
+        ${canRing ? html`<button class="btn primary big" data-act="ring">${icon('phone', 20)} Ring en mekaniker</button>` : ''}
         ${a.state !== 'ledig' && !a.inspecting ? html`<button class="btn primary big" data-act="prolong">${icon('calendar', 20)} Förläng hyran</button>` : ''}
         ${phone ? html`<a class="btn big" href="${telLink(phone)}" data-native="1">${icon('phone', 20)} Ring ${c.name || ''}</a>` : ''}
         ${m.manual_model ? html`<a class="btn big" href="#/manual/${encodeURIComponent(m.manual_model)}">${icon('book', 20)} Manual</a>` : manual ? html`<a class="btn big" href="${manual}" target="_blank" rel="noopener noreferrer" data-native="1">${icon('book', 20)} Manual</a>` : ''}
@@ -91,6 +93,7 @@ async function machinePage(ctx) {
     </div>`,
     mount(root) {
       delegate(root, {
+        ring: async () => { const { openHelpCall } = await import('../help-call.js'); await openHelpCall({ api, token, machine: { number: m.number }, contact: c }); },
         prolong: async () => {
           await openDialog({
             body: html`<div class="row"><h2 class="grow">Förläng hyran</h2><button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div>

@@ -262,6 +262,12 @@ async function refreshMsgBadge(force = false) {
   try { unreadMsgs = await api.messages.unread(); showUnread(); } catch { /* the number stays as it was */ }
 }
 window.addEventListener('mp:messages-changed', () => refreshMsgBadge(true));
+
+// Customers can ring a mechanic who has switched on "Ta emot samtal från kunder": the watcher (js/call-watch.js) runs for signed-in staff only
+async function startCallWatch() {
+  const { initCallWatch } = await import('./call-watch.js');
+  initCallWatch({ api, getUser: () => user, open: async ({ code, machineId, number }) => { const { openCallWindow } = await import('./call.js'); await openCallWindow({ api, user, machine: { id: machineId, number }, incoming: { code, machineId, number } }); } });
+}
 window.addEventListener('focus', () => refreshMsgBadge(true));
 setInterval(() => { if (document.visibilityState === 'visible') refreshMsgBadge(true); }, 60000);
 
@@ -368,6 +374,7 @@ async function boot() {
   });
   document.addEventListener('keydown', (e) => { if (e.ctrlKey && e.altKey && e.key.toLowerCase() === 'l') showLog(); });
   await route();
+  startCallWatch().catch((e) => logger.warn('Samtalsbevakningen startade inte:', e && e.message));
   if (user && user.role !== 'pending' && !tourDone()) setTimeout(() => { if (!document.querySelector('dialog[open]')) openTour(); }, 800);
 }
 window.__mp.showLog = showLog;

@@ -47,3 +47,20 @@ test('parseJoinInput reads a code or an invitation link, and nothing else', () =
   assert.equal(parseJoinInput('12345').kind, 'bad');
   assert.equal(parseJoinInput('').kind, 'bad');
 });
+
+import { helpUrl, nearMessage } from '../call-link.js';
+test('helpUrl: a quiet waiting call that reports to the asking page only', () => {
+  const u = helpUrl(NEAR_URL, { parent: 'https://nomram.github.io/mechatronic/#/q/abc', name: 'Kund' });
+  const h = new URLSearchParams(u.split('#')[1]);
+  assert.equal(h.get('start'), 'guided'); assert.equal(h.get('role'), 'camera'); assert.equal(h.get('embed'), 'wait');
+  assert.equal(h.get('parent'), 'https://nomram.github.io');                       // origin only: no path, no token
+  assert.throws(() => helpUrl('http://evil.example/', { parent: 'https://x.se' }));
+  assert.throws(() => helpUrl(NEAR_URL, { parent: 'not a url' }));
+});
+test('nearMessage: only the known shapes from the call app', () => {
+  assert.deepEqual(nearMessage({ source: 'near', type: 'code', code: '482913', expiresIn: 600 }), { type: 'code', code: '482913' });
+  assert.deepEqual(nearMessage({ source: 'near', type: 'state', state: 'connected' }), { type: 'state', state: 'connected' });
+  assert.deepEqual(nearMessage({ source: 'near', type: 'ready' }), { type: 'ready' });
+  for (const bad of [null, 'x', {}, { source: 'other', type: 'ready' }, { source: 'near', type: 'code', code: '12345' }, { source: 'near', type: 'code', code: '<b>' }, { source: 'near', type: 'state', state: 'boom' }])
+    assert.equal(nearMessage(bad), null);
+});
