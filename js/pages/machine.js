@@ -13,6 +13,7 @@ import { activeService, endService, openStartService, openPartRequest, openOrder
 import { shareLinks } from '../../modules/contact-links.js';
 import { openEventDialog } from './event-dialog.js';
 import { galleryPanel } from '../machine-gallery.js';
+import { model3dPanel } from '../model3d.js';
 import { warmManual } from '../prefetch.js';
 import * as logger from '../logger.js';
 import { osmLink, cleanPoint } from '../../modules/geo.js';
@@ -67,6 +68,7 @@ async function overview(ctx, m) {
     api.parts.list({ status: ['requested', 'ordered'] }).then((l) => l.filter((p) => p.machine_id === m.id)).catch(() => []),
     api.inspections.board().then((l) => l.filter((i) => i.machine_id === m.id && isLive(i))).catch(() => [])]);
   const inspUrl = (id) => `#/m/${encodeURIComponent(m.number)}/besiktning/${id}`;
+  const model3d = model3dPanel(m.model_code);                // a picture with a 3D button for models that have a 3D model; nothing is fetched until it is pressed
   return {
     html: html`<div class="stack">
       <div class="row wrap" style="align-items:stretch">
@@ -84,6 +86,7 @@ async function overview(ctx, m) {
         ${notes.map((n) => html`<a class="item top" href="${inspUrl(n.inspection_id)}">${icon(n.fault ? 'warn' : 'note', 20)}<span class="grow"><div class="title">${n.fault ? html`<span class="badge danger">Fel</span> ` : ''}${n.note}</div><div class="muted small">${n.label}</div><div class="muted small">${n.by_name || ''} ${n.at ? fmtDateTime(n.at) : ''}</div></span></a>`)}
         ${wanted.length ? html`<div class="item">${icon('cart', 20)}<div class="grow row wrap" style="gap:6px">${wanted.map((p) => html`<span class="badge ${p.status === 'ordered' ? 'service' : ''}">${p.qty} × ${p.part_number ? p.part_number : p.name} · ${PARTS_STATUS[p.status]}</span>`)}</div></div>` : ''}</section>` : ''}
       ${gallery.html}
+      ${model3d ? model3d.html : ''}
       <div class="row wrap" style="align-items:flex-start;gap:16px">
         <div class="card grow" style="min-width:280px">
           <h2 style="margin-bottom:12px">Uppgifter</h2>
@@ -118,6 +121,7 @@ async function overview(ctx, m) {
     </div>`,
     mount(root) {
       gallery.mount(root);
+      if (model3d) model3d.mount(root);
       try { if (window.QRCode) new window.QRCode($('#qr', root), { text: url, width: 168, height: 168, correctLevel: window.QRCode.CorrectLevel.M }); } catch { /* the label page works without it */ }
       // the map: nothing is fetched from OpenStreetMap until the button is pressed
       let osm = null; let pt = m.lat !== null && m.lat !== undefined ? { lat: m.lat, lng: m.lng } : null;

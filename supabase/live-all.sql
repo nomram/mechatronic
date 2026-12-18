@@ -590,7 +590,7 @@ insert into public.machine_models (code, name, manufacturer, category, notes, op
   ('DPV-H', 'DPV-H dataloggare', 'JEAN LUTZ', 'utrustning',
    'Display och enkel styrning av flöde, tryck och volym. Dataregistrering/loggning via USB, trådlös koppling (Bluetooth) möjlig med en Dialog. Tillverkas av Jean Lutz, säljs av Häny.', '[]'::jsonb),
   ('FM-H', 'Flödesmätare Häny', 'HÄNY', 'utrustning',
-   'Flödesmätare till Häny-pumparna (IC). Manualen finns under dokument.', '[]'::jsonb),
+   'Flödesmätare till Häny-pumparna (IC), modell FLOW 38 (DN25 / PN100, Rp 1-anslutningar, display). Manualen finns under dokument. 3D-modell finns på maskinsidan.', '[]'::jsonb),
   ('ST5OV', 'ST-5 OV', 'AHLM', 'maskin',
    'Säcktömmare med transportskruv för dammfri hantering av torrbruk och pulver (AHLM), med omrörare (OV). Kapacitet 200-400 kg/min, behållare ca 2,5 ton torrpulver, skruvmotor 2,2 kW, vikt 450 kg, mått 1 980 x 3 050 x 1 450 mm. Tillval: vibrator (0,16 kW), flödesmätare för vatten. Kan hyras med eller utan vågcell.',
    '[{"kind":"choice","label":"Vågcell","choices":["Med vågcell","Utan vågcell"],"default":"Med vågcell"}]'::jsonb)
@@ -623,3 +623,16 @@ on conflict (code) do nothing;
 
 -- ---- nobody but an administrator gets the link to the warehouse app (Visma) ------------------------------------------------------------------------
 revoke select (link) on public.products from authenticated;
+
+-- the flow meter is the Häny FLOW 38: say so in the notes (only where they still have the old text)
+update public.machine_models set notes = 'Flödesmätare till Häny-pumparna (IC), modell FLOW 38 (DN25 / PN100, Rp 1-anslutningar, display). Manualen finns under dokument. 3D-modell finns på maskinsidan.' where code = 'FM-H' and notes = 'Flödesmätare till Häny-pumparna (IC). Manualen finns under dokument.';
+
+-- the Marini MR C 30 (we are dealers): a unit type with one unit, so that its page can show the 3D model
+insert into public.machine_models (code, name, manufacturer, category, notes, options) values
+  ('MRC30', 'MR C 30', 'MARINI', 'maskin',
+   'Borrigg på larvband från Marini (vi är återförsäljare). 3D-modell finns på maskinsidan: vrid, flytta och gå runt i den, med hög kvalitet på begäran.', '[]'::jsonb)
+on conflict (code) do nothing;
+insert into public.machines (workshop_id, model_code, seq, number, name)
+select w.id, 'MRC30', 1, 'MRC30-1', ''
+from (select id from public.workshops order by created_at limit 1) w
+on conflict (number) do nothing;

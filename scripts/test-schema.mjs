@@ -55,7 +55,7 @@ const A = await mk('admin@test.se'), M = await mk('mech@test.se'), M2 = await mk
 await db.exec(`select public.bootstrap_first_admin('admin@test.se')`);
 await ok('the seed created models, 120 service tasks, 2 templates and a workshop', async () => {
   const c = async (s) => Number((await db.query(s)).rows[0].n);
-  assert.equal(await c('select count(*) n from public.machine_models'), 7); assert.equal(await c('select count(*) n from public.service_tasks'), 120);
+  assert.equal(await c('select count(*) n from public.machine_models'), 8); assert.equal(await c('select count(*) n from public.service_tasks'), 120);
   assert.equal(await c('select count(*) n from public.service_tasks where verified'), 0); assert.equal(await c('select count(*) n from public.inspection_templates'), 2);
   assert.equal(await c('select count(*) n from public.workshops'), 1);
 });
