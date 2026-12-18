@@ -126,7 +126,7 @@ Every night (03:17 UTC) the job `backup` writes an **encrypted** copy of all dat
 2. Make the key: `node scripts/backup-key.mjs`. **Put it in the administrators' password manager** and in GitHub. Without it nobody can open the files, and we cannot recover it.
 3. GitHub **Settings > Secrets and variables > Actions > Secrets**: `BACKUP_KEY`, `BACKUP_TARGET_DATABASE_URL` and, only if you use a bucket, `BACKUP_S3_ENDPOINT`, `BACKUP_S3_BUCKET`, `BACKUP_S3_KEY_ID`, `BACKUP_S3_SECRET` (and `BACKUP_S3_REGION` if the provider wants one). `SOURCE_DATABASE_URL` is the one the mirror already uses.
 4. Run `supabase/live-backup.sql` once (the read-only role may read a few more tables), then **Actions > backup > Run workflow**.
-5. **Try a restore now, not when you need it**: fetch `daily.bkp` (in Nhost: SQL editor, `select encode(data,'base64') from backup.files where name='daily.bkp'`, or from the bucket) and run `node scripts/restore.mjs --file daily.bkp --key <key> --info`.
+5. **Try a restore now, not when you need it**: run `node scripts/restore.mjs --from-db --info` (it asks for the Nhost connection string and the key, with the typing hidden; `--name keep.bkp` checks the 14-day copy). With a bucket, download the file and use `--file daily.bkp` instead.
 
 **Restore**: create a new Supabase project, apply `supabase/schema.sql`, then `TARGET_DATABASE_URL=<its connection string> node scripts/restore.mjs --file keep.bkp --key <key> --restore`. The backup holds the data, not the logins (Supabase Auth is not copied, and no passwords are stored anywhere in it): invite the users again.
 
