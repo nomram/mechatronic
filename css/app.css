@@ -1235,3 +1235,11 @@ html.is-m3dmax, html.is-m3dmax body{ overflow: hidden; }
 .still-d { display: none !important; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .still-l { display: none !important; } :root:not([data-theme="light"]) .still-d { display: block !important; } }
 :root[data-theme="dark"] .still-l { display: none !important; } :root[data-theme="dark"] .still-d { display: block !important; }
+
+/* the assistant's "Så tänkte jag": how the question was read and which sources were looked at */
+.think { margin-top: 8px; font-size: 13px; color: var(--muted); }
+.think summary { cursor: pointer; width: fit-content; padding: 2px 0; }
+.think .think-sum { margin: 6px 0 4px; color: var(--text); }
+.think ol { margin: 4px 0 0; padding-left: 20px; display: grid; gap: 3px; }
+.think li.yes { color: var(--text); } .think li.yes::marker { content: "✓ "; color: var(--ok, #3fae72); }
+.think li.skip { opacity: .6; }

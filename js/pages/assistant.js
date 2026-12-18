@@ -22,6 +22,8 @@ import * as LLM from '../local-llm.js';
 import { LOCAL_LIMITS } from '../../modules/llm-tools.js';
 import { buildContext, mentionedMachines, mentionedModels, citationsIn, renderChat, listItems, wantsMessage, wantsChecklist, QUICK_PROMPTS } from '../../modules/assistant.js';
 import { buildPassages, snippet } from '../../modules/rag.js';
+import { makePlan, runPlan, factLines, matchTasks, SOURCES } from '../../modules/assistant-plan.js';
+import { describeInterval } from '../../modules/seed-service.js';
 import { planConversation, nowHint, followUpQuery, searchRequest, wantsActions, dayLabel, SESSION_GAP_MS } from '../../modules/assistant-memory.js';
 import { dueTasks } from '../../modules/service-due.js';
 import { todayStockholm } from '../../modules/calendar-range.js';
@@ -123,13 +125,14 @@ export async function render(ctx) {
             : `<div class="muted" style="margin-top:6px"><b>Det gick inte:</b> ${esc(x.msg)}</div><div class="row wrap" style="margin-top:6px"><button class="btn" data-act="act-ok" data-i="${i}" data-j="${j}">Försök igen</button></div>`;
           return `<div class="card flat actcard" style="margin-top:8px"><div class="row"><b class="grow">${esc(d.title)}</b>${d.writes ? '<span class="chip">ändrar data</span>' : ''}</div>${d.lines.map((l) => `<div class="muted">${esc(l)}</div>`).join('')}${foot}</div>`;
         }).join('');
+        const thinking = m.think && m.think.steps ? `<details class="think"><summary>Så tänkte jag</summary><div class="think-sum">${esc(m.think.summary)}</div><ol>${m.think.steps.map((s) => `<li class="${s.skipped ? 'skip' : s.answers ? 'yes' : ''}"><b>${esc(s.label)}</b> ${esc(s.detail)}</li>`).join('')}</ol></details>` : '';
         const actions = [
           `<button class="btn text" data-act="copy" data-i="${i}">Kopiera</button>`,
           m.items && m.items.length >= 3 ? `<button class="btn text" data-act="tpl" data-i="${i}">Spara som besiktningsmall</button>` : '',
           m.draft ? `<a class="btn text" href="mailto:?subject=${encodeURIComponent('Maskinpark')}&body=${encodeURIComponent(m.content.slice(0, 1500))}">E-post</a><a class="btn text" href="sms:?&body=${encodeURIComponent(m.content.slice(0, 600))}">SMS</a>` : '',
         ].join('');
         return `<div class="msg"><div class="bub ai">${m.text ? raw(renderChat(m.content, known())).__raw : esc(m.content)}${m.note || m.via ? `<div class="muted" style="margin-top:6px">${m.via === 'local' ? 'Offline-modell · ' : m.via === 'groq' ? 'Groq · ' : ''}${esc(m.note || '')}</div>` : ''}
-          ${passages ? `<div class="pcards">${passages}</div>` : ''}${cites.length ? `<div class="row wrap" style="margin-top:8px">${cites.map((c) => `<a class="chip on" href="#/manual/${encodeURIComponent(c.model)}?p=${c.page}">${esc(c.model)} s.${c.page}</a>`).join('')}</div>` : ''}
+          ${thinking}${passages ? `<div class="pcards">${passages}</div>` : ''}${cites.length ? `<div class="row wrap" style="margin-top:8px">${cites.map((c) => `<a class="chip on" href="#/manual/${encodeURIComponent(c.model)}?p=${c.page}">${esc(c.model)} s.${c.page}</a>`).join('')}</div>` : ''}
           ${cards}
           <div class="row wrap" style="margin-top:4px">${actions}</div></div></div>`;
       };
@@ -176,15 +179,35 @@ export async function render(ctx) {
         try {
           typing('Läser maskindata…');
           const fleet = await snapshot();
+          // PLAN FIRST: what kind of answer is wanted, and where is it found? Only then look - and stop at the first source that answers.
+          const thought = makePlan(text, models);
+          typing(thought.summary);
+          const looked = {};                                           // the catalogue lines, found when the plan reaches that step
+          const run = await runPlan(thought, {
+            fakta: async () => { const f = factLines(models, thought.models, thought.aspects); return { found: f.length > 0, answers: thought.aspects.length > 0 && f.length > 0, lines: f.map((x) => `${x.model}: ${x.text}`), detail: f.length ? f.map((x) => `${x.model}: "${x.text}"`).join(' ') : 'Inget om det i modellens fakta.' }; },
+            service: async () => {
+              const lines = [];
+              for (const code of thought.models.slice(0, 2)) { const tasks = await api.service.tasks(code).catch(() => []); for (const h of matchTasks(tasks, text, (t) => t.kind === 'first' ? '' : describeInterval({ kind: t.kind, days: t.every_days, months: t.every_months, hours: t.every_hours }))) lines.push(`${code}: ${h.task}${h.interval ? ' (' + h.interval + ')' : ''}`); }
+              return { found: lines.length > 0, answers: thought.intent === 'service' && lines.length > 0, lines, detail: lines.length ? lines.slice(0, 4).join(' · ') : 'Ingen servicepunkt som passar.' };
+            },
+            manual: async () => ({ found: true, detail: 'Söker i manualerna.' }),                                   // done below, when the manuals are read
+            katalog: async () => { looked.catalog = await catalogOf(text); return { found: !!looked.catalog, detail: looked.catalog ? 'Hittade artiklar.' : 'Inga artiklar.' }; },
+            maskindata: async () => ({ found: true, answers: thought.intent === 'status', detail: 'Läser maskinläget.' }),
+          }, (s, st) => { if (st === 'start') typing(`${SOURCES[s].label}…`); });
+          let skipManuals = !!run.answeredBy && run.answeredBy !== 'manual';        // an earlier step had the answer: no manual is read or searched
+          const factText = [...((run.results.fakta && run.results.fakta.lines) || []), ...((run.results.service && run.results.service.lines) || [])];
+          const factAnswer = run.answeredBy === 'fakta' || run.answeredBy === 'service' ? factText : [];        // what can be shown as THE answer when no AI answers
           const asked = mentionedModels(text, manualCodes);
           const viaMachine = mentionedMachines(text, fleet.machines)[0];
           const machineModel = viaMachine ? manualCodes.find((c) => viaMachine.toUpperCase().startsWith(c.toUpperCase() + '-')) : null;
           const focus = asked[0] || machineModel || null;
           const toLoad = focus && manualCodes.includes(focus) ? [focus] : manualCodes;
           const need = toLoad.filter((c) => !rag.has(c));
-          if (need.length) typing(`Läser in manualen ${need.join(', ')}…`);
-          await rag.load(toLoad, (code, p) => typing(`Läser in manualen ${code}… ${Math.round(p * 100)} %`));
-          typing('Söker i manualerna…');
+          if (!skipManuals) {
+            if (need.length) typing(`Läser in manualen ${need.join(', ')}…`);
+            await rag.load(toLoad, (code, p) => typing(`Läser in manualen ${code}… ${Math.round(p * 100)} %`));
+            typing('Söker i manualerna…');
+          }
           // machine numbers and model codes say WHICH manual (already chosen above) - left in the search text they would only add noise
           let sq = text;
           for (const code of [...mentionedMachines(text, fleet.machines), ...asked]) sq = sq.replace(new RegExp(code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig'), ' ');
@@ -192,25 +215,30 @@ export async function render(ctx) {
           // a short follow-up ("och den andra?") is searched together with the question before it; a weak result in one manual widens to all of them
           const sqf = followUpQuery(sq, history.slice(0, -1));
           const modelFilter = focus && rag.has(focus) ? focus : null;
-          let hits = rag.search(sqf, { model: modelFilter, k: 10 });
-          if (modelFilter && hits.length < 3) { const wider = rag.search(sqf, { k: 10 }).filter((h) => !hits.some((x) => x.doc === h.doc)); hits = [...hits, ...wider].slice(0, 10); }
+          let hits = skipManuals ? [] : rag.search(sqf, { model: modelFilter, k: 10 });
+          if (!skipManuals && modelFilter && hits.length < 3) { const wider = rag.search(sqf, { k: 10 }).filter((h) => !hits.some((x) => x.doc === h.doc)); hits = [...hits, ...wider].slice(0, 10); }
           let hitsUsed = hits;
+          const mt = run.trace.find((x) => x.source === 'manual' && !x.skipped);
+          if (mt) { mt.found = hits.length > 0; mt.answers = hits.length > 0; mt.detail = hits.length ? `${hits.length} träffar${modelFilter ? ' i ' + modelFilter : ''}.` : 'Inga träffar i de inlästa manualerna.'; }
+          const think = { summary: thought.summary, steps: run.trace.map((x) => ({ label: x.label, detail: x.detail, answers: x.answers, skipped: !!x.skipped })) };
           // what goes to the model: the latest part of THIS session word for word, everything older as a short digest, and a hint about now
           const plan = planConversation(history, { now: Date.now() });
           const convo = plan.messages;
           const sessionHint = () => { let page = '', machine = ''; try { page = sessionStorage.getItem('mp_prev_page') || ''; machine = sessionStorage.getItem('mp_last_machine') || ''; } catch { /* none */ } return nowHint({ today: todayStockholm(), time: new Date().toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Stockholm' }), name: ctx.user && ctx.user.display_name, role: ctx.user && ctx.user.role, page, machine }); };
           const fitLines = (t, max) => (t.length <= max ? t : t.slice(0, Math.max(0, max - 20)).replace(/\n[^\n]*$/, '') + '\n(utdraget kortat)');
           const catalogOf = async (q2) => { try { const r = await api.products.search(q2); return r.exact.slice(0, 4).map((p) => `${p.part_number} | ${p.name_sv || p.name_en} | ${p.manufacturer || ''}`).join('\n'); } catch { return ''; } };
-          const catalog = await catalogOf(text);                       // the catalogue is optional: an error just means no matches
+          const catalog = looked.catalog !== undefined ? looked.catalog : (run.answeredBy ? '' : await catalogOf(text));          // the catalogue is optional: an error just means no matches
 
           // Groq: the whole context in one request (also the backup when the offline model cannot run)
           const runGroq = async (hitList = hits, searched = false) => {
             const gp = buildPassages(hitList, { budget: 3600, perPage: 1 });
             const head = [
               sessionHint(),
+              `FRÅGAN TOLKAD SOM: ${thought.summary}`,
+              factText.length ? 'MODELLENS FAKTA (ur Maskinparks modelldata, svara med dessa och nämn modellen):\n' + factText.join('\n') : '',
               plan.summary ? 'TIDIGARE SAMTAL (sammanfattning av det som sagts före meddelandena nedan):\n' + plan.summary : '',
               searched ? 'Du har redan sökt en gång till: svara nu med det du har, och säg rakt ut om något saknas. Svara inte med [[SÖK ...]] igen.' : '',
-              gp.length ? 'MANUALUTDRAG (citera som [MODELL s.N]; finns svaret inte här, säg det):\n' + gp.map((p) => `${p.label} ${p.text}`).join('\n---\n') : 'MANUALUTDRAG: inga träffar i de inlästa manualerna.',
+              gp.length ? 'MANUALUTDRAG (citera som [MODELL s.N]; finns svaret inte här, säg det):\n' + gp.map((p) => `${p.label} ${p.text}`).join('\n---\n') : (skipManuals ? '' : 'MANUALUTDRAG: inga träffar i de inlästa manualerna.'),
               catalog ? 'ARTIKELKATALOG (träffar):\n' + catalog.slice(0, 600) : '',
             ].filter(Boolean).join('\n\n');
             // the maskinpark gets what is left of the request (the server cuts the end, so the order is: what matters most first)
@@ -251,7 +279,9 @@ export async function render(ctx) {
             const want = g.out && g.out.reply ? searchRequest(g.out.reply) : '';
             if (!want) return g;
             typing(`Söker vidare i manualerna: ${want}…`);
-            const more = rag.search(want, { model: modelFilter, k: 10 }); const more2 = more.length < 3 ? rag.search(want, { k: 10 }) : [];
+            if (skipManuals) { skipManuals = false; await rag.load(toLoad, (code, p) => typing(`Läser in manualen ${code}… ${Math.round(p * 100)} %`)); }          // the plan skipped them, but the model wants them after all
+            const mf = focus && rag.has(focus) ? focus : null;
+            const more = rag.search(want, { model: mf, k: 10 }); const more2 = more.length < 3 ? rag.search(want, { k: 10 }) : [];
             const merged = []; for (const h of [...more, ...more2, ...hits]) if (!merged.some((x) => x.doc === h.doc)) merged.push(h);
             hitsUsed = merged.slice(0, 12);
             g = await runGroq(hitsUsed, true);
@@ -265,19 +295,19 @@ export async function render(ctx) {
             catch (e) { logger.error('Offline-modellen:', e); note = `Offline-modellen kunde inte köras (${e && e.message ? e.message : 'okänt fel'}).`; }
             if (!out && groqOk()) { const g = await runGroqSmart(); out = g.out; note = `${note} Använde Groq i stället.${g.note ? ' ' + g.note : ''}`.trim(); via = 'groq'; }
           } else if (via === 'groq') { ({ out, note } = await runGroqSmart()); }
-          else note = 'Ingen AI är inställd - här är de bästa träffarna i manualerna.';
+          else note = factAnswer.length ? 'Ingen AI är inställd - svaret är hämtat direkt ur modellens fakta.' : 'Ingen AI är inställd - här är de bästa träffarna i manualerna.';
           typing(null);
           const passages = buildPassages(hitsUsed, { budget: 4800, perPage: 1 });
 
           const used = passages.slice(0, 5).map((p) => ({ model: p.model, page: p.page, snippet: snippet(p.text, text, 220) }));
           const proposed = out && out.reply ? extractActions(out.reply) : null;
-          if (out && out.reply) history.push({ role: 'assistant', t: Date.now(), content: proposed.text || out.reply, text: true, via, acts: proposed.actions.map((a) => ({ a, state: 'open', msg: '' })), cites: citationsIn(proposed.text || out.reply), items: wantsChecklist(text) ? listItems(out.reply) : [], draft: wantsMessage(text), note });
+          if (out && out.reply) history.push({ role: 'assistant', think, t: Date.now(), content: proposed.text || out.reply, text: true, via, acts: proposed.actions.map((a) => ({ a, state: 'open', msg: '' })), cites: citationsIn(proposed.text || out.reply), items: wantsChecklist(text) ? listItems(out.reply) : [], draft: wantsMessage(text), note });
           else {
             const fleetQ = /maskin|\binne\b|ledig|tillgäng|bokad|försen|service|besiktn|status/i.test(text);
             const lead = via === 'search' ? '' : 'Jag fick inget AI-svar just nu';
             // a question about the machines is answered from the machine data even when no AI answered (and the manual hits, if any, come after it)
-            const body = fleetQ ? 'Så här ser maskinläget ut just nu:\n' + fleet.short.slice(0, 1400) + (used.length ? '\n\nDet här hittade jag i manualerna:' : '') : (used.length ? 'Det här hittade jag i manualerna:' : 'Jag hittade inget om det i de inlästa manualerna.');
-            history.push({ role: 'assistant', via, content: lead ? `${lead} - ${body.charAt(0).toLowerCase()}${body.slice(1)}` : body, passages: used, note });
+            const body = factAnswer.length ? 'Så här står det i modellens fakta:\n' + factAnswer.map((l) => '• ' + l).join('\n') + (used.length ? '\n\nOch det här hittade jag i manualerna:' : '') : fleetQ ? 'Så här ser maskinläget ut just nu:\n' + fleet.short.slice(0, 1400) + (used.length ? '\n\nDet här hittade jag i manualerna:' : '') : (used.length ? 'Det här hittade jag i manualerna:' : 'Jag hittade inget om det i de inlästa manualerna.');
+            history.push({ role: 'assistant', think, via, content: lead ? `${lead} - ${body.charAt(0).toLowerCase()}${body.slice(1)}` : body, passages: used, note });
           }
         } catch (e) {
           typing(null); logger.error('Assistenten:', e);
