@@ -451,3 +451,7 @@ test('the miniatures of connected machines and equipment are links to each other
   assert.match(read('js/pages/dashboard.js'), /data-act="opengear"/);
   assert.match(read('js/util.js'), /style="width:\$\{Number\(size\)\}px;height:\$\{Number\(size\)\}px" loading="lazy"/);
 });
+
+test('a machine page shows the manuals of what is connected, and no plus button on a machine that takes no equipment', () => {
+  const m = read('js/pages/machine.js'); assert.match(m, /gearManuals\(onIt/); assert.match(m, /gearDocs\.map/); assert.match(m, /takesEquipment\(fleet, self\)/);
+});

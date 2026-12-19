@@ -13,7 +13,7 @@ import { activeService, endService, openStartService, openPartRequest, openOrder
 import { shareLinks } from '../../modules/contact-links.js';
 import { openEventDialog } from './event-dialog.js';
 import { optionsOf } from '../../modules/booking-extras.js';
-import { equipmentOn, hostOf } from '../../modules/equipment.js';
+import { equipmentOn, hostOf, takesEquipment, gearManuals } from '../../modules/equipment.js';
 import { openConnectDialog, disconnect } from '../equipment-ui.js';
 import { galleryPanel } from '../machine-gallery.js';
 import { model3dPanel } from '../model3d.js';
@@ -42,7 +42,7 @@ export async function render(ctx) {
       <div class="head-pics">${modelPic(m.model_code, { alt: m.model_code, size: 72 })}${sitsOn ? html`<a class="head-host" href="#/m/${encodeURIComponent(sitsOn.number)}" title="Sitter på ${sitsOn.number}: öppna" aria-label="Öppna ${sitsOn.number}">${modelPic(sitsOn.model_code, { alt: sitsOn.model_code, size: 44 })}</a>` : ''}${onIt.map((g) => html`<span class="head-gear"><a class="gear-link" href="#/m/${encodeURIComponent(g.number)}" title="Öppna ${g.number}" aria-label="Öppna ${g.number}">${modelPic(g.model_code, { alt: g.model_code, size: 44 })}</a><button type="button" class="gear-x" data-act="unequip" data-id="${g.id}" aria-label="Koppla loss ${g.number}" title="Koppla loss ${g.number}">${icon('close', 12)}</button></span>`)}</div>
       <div class="grow"><div class="sub">${m.model ? m.model.name : m.model_code}${m.model && m.model.manufacturer ? ' · ' + m.model.manufacturer : ''}</div><h1>${m.number}</h1>${m.name ? html`<div class="muted">${m.name}</div>` : ''}
         ${onIt.length ? html`<div class="muted small">Utrustad med ${onIt.map((g) => g.model_name || g.model_code).join(' + ')}</div>` : ''}
-        ${isGear ? '' : html`<div><button type="button" class="equip-plus" data-act="equip" aria-label="Koppla utrustning" title="Koppla utrustning till ${m.number}">${icon('add', 26)}</button></div>`}
+        ${isGear || !takesEquipment(fleet, self) ? '' : html`<div><button type="button" class="equip-plus" data-act="equip" aria-label="Koppla utrustning" title="Koppla utrustning till ${m.number}">${icon('add', 26)}</button></div>`}
         ${isGear ? html`<div class="equip-line">${sitsOn ? html`Sitter på <a href="#/m/${encodeURIComponent(sitsOn.number)}">${sitsOn.number}</a> <button type="button" class="btn text sm" data-act="unequip" data-id="${m.id}">Koppla loss</button><button type="button" class="btn text sm" data-act="equip">Flytta</button>` : html`Ledig, sitter inte på någon maskin. <button type="button" class="btn sm" data-act="equip">${icon('add', 16)} Koppla till maskin</button>`}</div>` : ''}</div>
       ${m.archived_at ? html`<span class="badge danger">Arkiverad</span>` : ''}
       <button class="btn" data-act="callmachine">${icon('phone', 18)} Samtal</button>
@@ -71,13 +71,16 @@ export async function render(ctx) {
 async function overview(ctx, m, fleet = []) {
   const { api } = ctx;
   const url = labelUrl(m.public_token);          // what customers get: the random token, never the number
+  const onIt = m.model && m.model.category === 'utrustning' ? [] : equipmentOn(fleet, m.id);   // what sits on this machine: its manuals are shown next to this one's
   const f = (k) => m[k] || '';
   // everything this page shows is asked at the same time (it used to be six waits in a row); the model's spare parts list, circuits ... are `docs`.
   // For mechanics only (the public QR page never loads these): notes from the running inspection and parts waiting to be ordered for this machine
-  const [users, gallery, docs, notes, wanted, running] = await Promise.all([
+  const [users, gallery, docs, gearDocs, notes, wanted, running] = await Promise.all([
     ctx.isAdmin ? api.users.list().catch(() => []) : [],
     galleryPanel(ctx, m),
     api.documents.list(m.model_code).catch(() => []),
+    // the manuals of what is connected (they follow the pairs: disconnect and they are gone from here)
+    onIt.length ? Promise.all([api.models.list().catch(() => []), ...onIt.map((g) => api.documents.list(g.model_code).catch(() => []))]).then(([models, ...lists]) => gearManuals(onIt, models, lists)) : [],
     api.inspections.notes().then((l) => l.filter((n) => n.machine_id === m.id)).catch(() => []),
     api.parts.list({ status: ['requested', 'ordered'] }).then((l) => l.filter((p) => p.machine_id === m.id)).catch(() => []),
     api.inspections.board().then((l) => l.filter((i) => i.machine_id === m.id && isLive(i))).catch(() => [])]);
@@ -92,6 +95,7 @@ async function overview(ctx, m, fleet = []) {
         <button class="btn primary big" data-act="incoming">${icon('checklist', 20)} Maskin inkommen - starta besiktning</button>
         ${m.model && (m.model.manual_path || m.model.manual_url) ? html`<a class="btn big" href="${m.model.manual_path ? '#/manual/' + encodeURIComponent(m.model_code) : m.model.manual_url}" ${m.model.manual_path ? '' : html`target="_blank" rel="noopener noreferrer"`}>${icon('book', 20)} Manual</a>` : ''}
         ${docs.map((d) => html`<a class="btn big" href="#/manual/${encodeURIComponent(d.code)}">${icon('book', 20)} ${d.title}</a>`)}
+        ${gearDocs.map((d) => html`<a class="btn big" href="${d.href}" ${d.external ? html`target="_blank" rel="noopener noreferrer"` : ''}>${icon('book', 20)} ${d.label}</a>`)}
         <button class="btn big" data-act="rent">${icon('basket', 20)} Hyr ut</button>
         <button class="btn big" data-act="svc">${icon('wrench', 20)} Service</button>
         <button class="btn big" data-act="book">${icon('calendar', 20)} Boka</button>

@@ -4,10 +4,20 @@
 // A machine row carries `host_id`: for a piece of equipment, the machine it is on (null = free). A machine can have several pieces of
 // equipment, but not two of the same model. A piece of equipment is on one machine at a time.
 
-// Some equipment only fits some machines: the ST-5 VC weigh cell is for ST-5 machines only (same rule in connect_equipment).
-const ONLY_ON = { ST5VC: ['ST5OV'] };
-/** does this piece of equipment fit that machine? */
-export const fits = (equipment, host) => { const only = ONLY_ON[equipment && equipment.model_code]; return !only || only.includes(host && host.model_code); };
+// What fits what (the same rule is in connect_equipment): the data logger and flow meter go on Häny and AHLM machines (the IC pumps and the ST-5),
+// the ST-5 VC weigh cell on the ST-5 OV only. Nothing of these goes on a Marini rig or the TEI drill: those take no connected equipment.
+const RULES = { 'DPV-H': { makers: ['HÄNY', 'AHLM'] }, 'FM-H': { makers: ['HÄNY', 'AHLM'] }, ST5VC: { models: ['ST5OV'] } };
+const WHY = { 'DPV-H': 'DPV-H dataloggern passar bara på Häny- och AHLM-maskiner.', 'FM-H': 'Flödesmätaren passar bara på Häny- och AHLM-maskiner.', ST5VC: 'ST-5 VC vågcell passar bara på ST-5-maskiner.' };
+/** does this piece of equipment fit that machine? (equipment without a rule fits anywhere) */
+export const fits = (equipment, host) => {
+  const rule = RULES[equipment && equipment.model_code]; if (!rule) return true;
+  if (rule.models) return rule.models.includes(host && host.model_code);
+  return rule.makers.includes(String((host && (host.model_manufacturer || (host.model && host.model.manufacturer))) || '').toUpperCase());
+};
+/** why it does not fit (a sentence) */
+export const whyNot = (equipment) => WHY[equipment && equipment.model_code] || 'Utrustningen passar inte på den maskinen.';
+/** can ANY piece of equipment be connected to this machine? (a Marini rig or the HEMH drill: no - the plus button is not shown) */
+export const takesEquipment = (machines, host) => (machines || []).some((x) => live(x) && isGear(x) && fits(x, host));
 
 const isGear = (m) => m && m.model_category === 'utrustning';
 const live = (m) => m && !m.archived_at;
@@ -17,6 +27,23 @@ export const equipmentOn = (machines, hostId) => (machines || []).filter((x) => 
 
 /** the machine a piece of equipment is on, or null (also null when that machine is archived or gone) */
 export const hostOf = (machines, equipment) => (equipment && equipment.host_id ? (machines || []).find((x) => x.id === equipment.host_id && live(x)) || null : null);
+
+/**
+ * The manual buttons of the equipment on a machine, in the order the equipment is shown: "Manual - DPV-H", and for a model with documents of its
+ * own (the flow meter's) "Manual - FM-H" when that is its only one, else "<document> - FM-H".
+ * @returns {{label: string, href: string, external?: boolean}[]}
+ */
+export function gearManuals(gear, models, docLists) {
+  const out = [];
+  (gear || []).forEach((g, i) => {
+    const code = g.model_code; const model = (models || []).find((x) => x.code === code) || {};
+    const docs = (docLists && docLists[i]) || [];
+    const main = model.manual_path ? { href: '#/manual/' + encodeURIComponent(code) } : model.manual_url ? { href: model.manual_url, external: true } : null;
+    if (main) out.push({ label: 'Manual - ' + code, ...main });
+    for (const d of docs) out.push({ label: (!main && docs.length === 1 ? 'Manual' : d.title) + ' - ' + code, href: '#/manual/' + encodeURIComponent(d.code) });
+  });
+  return out;
+}
 
 /** every piece of equipment, with where it is: for the picker ("DPV-H-1 · free" / "FM-H-1 · on IC310-1") */
 export function gearList(machines) {
@@ -33,7 +60,7 @@ export function planConnect(machines, equipmentId, hostId, replace = false) {
   if (!e || !h) return { ok: false, conflict: 'invalid', message: 'Maskinen finns inte.' };
   if (!isGear(e)) return { ok: false, conflict: 'invalid', message: 'Bara utrustning kan kopplas till en maskin.' };
   if (isGear(h)) return { ok: false, conflict: 'invalid', message: 'Utrustning kan inte kopplas till annan utrustning.' };
-  if (!fits(e, h)) return { ok: false, conflict: 'invalid', message: 'ST-5 VC vågcell passar bara på ST-5-maskiner.' };
+  if (!fits(e, h)) return { ok: false, conflict: 'invalid', message: whyNot(e) };
   if (e.host_id === h.id) return { ok: true, unchanged: true, set: [], equipment: e.number, host: h.number };
   const cur = hostOf(machines, e);
   if (cur && !replace) return { ok: false, conflict: 'elsewhere', equipment: e.number, host_id: cur.id, host: cur.number, new_host: h.number };
