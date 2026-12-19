@@ -1,0 +1,57 @@
+name: keepalive-nhost
+
+# Keeps the Nhost project that holds the nightly backup from being paused. Nhost's free plan allows ONE project and pauses it after a week of
+# inactivity (https://nhost.io/pricing). What counts as activity is not documented, so every run does a real database query AND plain HTTPS requests
+# to the project's own services (scripts/nhost-keepalive.mjs). If the project is already paused the run fails and opens a GitHub issue (an e-mail);
+# the issue closes by itself once a later run works. Needs the secret the backup already uses: BACKUP_TARGET_DATABASE_URL.
+# A paid Nhost plan cannot be paused. GitHub also disables scheduled workflows after 60 days without a commit: open the Actions tab now and then.
+
+on:
+  schedule:
+    - cron: '41 5 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: keepalive-nhost
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Ping Nhost
+        env:
+          BACKUP_TARGET_DATABASE_URL: ${{ secrets.BACKUP_TARGET_DATABASE_URL }}
+        run: node scripts/nhost-keepalive.mjs
+
+      - name: Open or update an issue when it fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Nhost keep-alive is failing"
+          body="The Nhost project that holds the nightly backup did not answer. It is most likely **paused** (the free plan pauses a project after a week without activity): open the Nhost dashboard and unpause it. Until then the nightly backup cannot be stored."$'\n\n'"Run: $RUN_URL"$'\n\n'"This issue closes itself when a later run succeeds."
+          n=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
+          if [ -n "$n" ]; then gh issue comment "$n" --body "$body"; else gh issue create --title "$title" --body "$body"; fi
+
+      - name: Close the issue once it works again
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          n=$(gh issue list --state open --search 'in:title "Nhost keep-alive is failing"' --json number --jq '.[0].number // empty')
+          if [ -n "$n" ]; then gh issue close "$n" --comment "Healthy again."; fi
