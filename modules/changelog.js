@@ -9,6 +9,7 @@ export const CHANGELOG = [
     'Maskinkorten är rättade när en maskin har utrustning, och ST-5 visas hel med nya bilder från 3D-modellen.',
     'Mörkt läge: bilderna ligger på mörk botten med en tunn vit kant.',
     'Knappen på utrustningens sida heter nu "Hyr ut med …".',
+    'Skärpt säkerhet: utloggning rensar det som sparats på enheten, och utskick kräver rätt behörighet.',
   ] },
   { id: '2026-12-18', title: 'Utrustning, meddelanden och en klokare assistent', items: [
     'Utrustning (dataloggare, flödesmätare och vågcell) visas under maskinerna och kan kopplas till en maskin med plusknappen vid maskinens bild. Sitter utrustningen redan på en annan maskin får du veta vilken och kan flytta den.',

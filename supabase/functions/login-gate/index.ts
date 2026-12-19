@@ -62,7 +62,9 @@ Deno.serve(async (req) => {
   let body: Record<string, unknown>;
   try { body = await req.json(); } catch { return json(400, { error: 'bad request' }, cors); }
   const action = String(body.action ?? '');
-  const salt = env('THROTTLE_SALT') || 'change-me';
+  const salt = env('THROTTLE_SALT');
+  const challengeSecret = env('CHALLENGE_SECRET');
+  if (salt.length < 16 || challengeSecret.length < 16) return json(500, { error: 'inloggningen är inte konfigurerad' }, cors);      // never fall back to a published default
   const country = countryFrom(req.headers);
   const ipKey = 'i:' + await hashIp(clientIp(req.headers), salt);
   const allowed = await allowedCountries();
@@ -83,7 +85,7 @@ Deno.serve(async (req) => {
 
   if (action === 'status') {
     const d = worst(decide(await attemptsFor(emailKey)), decide(await attemptsFor(ipKey)));
-    const challenge = d.needsSlider ? await makeChallenge(env('CHALLENGE_SECRET') || salt) : null;
+    const challenge = d.needsSlider ? await makeChallenge(challengeSecret) : null;
     return json(200, { needsSlider: d.needsSlider, locked: d.locked, retryAfterSec: Math.ceil(d.retryAfterMs / 1000), challenge }, cors);
   }
 
@@ -116,7 +118,7 @@ Deno.serve(async (req) => {
     return json(429, { error: 'För många försök. Vänta en stund och försök igen.', retryAfterSec: Math.ceil(d.retryAfterMs / 1000) }, cors);
   }
   if (d.needsSlider) {
-    const c = await checkChallenge(env('CHALLENGE_SECRET') || salt, String(body.challenge ?? ''));
+    const c = await checkChallenge(challengeSecret, String(body.challenge ?? ''));
     const human = looksHuman(body.trace as { w: number; pts: [number, number][] });
     let fresh = false;
     if (c.ok && human.ok) {                                  // single use: a recorded trace cannot be replayed
@@ -124,7 +126,7 @@ Deno.serve(async (req) => {
       fresh = !error;
     }
     if (!(c.ok && human.ok && fresh)) {
-      const challenge = await makeChallenge(env('CHALLENGE_SECRET') || salt);
+      const challenge = await makeChallenge(challengeSecret);
       return json(428, { error: 'Dra reglaget för att visa att du är människa.', needsSlider: true, challenge }, cors);
     }
   }
@@ -138,7 +140,7 @@ Deno.serve(async (req) => {
     await record(emailKey, false); await record(ipKey, false);
     await audit('login.failed', { email_hash: emailKey.slice(2), country, fails: d.fails + 1 });
     const next = worst(decide(await attemptsFor(emailKey)), decide(await attemptsFor(ipKey)));
-    return json(401, { error: 'Fel e-post eller lösenord.', needsSlider: next.needsSlider, challenge: next.needsSlider ? await makeChallenge(env('CHALLENGE_SECRET') || salt) : null }, cors);
+    return json(401, { error: 'Fel e-post eller lösenord.', needsSlider: next.needsSlider, challenge: next.needsSlider ? await makeChallenge(challengeSecret) : null }, cors);
   }
 
   const { data: profile } = await admin.from('profiles').select('active, role').eq('id', session.user.id).maybeSingle();

@@ -86,6 +86,7 @@ await denied('anon cannot read profiles', () => as('anon', '', `select * from pu
 await denied('anon cannot read audit_log', () => as('anon', '', `select * from public.audit_log`));
 await denied('anon cannot insert calendar events', () => as('anon', '', `insert into public.calendar_events (machine_id,kind,starts_at,ends_at,created_by) values (gen_random_uuid(),'rental',now(),now()+interval '1 day',gen_random_uuid())`));
 await denied('anon cannot call create_machine', () => as('anon', '', `select public.create_machine(gen_random_uuid(),'X')`));
+await denied('anon cannot call search_products (it also checks is_staff inside)', () => as('anon', '', `select * from public.search_products('pump', 5)`));
 await denied('anon cannot call verify_audit_chain', () => as('anon', '', `select * from public.verify_audit_chain()`));
 await denied('anon cannot call admin_set_role', () => as('anon', '', `select public.admin_set_role($1,'admin')`, [M]));
 await denied('anon cannot call import_products', () => as('anon', '', `select public.import_products('[]'::jsonb)`));

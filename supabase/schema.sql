@@ -1971,3 +1971,7 @@ begin
 end $$;
 revoke all on function public.disconnect_equipment(uuid) from public, anon;
 grant execute on function public.disconnect_equipment(uuid) to authenticated;
+
+-- the catalogue search is for signed-in staff: a function created again gets the default grant to everybody, so take it away from anon explicitly
+revoke execute on function public.search_products(text, int) from public, anon;
+grant execute on function public.search_products(text, int) to authenticated;

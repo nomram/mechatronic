@@ -92,6 +92,7 @@ Deno.serve(async (req) => {
 
   try {
     if (action === 'broadcast') {
+      if (me.role !== 'admin') return json(403, { error: 'bara administratörer' }, cors);      // mail to everybody who subscribed: not for every account
       const subject = String(body.subject ?? '').slice(0, 150);
       const text = String(body.text ?? '').slice(0, 5000);
       if (!subject || !text) return json(400, { error: 'ämne och text krävs' }, cors);
@@ -120,6 +121,11 @@ Deno.serve(async (req) => {
 
     // a parts order: one mail to the warehouse (from the app's own mail account, Reply-To the mechanic) and a confirmation text to the mechanic
     if (action === 'order_parts') {
+      // a brake so that one account cannot flood the warehouse (or the phone gateways) with orders: 12 an hour per person
+      const okey = 'o:' + await hashIp(who!.user!.id, env('THROTTLE_SALT') || 'change-me');
+      const { count: placed } = await service.from('login_attempts').select('id', { count: 'exact', head: true }).eq('key_hash', okey).gte('at', new Date(Date.now() - 3600_000).toISOString());
+      if ((placed ?? 0) >= 12) return json(429, { error: 'Många beställningar den senaste timmen. Vänta en stund.', code: 'ratelimit' }, cors);
+      await service.from('login_attempts').insert({ key_hash: okey, ok: false });
       const items = cleanOrderItems(body.items);
       if (!items.length) return json(400, { error: 'Beställningen är tom.' }, cors);
       const { data: se } = await service.from('settings').select('value').eq('key', 'stock_email').maybeSingle();
@@ -145,6 +151,7 @@ Deno.serve(async (req) => {
     }
 
     if (action === 'sms') {
+      if (me.role !== 'admin') return json(403, { error: 'bara administratörer' }, cors);      // a text to any number: never from an ordinary account
       const r = await sendSms(String(body.phone ?? ''), smsText('', String(body.text ?? '')));
       if (!r.addresses) return json(400, { error: 'ingen SMS-gateway är inställd för det här numret' }, cors);
       await asUser.rpc('log_client_event', { p_action: 'sms.sent', p_details: { gateways: r.addresses, delivered_to_gateway: r.sent } });

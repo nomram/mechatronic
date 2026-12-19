@@ -6,8 +6,9 @@
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' };
 export const esc = (v) => String(v ?? '').replace(/[&<>"'`]/g, (c) => ESC[c]);
 
-export const raw = (s) => { const o = { __raw: String(s ?? '') }; Object.defineProperty(o, 'toString', { value() { return this.__raw; } }); return o; };   // toString: assigning it to innerHTML just works
-const toHtml = (v) => (Array.isArray(v) ? v.map(toHtml).join('') : v && typeof v === 'object' && '__raw' in v ? v.__raw : esc(v));
+const TRUSTED = new WeakSet();    // only objects made by raw() count as markup: a JSON value from the server that happens to carry a "__raw" key is just data and gets escaped
+export const raw = (s) => { const o = { __raw: String(s ?? '') }; Object.defineProperty(o, 'toString', { value() { return this.__raw; } }); TRUSTED.add(o); return o; };   // toString: assigning it to innerHTML just works
+const toHtml = (v) => (Array.isArray(v) ? v.map(toHtml).join('') : v && typeof v === 'object' && TRUSTED.has(v) ? v.__raw : esc(v));
 export function html(strings, ...vals) {
   let out = '';
   strings.forEach((s, i) => { out += s; if (i < vals.length) out += toHtml(vals[i]); });

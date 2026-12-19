@@ -6,3 +6,6 @@ node_modules/
 .env
 .env.*
 /_site/
+
+# the Supabase CLI link file: local state, never committed
+supabase/.temp/

@@ -1,0 +1,51 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { html, raw, asHtml } from '../../js/util.js';
+import { wipePrivateData } from '../../js/private-data.js';
+
+const read = (p) => fs.readFileSync(new URL('../../' + p, import.meta.url), 'utf8');
+
+test('markup is only what raw() / html`` made: a server value that carries a "__raw" key is text, not HTML', () => {
+  const fromServer = JSON.parse('{"__raw":"<img src=x onerror=alert(1)>"}');
+  assert.equal(asHtml(html`<p>${fromServer}</p>`), '<p>[object Object]</p>');
+  assert.equal(asHtml(html`<p>${'<b>x</b>'}</p>`), '<p>&lt;b&gt;x&lt;/b&gt;</p>');
+  assert.equal(asHtml(html`<p>${raw('<b>ok</b>')}</p>`), '<p><b>ok</b></p>');
+  assert.equal(asHtml(html`<ul>${[1, 2].map((n) => html`<li>${n}</li>`)}</ul>`), '<ul><li>1</li><li>2</li></ul>');
+  assert.equal(asHtml(html`<a title="${'"><script>'}">`), '<a title="&quot;&gt;&lt;script&gt;">');
+});
+
+test('signing out removes what is private to the person (own key, conversation, drafts, basket) and keeps device settings', () => {
+  const storage = { mp_groq_key: 'gsk_x', mp_chat_v2_u1: '[]', mp_drafts: '{}', mp_basket_u1: '[]', mp_ai_usage: '{}', mp_theme: 'dark', mp_size: 'large', mp_tour_v1: '1', other: '1' };
+  Object.defineProperty(storage, 'removeItem', { value: (k) => { delete storage[k]; } });          // like localStorage: the keys are the enumerable properties
+  assert.equal(wipePrivateData(storage), 5);
+  assert.deepEqual(Object.keys(storage).sort(), ['mp_size', 'mp_theme', 'mp_tour_v1', 'other']);
+});
+
+test('the page may load scripts only from the exact libraries it uses, not from whole CDNs', () => {
+  const csp = read('index.html').match(/Content-Security-Policy" content="([^"]+)"/)[1];
+  const script = csp.match(/script-src ([^;]+)/)[1];
+  assert.doesNotMatch(script, /cdnjs\.cloudflare\.com(?!\/ajax\/libs\/)/, 'cdnjs hosts hundreds of libraries, some of which run any markup as code');
+  assert.doesNotMatch(script, /cdn\.jsdelivr\.net(?!\/npm\/)/, 'jsdelivr /gh/ serves anybody\'s repository');
+  assert.match(csp, /object-src 'none'/); assert.match(csp, /base-uri 'self'/);
+  assert.doesNotMatch(script, /'unsafe-inline'|'unsafe-eval'/);
+  for (const tag of read('index.html').match(/<script [^>]*src="https:[^>]*>/g) || []) assert.match(tag, /integrity="sha384-/, tag);
+});
+
+test('the Edge Functions: outward mail and free-form SMS are administrator only, no published default secrets, mail headers cannot be injected', () => {
+  const fm = read('supabase/functions/fleet-mail/index.ts');
+  assert.match(fm, /if \(action === 'broadcast'\) \{\s*\n\s*if \(me\.role !== 'admin'\)/);
+  assert.match(fm, /if \(action === 'sms'\) \{\s*\n\s*if \(me\.role !== 'admin'\)/);
+  assert.match(fm, /if \(\(placed \?\? 0\) >= 12\)/);
+  const lg = read('supabase/functions/login-gate/index.ts');
+  assert.doesNotMatch(lg, /\|\| 'change-me'/); assert.doesNotMatch(lg, /CHALLENGE_SECRET'\) \|\| salt/);
+  const mail = read('supabase/functions/_shared/mail.js');
+  assert.match(mail, /const oneLine = /); assert.match(mail, /isPlainEmail\(to\)/);
+  for (const f of ['admin-users', 'assistant', 'fleet-mail']) assert.match(read(`supabase/functions/${f}/index.ts`), /role !== 'admin'|\['mechanic', 'admin'\]\.includes\(me\.role\)/, f);
+});
+
+test('the database: anon can run nothing but the customer\'s own functions', () => {
+  const s = read('supabase/schema.sql');
+  assert.match(s, /revoke execute on function public\.search_products\(text, int\) from public, anon;/);
+  assert.match(s, /grant execute on function public\.public_machine\(text\), public\.public_contact\(\), public\.audit_head\(\),\s*\n\s*public\.keepalive_ping\(\), public\.get_manual_key\(text\) to anon, authenticated;/);
+});

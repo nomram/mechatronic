@@ -7,6 +7,7 @@
 // the tab closes). The password itself is never stored by the app.
 
 import { publicKeyHeaders } from '../../modules/keys.js';
+import { wipePrivateData } from '../private-data.js';
 import { ApiError, fromSupabase } from './errors.js';
 import { cleanText, hiddenList } from '../../modules/sanitize.js';
 import { cleanOptions } from '../../modules/booking-extras.js';
@@ -116,7 +117,7 @@ export function createSupabaseApi(cfg) {
         await loadProfile(); emit();
         return me;
       },
-      async logout() { await sb.auth.signOut(); me = null; emit(); },
+      async logout() { try { await sb.auth.signOut(); } finally { wipePrivateData(); me = null; emit(); } },
       async reset(email) { await gate({ action: 'reset', email }); return true; },
       async setPassword(pw) { unwrap(await sb.auth.updateUser({ password: pw })); },
     },
