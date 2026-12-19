@@ -7,7 +7,6 @@ export const CHANGELOG = [
     'Plusknappen för utrustning sitter nu under maskinens namn och beskrivning.',
     'ST-5 VC Vågcell går bara att koppla till ST-5-maskiner.',
     'Maskinkorten är rättade när en maskin har utrustning, och ST-5 visas hel med nya bilder från 3D-modellen.',
-    'Mörkt läge: bilderna ligger på mörk botten med en tunn vit kant.',
     'Knappen på utrustningens sida heter nu "Hyr ut med …".',
     'Skärpt säkerhet: utloggning rensar det som sparats på enheten, och utskick kräver rätt behörighet.',
   ] },

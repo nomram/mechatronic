@@ -1233,8 +1233,6 @@ html.is-m3dmax, html.is-m3dmax body{ overflow: hidden; }
 .model-still.wide { width: 100%; height: auto; }
 .model-still.wide img { width: 100%; height: auto; max-height: 260px; object-fit: contain; border-radius: var(--radius-s); }
 .still-d { display: none !important; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .still-l { display: none !important; } :root:not([data-theme="light"]) .still-d { display: block !important; } }
-:root[data-theme="dark"] .still-l { display: none !important; } :root[data-theme="dark"] .still-d { display: block !important; }
 
 /* the assistant's "Så tänkte jag": how the question was read and which sources were looked at */
 .think { margin-top: 8px; font-size: 13px; color: var(--muted); }
@@ -1277,13 +1275,6 @@ html.is-m3dmax, html.is-m3dmax body{ overflow: hidden; }
 .machine-head .equip-plus { margin-top: 10px; }
 .pick-list .item.pick.sel { outline: 2px solid var(--primary); background: var(--primary-soft); }
 
-/* model pictures: the 3D stills are 4:3 with space around the object, so they fill a square frame (the flow meter looked small); in the dark theme
-   every picture sits on a dark ground with a thin white outline, like the favicon */
 /* never cut the object: the whole still is shown; only the flow meter, which is drawn small in its picture, is enlarged a little */
+.model-still { background: #fff; }          /* white ground in both themes: the stills are drawn on white */
 .model-still[data-still="FMH"] img { transform: scale(1.3); }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .model-thumb, :root:not([data-theme="light"]) .model-still { background: #161a22; box-shadow: 0 0 0 1.5px rgba(255,255,255,.88); border: 0; }
-  :root:not([data-theme="light"]) .model-thumb { filter: invert(1) hue-rotate(180deg) brightness(.95) contrast(1.05); }
-}
-:root[data-theme="dark"] .model-thumb, :root[data-theme="dark"] .model-still { background: #161a22; box-shadow: 0 0 0 1.5px rgba(255,255,255,.88); border: 0; }
-:root[data-theme="dark"] .model-thumb { filter: invert(1) hue-rotate(180deg) brightness(.95) contrast(1.05); }
