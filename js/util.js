@@ -58,7 +58,7 @@ export const cardPhoto = (v, small = false) => { const s = MODEL_STILLS[norm(v)]
 export function modelPic(v, { cls = '', size = 72, alt = '', wide = false } = {}) {
   const p = cardPhoto(v, !wide && Number(size) <= 120); if (!p) return '';
   const a2 = esc(alt);
-  if (typeof p === 'string') return wide ? html`<img class="pub-photo model-photo" src="${p}" alt="${alt}" style="margin-bottom:12px">` : html`<img class="model-thumb ${cls}" src="${p}" alt="${alt}" width="${size}" height="${size}" loading="lazy">`;
+  if (typeof p === 'string') return wide ? html`<img class="pub-photo model-photo" src="${p}" alt="${alt}" style="margin-bottom:12px">` : html`<img class="model-thumb ${cls}" src="${p}" alt="${alt}" width="${size}" height="${size}" style="width:${Number(size)}px;height:${Number(size)}px" loading="lazy">`;
   return wide ? raw(`<span class="model-still wide"><img class="pub-photo still-l" src="${p.l}" alt="${a2}"><img class="pub-photo still-d" src="${p.d}" alt=""></span>`)
     : raw(`<span class="model-still ${esc(cls)}" data-still="${esc(norm(v))}" style="width:${Number(size)}px;height:${Number(size)}px"><img class="still-l" src="${p.l}" alt="${a2}" width="${Number(size)}" height="${Number(size)}" loading="lazy"><img class="still-d" src="${p.d}" alt="" width="${Number(size)}" height="${Number(size)}" loading="lazy"></span>`);
 }

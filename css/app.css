@@ -1293,3 +1293,10 @@ html.is-m3dmax, html.is-m3dmax body{ overflow: hidden; }
 .pdf-shell.focus .pdf-panes { margin-top: 0; gap: 4px; }
 
 .fleet-card .mfr { letter-spacing: .04em; text-transform: uppercase; font-size: 11px; opacity: .8; }
+
+/* the miniatures of connected machines and equipment are links to each other */
+.gear-link, .head-host { display: inline-grid; border-radius: 10px; transition: transform .12s, box-shadow .12s; }
+.gear-link:hover, .head-host:hover, .gear-link:focus-visible, .head-host:focus-visible { transform: translateY(-2px); box-shadow: 0 0 0 2px var(--primary); }
+.head-host .model-still, .head-host .model-thumb { border: 1px solid var(--border); border-radius: 10px; }
+.gear-hit { display: inline-grid; border-radius: 10px; cursor: pointer; transition: box-shadow .12s; }
+.gear-hit:hover, .gear-hit:focus-visible { box-shadow: 0 0 0 2px var(--primary); }

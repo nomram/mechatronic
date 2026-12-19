@@ -61,3 +61,12 @@ test('lists that hardly change are kept longer than the rest, and still cleared 
   t = 31_000; await api.machines.update(1, {}); await api.models.list();
   assert.equal(models, 2);                                                 // a write empties everything
 });
+
+test('connecting and disconnecting equipment empties the cache (the page must not show the list from before)', async () => {
+  const { WRITE } = await import('../../js/api/cache.js');
+  for (const m of ['connectEquipment', 'disconnectEquipment', 'reorderImages', 'rotateToken']) assert.ok(WRITE.test(m), m);
+  let calls = 0;
+  const api = withReadCache({ machines: { async list() { calls++; return []; }, async connectEquipment() { return { ok: true }; } } }, { ttl: 60_000 });
+  await api.machines.list(); await api.machines.list(); assert.equal(calls, 1);
+  await api.machines.connectEquipment(); await api.machines.list(); assert.equal(calls, 2);
+});

@@ -7,6 +7,7 @@ export const CHANGELOG = [
     'Manualerna öppnas snabbare: de har en lätt version som standard, och originalet i full kvalitet (HQ) finns under "Fler val".',
     'Manualen kan delas i två vyer med samma dokument på olika sidor, eller visa två sidor bredvid varandra. Helskärm finns som knapp i verktygsfältet.',
     'Maskinerna visar tillverkare (Häny, TEI, Marini, AHLM), och texten "Utrustad med" / "Sitter på" är lugnare tills du pekar på kortet.',
+    'Rättat: att koppla en tredje sak till en maskin (och att koppla loss) visas nu direkt, och utrustningens små bilder är lika stora. Tryck på en liten bild för att öppna dess sida - och tvärtom.',
     'Appen går snabbare: bilderna i listorna är mindre, manualer som du har öppnat sparas på enheten och öppnas direkt nästa gång, och en maskin börjar hämtas redan när du håller fingret på den.',
   ] },
   { id: '2026-12-19', title: 'Fler saker på samma maskin och finare bilder', items: [

@@ -445,3 +445,9 @@ test('every model with machines shows its manufacturer: on the fleet card, in th
   assert.match(read('js/pages/dashboard.js'), /model_manufacturer/); assert.match(read('js/equipment-ui.js'), /model_manufacturer/); assert.match(read('js/pages/machine.js'), /m\.model\.manufacturer/);
   const seed = read('modules/seed-equipment.js'); for (const mf of ['TEI ROCK DRILLS', 'AHLM']) assert.ok(seed.includes(`manufacturer: '${mf}'`), mf);
 });
+
+test('the miniatures of connected machines and equipment are links to each other, and a picture keeps the size it is asked for', () => {
+  const m = read('js/pages/machine.js'); assert.match(m, /class="gear-link" href="#\/m\//); assert.match(m, /class="head-host" href="#\/m\//);
+  assert.match(read('js/pages/dashboard.js'), /data-act="opengear"/);
+  assert.match(read('js/util.js'), /style="width:\$\{Number\(size\)\}px;height:\$\{Number\(size\)\}px" loading="lazy"/);
+});
