@@ -47,15 +47,16 @@ export function formField(form) {
 // product photos of the models (img/models/<CODE>.webp, taken from the company site); only listed codes have one, so no broken images.
 // A code or a model name ("ST5OV", "ST-5 OV", "st 5 ov") is matched ignoring case, spaces and dashes.
 const norm = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-const PHOTO_CODES = new Map(['IC310', 'IC311', 'IC325', 'IC650712', 'MRC30', 'DPV-H', 'ST5OV'].map((c) => [norm(c), c]));
-export const modelPhoto = (v) => { const c = PHOTO_CODES.get(norm(v)); return c ? `img/models/${c}.webp` : ''; };
+const PHOTO_CODES = new Map(['IC310', 'IC311', 'IC325', 'IC650712', 'MRC30', 'DPV-H', 'ST5OV', 'HEMH-20'].map((c) => [norm(c), c]));
+// small = the 240 px copy (img/models/thumb/) for lists and cards: the first page never loads the big pictures
+export const modelPhoto = (v, small = false) => { const c = PHOTO_CODES.get(norm(v)); return c ? `img/models/${small ? 'thumb/' : ''}${c}.webp` : ''; };
 // the ST-5 and the flow meter are shown with the still of their 3D model instead (a light and a dark one: the one that matches the app's background is shown)
 const MODEL_STILLS = { FMH: 'FM-H', ST5OV: 'ST5OV-utan', ST5VC: 'ST5OV-vagcell' };
 /** @returns {{ l: string, d: string } | string} a light/dark pair of stills, or the one photo, or '' */
-export const cardPhoto = (v) => { const s = MODEL_STILLS[norm(v)]; return s ? { l: `img/models/3d/${s}-l.webp`, d: `img/models/3d/${s}-d.webp` } : modelPhoto(v); };
+export const cardPhoto = (v, small = false) => { const s = MODEL_STILLS[norm(v)]; return s ? (small ? { l: `img/models/thumb/3d-${s}-l.webp`, d: `img/models/thumb/3d-${s}-d.webp` } : { l: `img/models/3d/${s}-l.webp`, d: `img/models/3d/${s}-d.webp` }) : modelPhoto(v, small); };
 /** the picture of a model as markup ('' when it has none). wide = a full-width banner (the public page), else a square of `size` px */
 export function modelPic(v, { cls = '', size = 72, alt = '', wide = false } = {}) {
-  const p = cardPhoto(v); if (!p) return '';
+  const p = cardPhoto(v, !wide && Number(size) <= 120); if (!p) return '';
   const a2 = esc(alt);
   if (typeof p === 'string') return wide ? html`<img class="pub-photo model-photo" src="${p}" alt="${alt}" style="margin-bottom:12px">` : html`<img class="model-thumb ${cls}" src="${p}" alt="${alt}" width="${size}" height="${size}" loading="lazy">`;
   return wide ? raw(`<span class="model-still wide"><img class="pub-photo still-l" src="${p.l}" alt="${a2}"><img class="pub-photo still-d" src="${p.d}" alt=""></span>`)

@@ -7,6 +7,24 @@ const idle = (fn) => (window.requestIdleCallback ? window.requestIdleCallback(fn
 const saveData = () => { const c = navigator.connection; return !!(c && (c.saveData || /(^|-)2g$/.test(c.effectiveType || ''))); };
 const once = new Set();
 
+/**
+ * "On intent": a finger or the pointer on a link to a machine starts fetching that machine before the tap is finished (the page asks for it
+ * first thing, and the read cache hands over the very same request). A swipe that was a scroll only costs one small read.
+ * @param {{machines:{get:Function}}} api
+ */
+export function warmOnIntent(api) {
+  if (once.has('intent') || typeof document === 'undefined') return; once.add('intent');
+  const seen = new Map();
+  const on = (ev) => {
+    if (saveData()) return;
+    const a = ev.target && ev.target.closest ? ev.target.closest('a[href^="#/m/"]') : null; if (!a) return;
+    const num = decodeURIComponent((a.getAttribute('href').split('/')[2] || '').split('?')[0]); if (!num) return;
+    const t = Date.now(); if (t - (seen.get(num) || 0) < 10_000) return; seen.set(num, t);
+    try { Promise.resolve(api.machines.get(num)).catch(() => {}); } catch { /* best effort */ }
+  };
+  document.addEventListener('touchstart', on, { passive: true }); document.addEventListener('pointerover', on, { passive: true });
+}
+
 const PAGES = ['dashboard', 'machine', 'calendar', 'catalog', 'scan', 'assistant', 'messages', 'notes', 'manual', 'logs', 'admin'];
 
 export function warmApp() {

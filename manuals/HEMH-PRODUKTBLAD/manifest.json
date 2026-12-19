@@ -1,0 +1,17 @@
+{
+ "v": 1,
+ "name": "HEMH - TEI Rock Drills (datablad)",
+ "bytes": 2169756,
+ "blockSize": 65536,
+ "blocks": 34,
+ "fileId": "f5946749",
+ "sha256": "0c01c3ba26fcdc5edbecacdd5d18c26411f50efa54ab74881a614bc36322502a",
+ "created": "2026-12-19T01:53:06.075Z",
+ "volumes": [
+  {
+   "file": "vol-001.bin",
+   "blocks": 34,
+   "bytes": 2170300
+  }
+ ]
+}

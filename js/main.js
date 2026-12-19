@@ -13,14 +13,14 @@ import * as logger from './logger.js';
 import { createApi } from './api/index.js';
 import { config } from './config.js';
 import * as navHistory from './nav-history.js';
-import { warmApp } from './prefetch.js';
+import { warmApp, warmOnIntent } from './prefetch.js';
 
 logger.installConsoleCapture();
 applyTheme();
 applySize();
 watchSystemTheme();
 
-const api = createApi();
+const api = await createApi();
 window.__mp = { api };          // handy in the browser console while developing; carries no secrets
 const app = document.getElementById('app');
 
@@ -141,7 +141,7 @@ async function routeInner() {
   if (out && typeof out.mount === 'function') { try { const c = out.mount(root, ctx); if (typeof c === 'function') currentCleanup = c; } catch (e) { logger.error('Fel i sidans funktioner:', e); } }
   if (shell !== 'bare') navHistory.retargetBack(root);
   if (moved && !(arrival.back && navHistory.restoreScroll())) window.scrollTo({ top: 0 });
-  if (isStaff()) warmApp();                     // the other pages load in idle time, so the next tap is instant
+  if (isStaff()) { warmApp(); warmOnIntent(api); }     // the other pages load in idle time, so the next tap is instant; a finger on a machine starts fetching it
   document.title = (out && out.title ? out.title + ' · ' : '') + config.appName;
 }
 

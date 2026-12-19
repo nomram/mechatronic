@@ -2,6 +2,10 @@
 // what only an administrator gets - administrator improvements are one general line). Plain Swedish, short, no technical words.
 // To release: put a new entry FIRST with a new `id` (the date) - people who have not seen that id get the notice once.
 export const CHANGELOG = [
+  { id: '2026-12-20', title: 'HEMH1000-20 och snabbare appen', items: [
+    'Nytt i listan: TEI HEMH1000-20, borrmasten för grävmaskin, med bild och tekniska data.',
+    'Appen går snabbare: bilderna i listorna är mindre, manualer som du har öppnat sparas på enheten och öppnas direkt nästa gång, och en maskin börjar hämtas redan när du håller fingret på den.',
+  ] },
   { id: '2026-12-19', title: 'Fler saker på samma maskin och finare bilder', items: [
     'Du kan koppla flera saker till en maskin i samma veva: välj flera i listan och tryck Koppla.',
     'Plusknappen för utrustning sitter nu under maskinens namn och beskrivning.',

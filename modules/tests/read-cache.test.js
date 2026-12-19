@@ -51,3 +51,13 @@ test('a read older than the time limit is asked again; a failed read is not reme
   assert.deepEqual(await api.machines.list(), [2]); assert.equal(n, 2);
   t = 1500; assert.deepEqual(await api.machines.list(), [3]);
 });
+
+test('lists that hardly change are kept longer than the rest, and still cleared by any write', async () => {
+  let t = 0; let models = 0; let machines = 0;
+  const api = withReadCache({ models: { async list() { models++; return []; } }, machines: { async list() { machines++; return []; }, async update() {} } }, { ttl: 1000, longTtl: 60_000, now: () => t });
+  await api.models.list(); await api.machines.list();
+  t = 30_000; await api.models.list(); await api.machines.list();
+  assert.equal(models, 1); assert.equal(machines, 2);                    // 30 s later: the models still from memory, the machines asked again
+  t = 31_000; await api.machines.update(1, {}); await api.models.list();
+  assert.equal(models, 2);                                                 // a write empties everything
+});

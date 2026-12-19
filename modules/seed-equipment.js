@@ -13,6 +13,8 @@ export const EXTRA_MODELS = [
     notes: 'Display och enkel styrning av flöde, tryck och volym. Dataregistrering/loggning via USB, trådlös koppling (Bluetooth) möjlig med en Dialog. Tillverkas av Jean Lutz, säljs av Häny.', options: [] },
   { code: 'FM-H', name: 'Flödesmätare Häny', manufacturer: 'HÄNY', category: 'utrustning', units: 1,
     notes: 'Flödesmätare till Häny-pumparna (IC), modell FLOW 38 (DN25 / PN100, Rp 1-anslutningar, display). Manualen finns under dokument. 3D-modell finns på maskinsidan.', options: [] },
+  { code: 'HEMH-20', name: 'TEI HEMH1000-20', manufacturer: 'TEI ROCK DRILLS', category: 'maskin', units: 1,
+    notes: 'TEI HEMH1000-20: borrmast för grävmaskin (över 25 ton), komplett utrustad för stagborrning. Slaglängd 6 m (längd 7,2 m). Topphammare TE1000 med T76-nacke för stag T52, T73 och T103 (till exempel Ischebeck TITAN). Vinsch, centraliserare samt klämma och brytare (265 mm). Fäste S60 med bultplatta, lätt att byta mot grävmaskinens eget. Hydraulkraft från grävmaskinens hammarkrets, ingen extra hydraulik. TE1000: flöde 269 l/min, tryck 207 bar, vikt 3 134 kg, dragkraft 53 kN. Stänger och kronor ingår inte.', options: [] },
   { code: 'MRC30', name: 'MR C 30', manufacturer: 'MARINI', category: 'maskin', units: 1,
     notes: 'Borrigg på larvband från Marini (vi är återförsäljare). 3D-modell finns på maskinsidan: vrid, flytta och gå runt i den, med hög kvalitet på begäran.', options: [] },
   { code: 'ST5OV', name: 'ST-5 OV', manufacturer: 'AHLM', category: 'maskin', units: 1,

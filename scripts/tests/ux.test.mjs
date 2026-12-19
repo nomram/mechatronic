@@ -214,6 +214,17 @@ test('preloading is idle-time, skipped on data saver and warms the manual from t
   assert.match(p, /requestIdleCallback/); assert.match(p, /saveData/);
   assert.match(read('js/pages/machine.js'), /warmManual\(api, m\.model_code\)/);
   assert.match(read('js/pages/login.js'), /warmApp\(\)/);
+  assert.match(p, /warmOnIntent/); assert.match(read('js/main.js'), /warmOnIntent\(api\)/);
+});
+
+test('the first page loads small pictures (a thumb for every photo and still), the big ones only where a picture is shown large; only the chosen backend is downloaded', () => {
+  const util = read('js/util.js');
+  const codes = [...util.match(/PHOTO_CODES = new Map\(\[([^\]]*)\]/)[1].matchAll(/'([A-Z0-9-]+)'/g)].map((m) => m[1]);
+  for (const c of codes) { assert.ok(fs.existsSync(path.join(root, 'img/models/thumb', `${c}.webp`)), `thumb/${c}.webp`); assert.ok(fs.statSync(path.join(root, 'img/models/thumb', `${c}.webp`)).size < 15000, `thumb ${c} is small`); }
+  for (const f of fs.readdirSync(path.join(root, 'img/models/3d'))) assert.ok(fs.existsSync(path.join(root, 'img/models/thumb', '3d-' + f)), 'thumb of still ' + f);
+  assert.match(util, /cardPhoto\(v, !wide && Number\(size\) <= 120\)/);
+  const idx = read('js/api/index.js'); assert.doesNotMatch(idx, /^import .*(local|supabase)\.js/m); assert.match(idx, /await import\('\.\/local\.js'\)/); assert.match(idx, /import\('\.\/supabase\.js'\)/);
+  assert.match(read('index.html'), /rel="modulepreload" href="js\/api\/supabase\.js"/);
 });
 
 test('the login wait animation respects reduced motion and the week view defaults to 07-19', () => {

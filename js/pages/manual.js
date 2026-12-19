@@ -7,6 +7,7 @@
 import { html, delegate, $, formField, fitHeight, downloadText } from '../util.js';
 import { icon, toast, openDialog } from '../ui.js';
 import { importKey, createReader, validateManifest, ManualError } from '../../modules/manual-crypto.js';
+import { createBlockStore } from '../../modules/block-store.js';
 import { safeFileName } from '../../modules/csv.js';
 import * as logger from '../logger.js';
 
@@ -90,7 +91,7 @@ export async function render(ctx) {
           const res = await fetch(new URL(`${info.path}/manifest.json`, document.baseURI), { cache: 'no-cache' });
           if (!res.ok) throw new ManualError('network', `HTTP ${res.status}`);
           const manifest = validateManifest(await res.json());
-          reader = createReader({ manifest, key: await importKey(info.key), baseUrl: new URL(`${info.path}/`, document.baseURI).href });
+          reader = createReader({ manifest, key: await importKey(info.key), baseUrl: new URL(`${info.path}/`, document.baseURI).href, store: createBlockStore() });
           const { openViewer } = await import('../pdfview.js');
           viewer = await openViewer({
             scroll: $('#scroll', root), pages: $('#pages', root), reader, rotationKey: `mp_rot_${info.model}_${manifest.sha256.slice(0, 8)}`,

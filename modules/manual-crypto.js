@@ -115,9 +115,10 @@ export function validateManifest(m) {
 // ---- read (the viewer, the download, the tests) --------------------------------------------------------------------------------
 /**
  * Random-access reader over the encrypted volumes.
- * @param {{manifest:object, key:CryptoKey, baseUrl:string, fetchImpl?:Function, cacheBlocks?:number, onBytes?:(n:number)=>void}} o
+ * @param {{manifest:object, key:CryptoKey, baseUrl:string, fetchImpl?:Function, cacheBlocks?:number, onBytes?:(n:number)=>void, store?:{get:Function,put:Function}|null}} o
+ * store: an optional persistent block store (modules/block-store.js): blocks already on the device are never downloaded again.
  */
-export function createReader({ manifest, key, baseUrl, fetchImpl = (...a) => globalThis.fetch(...a), cacheBlocks = 64, onBytes = () => {} }) {
+export function createReader({ manifest, key, baseUrl, fetchImpl = (...a) => globalThis.fetch(...a), cacheBlocks = 64, onBytes = () => {}, store = null }) {
   validateManifest(manifest);
   const { blockSize, blocks, bytes } = manifest;
   const fileId = fromHex(manifest.fileId);
@@ -126,12 +127,13 @@ export function createReader({ manifest, key, baseUrl, fetchImpl = (...a) => glo
   const cache = new Map();                                  // block index -> plaintext (small LRU)
   const base = baseUrl.endsWith('/') ? baseUrl : baseUrl + '/';
   const inflight = new Map();                               // block index -> Promise (so two readers never fetch the same block twice)
-  let fetched = 0;
+  let fetched = 0; let network = 0;
+  const hex = manifest.fileId;
 
   const blockLen = (i) => (i === blocks - 1 ? bytes - i * blockSize : blockSize);
   const remember = (i, data) => { cache.set(i, data); if (cache.size > cacheBlocks) cache.delete(cache.keys().next().value); };
 
-  async function fetchRun(first, last) {                     // inclusive block indexes inside ONE volume
+  async function netRun(first, last) {                       // inclusive block indexes inside ONE volume -> Map(block -> ciphertext)
     const v = Math.floor(first / per);
     const local = (i) => (i - v * per) * stride;
     const lastLen = blockLen(last) + TAG;
@@ -141,13 +143,26 @@ export function createReader({ manifest, key, baseUrl, fetchImpl = (...a) => glo
     let buf = new Uint8Array(await res.arrayBuffer());
     if (res.status === 200 && buf.length >= to + 1) buf = buf.subarray(from, to + 1);   // a server that ignored Range sent everything
     if (buf.length !== to - from + 1) throw new ManualError('network', 'the server returned the wrong number of bytes');
-    fetched += buf.length; onBytes(fetched);
+    network += buf.length;
+    const out = new Map();
+    for (let i = first; i <= last; i++) { const s = local(i) - from; out.set(i, buf.slice(s, s + blockLen(i) + TAG)); }
+    return out;
+  }
+
+  async function fetchRun(first, last) {                     // blocks from the device when it has them, the rest from the server in as few requests as possible
+    const cipher = new Map(); const local = new Set();
+    if (store) await Promise.all(Array.from({ length: last - first + 1 }, async (_, k) => { const c = await store.get(hex, first + k); if (c && c.length === blockLen(first + k) + TAG) { cipher.set(first + k, c); local.add(first + k); } }));
+    const misses = []; for (let i = first; i <= last; i++) if (!cipher.has(i)) { const r = misses[misses.length - 1]; if (r && i === r[1] + 1) r[1] = i; else misses.push([i, i]); }
+    for (const [a, b] of misses) for (const [i, c] of await netRun(a, b)) { cipher.set(i, c); if (store) store.put(hex, i, c); }
     const out = new Map();
     for (let i = first; i <= last; i++) {
-      const s = local(i) - from; const len = blockLen(i) + TAG;
-      try {
-        out.set(i, new Uint8Array(await subtle().decrypt({ name: 'AES-GCM', iv: ivFor(fileId, i), additionalData: aadFor(i, blocks) }, key, buf.subarray(s, s + len))));
-      } catch { throw new ManualError('integrity', `block ${i} failed authentication (wrong key, or the file was changed)`); }
+      const c = cipher.get(i); fetched += c.length; onBytes(fetched);
+      const open = (data) => subtle().decrypt({ name: 'AES-GCM', iv: ivFor(fileId, i), additionalData: aadFor(i, blocks) }, key, data);
+      try { out.set(i, new Uint8Array(await open(c))); } catch {
+        if (!local.has(i)) throw new ManualError('integrity', `block ${i} failed authentication (wrong key, or the file was changed)`);
+        try { const fresh = (await netRun(i, i)).get(i); store.put(hex, i, fresh); out.set(i, new Uint8Array(await open(fresh))); }     // a damaged copy on the device: download that block again
+        catch { throw new ManualError('integrity', `block ${i} failed authentication (wrong key, or the file was changed)`); }
+      }
     }
     return out;
   }
@@ -172,7 +187,8 @@ export function createReader({ manifest, key, baseUrl, fetchImpl = (...a) => glo
   return {
     bytes,
     manifest,
-    get fetchedBytes() { return fetched; },
+    get fetchedBytes() { return fetched; },                 // bytes handed to the viewer (from the device or the network)
+    get networkBytes() { return network; },                 // of those, bytes that really came over the network
     /** plaintext bytes [begin, end) of the PDF */
     async read(begin, end) {
       end = Math.min(end, bytes);
