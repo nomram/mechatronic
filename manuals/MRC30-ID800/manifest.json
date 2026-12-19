@@ -1,17 +1,17 @@
 {
  "v": 1,
  "name": "ID 800 manual",
- "bytes": 6660963,
+ "bytes": 2677287,
  "blockSize": 65536,
- "blocks": 102,
- "fileId": "877b71d3",
- "sha256": "69adb64a787b8e04b7e1848a18e7ce87677eb190100c502b6b7e006ea3dfc7eb",
- "created": "2026-12-17T09:15:28.773Z",
+ "blocks": 41,
+ "fileId": "12c873bf",
+ "sha256": "ce5f134d489400733fa0f09b5c8e75c9c72c6ed409286188b250930613345f3e",
+ "created": "2026-12-19T02:21:52.405Z",
  "volumes": [
   {
    "file": "vol-001.bin",
-   "blocks": 102,
-   "bytes": 6662595
+   "blocks": 41,
+   "bytes": 2677943
   }
  ]
 }

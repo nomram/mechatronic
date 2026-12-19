@@ -1,0 +1,17 @@
+{
+ "v": 1,
+ "name": "Manual IC310",
+ "bytes": 25360907,
+ "blockSize": 65536,
+ "blocks": 387,
+ "fileId": "52b3a000",
+ "sha256": "150b365233039097a4e53ad0581c061243c7321cc9e54fb6d04272bbacfd3865",
+ "created": "2026-12-17T10:23:14.685Z",
+ "volumes": [
+  {
+   "file": "vol-001.bin",
+   "blocks": 387,
+   "bytes": 25367099
+  }
+ ]
+}

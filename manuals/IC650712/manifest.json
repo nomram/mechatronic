@@ -1,17 +1,17 @@
 {
  "v": 1,
  "name": "Manual IC650-710/712",
- "bytes": 37479296,
+ "bytes": 24797747,
  "blockSize": 65536,
- "blocks": 572,
- "fileId": "d36af441",
- "sha256": "2987b368c58360cd6abd4e434fcada73d2b1b4b271be1c83b26a514d6eb4f0d6",
- "created": "2026-12-17T10:27:21.134Z",
+ "blocks": 379,
+ "fileId": "d8cd8fbd",
+ "sha256": "06f87746257f72d555a72cdb9518e5556beb105a8a1c4f700bce0ff87ef22ee5",
+ "created": "2026-12-19T02:21:10.559Z",
  "volumes": [
   {
    "file": "vol-001.bin",
-   "blocks": 572,
-   "bytes": 37488448
+   "blocks": 379,
+   "bytes": 24803811
   }
  ]
 }

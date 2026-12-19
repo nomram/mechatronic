@@ -254,7 +254,7 @@ export function createLocalApi(opts = {}) {
     machines: {
       async list({ includeArchived = false } = {}) {
         needStaff();
-        return db.machines.filter((m) => includeArchived || !m.archived_at).map((m) => ({ ...clone(m), availability: avail(m.id), model_name: (db.models.find((x) => x.code === m.model_code) || {}).name || m.model_code,
+        return db.machines.filter((m) => includeArchived || !m.archived_at).map((m) => ({ ...clone(m), availability: avail(m.id), model_manufacturer: (db.models.find((x) => x.code === m.model_code) || {}).manufacturer || '', model_name: (db.models.find((x) => x.code === m.model_code) || {}).name || m.model_code,
           model_category: (db.models.find((x) => x.code === m.model_code) || {}).category || 'maskin', model_options: clone((db.models.find((x) => x.code === m.model_code) || {}).options || []),
           workshop_name: (db.workshops.find((w) => w.id === m.workshop_id) || {}).name || '' }));
       },

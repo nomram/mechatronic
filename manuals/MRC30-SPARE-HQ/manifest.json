@@ -1,0 +1,17 @@
+{
+ "v": 1,
+ "name": "Reservdelslista MR C 30",
+ "bytes": 2021695,
+ "blockSize": 65536,
+ "blocks": 31,
+ "fileId": "77dfa65d",
+ "sha256": "55680828918ca4b02d7e5dccb20f095c44c8baf893b72ce04274f54ee5a4927f",
+ "created": "2026-12-17T09:15:13.960Z",
+ "volumes": [
+  {
+   "file": "vol-001.bin",
+   "blocks": 31,
+   "bytes": 2022191
+  }
+ ]
+}

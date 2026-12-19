@@ -149,7 +149,7 @@ export function createSupabaseApi(cfg) {
         const by = new Map();
         for (const e of evs) { if (!by.has(e.machine_id)) by.set(e.machine_id, []); by.get(e.machine_id).push(e); }
         const checking = new Set(unwrap(checkR).map((i) => i.machine_id));
-        return rows.map((m) => ({ ...m, availability: toApiShape(availability(by.get(m.id) || [], new Date(), { inspecting: checking.has(m.id) })), model_name: m.machine_models?.name || m.model_code, model_category: m.machine_models?.category || 'maskin', model_options: m.machine_models?.options || [], workshop_name: m.workshops?.name || '' }));
+        return rows.map((m) => ({ ...m, availability: toApiShape(availability(by.get(m.id) || [], new Date(), { inspecting: checking.has(m.id) })), model_name: m.machine_models?.name || m.model_code, model_category: m.machine_models?.category || 'maskin', model_options: m.machine_models?.options || [], model_manufacturer: m.machine_models?.manufacturer || '', workshop_name: m.workshops?.name || '' }));
       },
       async get(number) {
         const m = unwrap(await sb.from('machines').select('*, machine_models(*), workshops(name), profiles!machines_assigned_to_fkey(display_name)').eq('number', String(number).toUpperCase()).maybeSingle());

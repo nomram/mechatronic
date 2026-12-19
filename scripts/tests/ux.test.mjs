@@ -426,3 +426,22 @@ test('demo equipment: connect to a machine, one machine at a time, ask before br
   await api.machines.disconnectEquipment(dpv.id); assert.equal((await by('DPV-H-1')).host_id, null);
   assert.ok((await api.audit.list(50)).some((a) => a.entity === 'machines' && JSON.stringify(a.details).includes('host_id')));
 });
+
+test('manuals: the light copy opens by default and the original (HQ) sits next to it; the reader can show one document twice and go full screen', () => {
+  const list = JSON.parse(read('manuals/hq.json')); assert.ok(list.length >= 5);
+  for (const f of list) {
+    const lite = JSON.parse(read(`manuals/${f}/manifest.json`)); const hq = JSON.parse(read(`manuals/${f}-HQ/manifest.json`));
+    assert.ok(lite.bytes < hq.bytes * 0.8, `${f}: the light copy is clearly smaller`);
+    assert.ok(fs.existsSync(path.join(root, `manuals/${f}/text.manifest.json`)), `${f}: the search text follows the light copy`);
+  }
+  const m = read('js/pages/manual.js');
+  assert.match(m, /manuals\/hq\.json/); assert.match(m, /m-hq/); assert.match(m, /readerFor\(`\$\{info\.path\}-HQ`\)/);        // HQ toggle, and the download is always the original
+  assert.match(m, /setSplit/); assert.match(m, /scroll2/); assert.match(m, /'spread'/); assert.match(m, /requestFullscreen/); assert.match(m, /data-act="split"/);
+  const css = read('css/app.css'); assert.match(css, /\.pdf-panes\.split/); assert.match(css, /\.equip-note \{ color: var\(--muted\)/);
+});
+
+test('every model with machines shows its manufacturer: on the fleet card, in the equipment list, on the machine page', () => {
+  for (const f of ['js/api/supabase.js', 'js/api/local.js']) assert.match(read(f), /model_manufacturer/);
+  assert.match(read('js/pages/dashboard.js'), /model_manufacturer/); assert.match(read('js/equipment-ui.js'), /model_manufacturer/); assert.match(read('js/pages/machine.js'), /m\.model\.manufacturer/);
+  const seed = read('modules/seed-equipment.js'); for (const mf of ['TEI ROCK DRILLS', 'AHLM']) assert.ok(seed.includes(`manufacturer: '${mf}'`), mf);
+});

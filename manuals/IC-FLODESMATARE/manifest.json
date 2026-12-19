@@ -1,17 +1,17 @@
 {
  "v": 1,
  "name": "Flödesmätare",
- "bytes": 5942391,
+ "bytes": 3603075,
  "blockSize": 65536,
- "blocks": 91,
- "fileId": "acadc4c8",
- "sha256": "cf6a9de743880c93745f0ec37829dd7c87fe36dc47d520476eca460aa22226b2",
- "created": "2026-12-17T10:27:58.805Z",
+ "blocks": 55,
+ "fileId": "790e2259",
+ "sha256": "2a01883ef100139ba667b673ae4c7ce29400f1de97b8b1476366b1d177ff2aec",
+ "created": "2026-12-19T02:21:58.533Z",
  "volumes": [
   {
    "file": "vol-001.bin",
-   "blocks": 91,
-   "bytes": 5943847
+   "blocks": 55,
+   "bytes": 3603955
   }
  ]
 }

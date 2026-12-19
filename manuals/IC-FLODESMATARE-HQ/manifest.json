@@ -1,0 +1,17 @@
+{
+ "v": 1,
+ "name": "Flödesmätare",
+ "bytes": 5942391,
+ "blockSize": 65536,
+ "blocks": 91,
+ "fileId": "acadc4c8",
+ "sha256": "cf6a9de743880c93745f0ec37829dd7c87fe36dc47d520476eca460aa22226b2",
+ "created": "2026-12-17T10:27:58.805Z",
+ "volumes": [
+  {
+   "file": "vol-001.bin",
+   "blocks": 91,
+   "bytes": 5943847
+  }
+ ]
+}

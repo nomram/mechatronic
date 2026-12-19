@@ -1255,7 +1255,11 @@ html.is-m3dmax, html.is-m3dmax body{ overflow: hidden; }
 .fleet-plus { color: var(--muted); font-weight: 600; }
 .fleet-gear { width: 40px; height: 40px; }
 .model-thumb.fleet-gear { width: 40px; height: 40px; }
-.equip-note { color: var(--primary); font-weight: 550; }
+/* "Utrustad med ..." / "Sitter på ...": quiet until you point at the card, then it picks up the accent colour */
+.equip-note { color: var(--muted); font-weight: 500; opacity: .75; transition: color .15s, opacity .15s; }
+.fleet-card:hover .equip-note, .fleet-card:focus-visible .equip-note, .equip-note:hover { color: var(--primary); opacity: 1; }
+.equip-line a { color: inherit; text-decoration: underline dotted; text-underline-offset: 3px; transition: color .15s; }
+.equip-line a:hover, .equip-line a:focus-visible { color: var(--primary); text-decoration-style: solid; }
 .pick-list .item.pick { width: 100%; text-align: left; display: flex; align-items: center; gap: 12px; background: none; border: 0; border-bottom: 1px solid var(--border); padding: 10px 4px; cursor: pointer; color: inherit; font: inherit; }
 .pick-list .item.pick:hover { background: var(--surface-2); }
 .pick-list .item.pick.on { opacity: .7; cursor: default; }
@@ -1278,3 +1282,14 @@ html.is-m3dmax, html.is-m3dmax body{ overflow: hidden; }
 /* never cut the object: the whole still is shown; only the flow meter, which is drawn small in its picture, is enlarged a little */
 .model-still { background: #fff; }          /* white ground in both themes: the stills are drawn on white */
 .model-still[data-still="FMH"] img { transform: scale(1.3); }
+
+/* PDF reader: the same document twice (split / two pages side by side) */
+.pdf-panes { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.pdf-panes .pdf-scroll { margin-top: 0; flex: 1 1 0; min-height: 0; min-width: 0; }
+.pdf-panes.split { flex-direction: column; }
+@media (min-width: 900px) and (orientation: landscape) { .pdf-panes.split { flex-direction: row; } }
+.pdf-panes.split .pdf-scroll { outline: 2px solid transparent; outline-offset: -2px; transition: outline-color .15s; }
+.pdf-panes.split .pdf-scroll.active-pane { outline-color: var(--primary); }
+.pdf-shell.focus .pdf-panes { margin-top: 0; gap: 4px; }
+
+.fleet-card .mfr { letter-spacing: .04em; text-transform: uppercase; font-size: 11px; opacity: .8; }
