@@ -16,6 +16,7 @@ import { optionsOf } from '../../modules/booking-extras.js';
 import { equipmentOn, hostOf, takesEquipment, gearManuals } from '../../modules/equipment.js';
 import { openConnectDialog, disconnect } from '../equipment-ui.js';
 import { galleryPanel } from '../machine-gallery.js';
+import { modelStrip } from '../model-strip.js';
 import { model3dPanel } from '../model3d.js';
 import { warmManual } from '../prefetch.js';
 import * as logger from '../logger.js';
@@ -88,6 +89,7 @@ async function overview(ctx, m, fleet = []) {
   const self = fleet.find((x) => x.id === m.id);
   const partners = self && self.model_category === 'utrustning' ? fleet.filter((x) => x.model_category !== 'utrustning' && !x.archived_at && optionsOf({ options: x.model_options }).items.some((i) => i.model === m.model_code)) : [];
   const inspUrl = (id) => `#/m/${encodeURIComponent(m.number)}/besiktning/${id}`;
+  const strip = modelStrip(m.model_code, m.number);           // extra product pictures of the model (scroll sideways), for models that have them
   const model3d = model3dPanel(m.model_code);                // a picture with a 3D button for models that have a 3D model; nothing is fetched until it is pressed
   return {
     html: html`<div class="stack">
@@ -110,6 +112,7 @@ async function overview(ctx, m, fleet = []) {
         ${notes.map((n) => html`<a class="item top" href="${inspUrl(n.inspection_id)}">${icon(n.fault ? 'warn' : 'note', 20)}<span class="grow"><div class="title">${n.fault ? html`<span class="badge danger">Fel</span> ` : ''}${n.note}</div><div class="muted small">${n.label}</div><div class="muted small">${n.by_name || ''} ${n.at ? fmtDateTime(n.at) : ''}</div></span></a>`)}
         ${wanted.length ? html`<div class="item">${icon('basket', 20)}<div class="grow row wrap" style="gap:6px">${wanted.map((p) => html`<span class="badge ${p.status === 'ordered' ? 'service' : ''}">${p.qty} × ${p.part_number ? p.part_number : p.name} · ${PARTS_STATUS[p.status]}</span>`)}</div></div>` : ''}</section>` : ''}
       ${gallery.html}
+      ${strip ? strip.html : ''}
       ${model3d ? model3d.html : ''}
       <div class="row wrap" style="align-items:flex-start;gap:16px">
         <div class="card grow" style="min-width:280px">
@@ -146,6 +149,7 @@ async function overview(ctx, m, fleet = []) {
     mount(root) {
       gallery.mount(root);
       if (model3d) model3d.mount(root);
+      if (strip) strip.mount(root);
       try { if (window.QRCode) new window.QRCode($('#qr', root), { text: url, width: 168, height: 168, correctLevel: window.QRCode.CorrectLevel.M }); } catch { /* the label page works without it */ }
       // the map: nothing is fetched from OpenStreetMap until the button is pressed
       let osm = null; let pt = m.lat !== null && m.lat !== undefined ? { lat: m.lat, lng: m.lng } : null;

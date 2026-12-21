@@ -1,0 +1,17 @@
+{
+ "v": 1,
+ "name": "MR-6 PN broschyr (Marini)",
+ "bytes": 875238,
+ "blockSize": 65536,
+ "blocks": 14,
+ "fileId": "e627d413",
+ "sha256": "b96c49b9bd0d58410d766ddbff9021421b9bb0df2f325cbd03c82e95258a24c8",
+ "created": "2026-12-21T10:06:39.759Z",
+ "volumes": [
+  {
+   "file": "vol-001.bin",
+   "blocks": 14,
+   "bytes": 875462
+  }
+ ]
+}

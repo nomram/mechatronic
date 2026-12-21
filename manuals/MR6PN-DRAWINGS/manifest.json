@@ -1,0 +1,17 @@
+{
+ "v": 1,
+ "name": "MR-6 PN ritningar (slaglängd 730 mm)",
+ "bytes": 469846,
+ "blockSize": 65536,
+ "blocks": 8,
+ "fileId": "87ebdb4a",
+ "sha256": "cc8df09162029564f27178c0fb20e9c25cf611df5f600339f77e7687a494f702",
+ "created": "2026-12-21T10:06:41.978Z",
+ "volumes": [
+  {
+   "file": "vol-001.bin",
+   "blocks": 8,
+   "bytes": 469974
+  }
+ ]
+}

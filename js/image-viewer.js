@@ -8,7 +8,7 @@ import { icon, trackDialog } from './ui.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const MAX = 6, DOUBLE = 2.5;
-const okSrc = (u) => typeof u === 'string' && /^(https:|data:image\/|blob:)/.test(u);
+const okSrc = (u) => typeof u === 'string' && /^(https:|data:image\/|blob:|img\/models\/)/.test(u);
 
 /** @returns {Promise<void>} resolves when the viewer is closed */
 export function openImageViewer({ items = [], index = 0, title = '' } = {}) {

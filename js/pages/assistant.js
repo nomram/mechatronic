@@ -100,7 +100,7 @@ export async function render(ctx) {
         if (!quota || !groqOk() || pickBackend() === 'local') { el.innerHTML = ''; return; }
         const pct = Math.round(Math.max(0, Math.min(1, quota.fraction)) * 100);
         const tone = quota.questionsLeft === 0 ? 'out' : pct < 20 ? 'low' : '';
-        const rows = quota.models.map((m) => `${m.label}: ${m.questions} frågor kvar (${m.requests}/${m.requestLimit} använda, ${Math.round(m.tokens / 1000)}k av ${Math.round(m.tokenLimit / 1000)}k tokens)`).join('\n');
+        const rows = [`Alla modeller och alla som frågar: ${quota.requestsToday} av ${quota.requestLimit} frågor idag (högst ${quota.perMinute} i minuten)`, ...quota.models.map((m) => `${m.label}: ${m.questions} frågor kvar (${m.requests}/${m.requestLimit} använda, ${Math.round(m.tokens / 1000)}k av ${Math.round(m.tokenLimit / 1000)}k tokens)`)].join('\n');
         el.innerHTML = `<div class="qbar ${tone}" role="img" aria-label="Kvar idag: ${pct} procent" title="${esc(rows)}"><i style="width:${pct}%"></i></div><span>Kvar idag: ca <b>${quota.questionsLeft}</b> av ${quota.questionsTotal} frågor</span>`;
       }
       function drawBar() {
@@ -340,7 +340,7 @@ export async function render(ctx) {
               <p class="muted" style="margin:4px 0 8px">Sparas bara i den här webbläsaren och skickas bara till Groq. Skaffa en gratis på console.groq.com. ${getPersonalKey() ? html`<b>En nyckel är sparad.</b>` : ''}</p>
               <form id="kf" class="row wrap"><label class="field grow" style="min-width:200px"><span class="sr">Groq-nyckel</span><input type="password" name="k" placeholder="gsk_…" autocomplete="off" maxlength="200"></label>
                 <button class="btn primary" type="submit">Spara</button>${getPersonalKey() ? html`<button type="button" class="btn danger" data-act="rmkey">Ta bort</button>` : ''}</form></div>
-            <div class="card flat"><h3>Gratiskvot</h3><p class="muted" style="margin:4px 0 0">Groqs gratisplan ger varje modell 100 frågor och 200 000 tokens per dygn (och 10 frågor i minuten). Modell och tänkenivå väljer du ovanför frågefältet; med <b>Auto</b> används den bästa modellen först och nästa tar över när den är full eller inte svarar. Mer tankearbete använder mer av kvoten. Mätaren överst visar vad som är kvar idag.</p></div>
+            <div class="card flat"><h3>Gratiskvot</h3><p class="muted" style="margin:4px 0 0">Groqs gratisplan ger varje nyckel (Groq-konto) 1 000 frågor per dygn och 10 frågor i minuten, för alla modeller tillsammans, och varje modell 200 000 tokens per dygn. Flera konton läggs ihop. Alla i appen delar på samma kvot. Modell och tänkenivå väljer du ovanför frågefältet; med <b>Auto</b> används den bästa modellen först och nästa tar över när den är full eller inte svarar. Mer tankearbete använder mer av kvoten. Mätaren överst visar vad som är kvar idag.</p></div>
             <p class="muted">${status.shared ? 'En delad Groq-nyckel är inställd av en administratör - du behöver ingen egen.' : 'Ingen delad Groq-nyckel är inställd. En administratör kan lägga in en under Admin > AI.'}</p>
             <p class="muted">Integritet: med Groq skickas din fråga, utdrag ur manualerna och maskindata (nummer, status, anteckningar) till Groq. Med offline-modellen skickas inget. Skriv inga personuppgifter.</p>
             <div class="actions"><button class="btn primary" data-act="close">Klar</button></div>`,

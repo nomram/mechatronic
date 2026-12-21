@@ -7,16 +7,20 @@
 // It can PROPOSE actions (book a machine, record a service, send a message ...) in a fixed block at the end of its answer; the browser
 // validates each one, shows it as a card and only runs it when the person presses "Bekräfta" - with that person's own rights.
 //
-// Groq's FREE plan (checked against console.groq.com/docs/rate-limits and /docs/models): every model has its own bucket of
-// 10 requests/minute, 100 requests/day, 8 000 tokens/minute and 200 000 tokens/day - per Groq organisation, i.e. per key. The old Llama 3.x
+// Groq's FREE plan (December 2026): 10 requests a MINUTE and 1 000 requests a DAY for a Groq organisation, i.e. for one key - all models together -
+// plus, per model, 8 000 tokens a minute and 200 000 tokens a day. Several keys (several Groq accounts) add up: the app spreads the questions over
+// them and counts everything in one place (public.llm_usage per day, public.llm_calls per minute), for every person who asks. The old Llama 3.x
 // models are Enterprise-only now (a free key gets an error for them), which is why they are not here. When Groq changes the plan,
 // change this table; nothing else needs to know.
 
+/** what ONE key (Groq organisation) may do on the free plan, all models together. Change here when Groq changes the plan. */
+export const FREE_PLAN = { rpm: 10, rpd: 1000 };
+
 /** Order = the order they are tried: biggest context window, then most requests a day, then biggest answer, then quality. */
 export const MODEL_CATALOG = [
-  { id: 'openai/gpt-oss-120b', label: 'GPT-OSS 120B', hint: 'Starkast', ctx: 131072, maxOut: 65536, rpm: 10, rpd: 100, tpm: 8000, tpd: 200000, efforts: ['low', 'medium', 'high'] },
-  { id: 'qwen/qwen3.8-27b', label: 'Qwen 3.8 27B', hint: 'Bra svenska, kan läsa bilder', ctx: 131072, maxOut: 16384, rpm: 10, rpd: 100, tpm: 8000, tpd: 200000, efforts: ['none', 'low', 'medium', 'high'] },
-  { id: 'openai/gpt-oss-20b', label: 'GPT-OSS 20B', hint: 'Snabbast', ctx: 131072, maxOut: 65536, rpm: 10, rpd: 100, tpm: 8000, tpd: 200000, efforts: ['low', 'medium', 'high'] },
+  { id: 'openai/gpt-oss-120b', label: 'GPT-OSS 120B', hint: 'Starkast', ctx: 131072, maxOut: 65536, rpm: FREE_PLAN.rpm, rpd: FREE_PLAN.rpd, tpm: 8000, tpd: 200000, efforts: ['low', 'medium', 'high'] },
+  { id: 'qwen/qwen3.8-27b', label: 'Qwen 3.8 27B', hint: 'Bra svenska, kan läsa bilder', ctx: 131072, maxOut: 16384, rpm: FREE_PLAN.rpm, rpd: FREE_PLAN.rpd, tpm: 8000, tpd: 200000, efforts: ['none', 'low', 'medium', 'high'] },
+  { id: 'openai/gpt-oss-20b', label: 'GPT-OSS 20B', hint: 'Snabbast', ctx: 131072, maxOut: 65536, rpm: FREE_PLAN.rpm, rpd: FREE_PLAN.rpd, tpm: 8000, tpd: 200000, efforts: ['low', 'medium', 'high'] },
 ];
 export const MODELS = MODEL_CATALOG.map((m) => m.id);
 export const DEFAULT_MODEL = MODELS[0];
@@ -172,6 +176,7 @@ export function classifyFailure(status, bodyText = '') {
 /** the Swedish line shown when every model and key was tried */
 export function finalFailure(attempts) {
   const kinds = new Set(attempts.map((a) => a.kind));
+  if (kinds.has('busy')) return { code: 'busy', error: `Assistenten är upptagen just nu: högst ${FREE_PLAN.rpm} frågor i minuten delas av alla. Försök igen om en minut.` };
   if (kinds.size === 1 && kinds.has('badkey')) return { code: 'badkey', error: 'Groq godkänner inte den delade nyckeln. En administratör behöver lägga in en ny under Admin.' };
   if (kinds.has('ratelimit')) return { code: 'ratelimit', error: 'Dagens gratiskvot är slut för alla modeller (eller så är minutgränsen nådd). Försök igen om en stund - kvoten nollställs under natten.' };
   if (kinds.size && [...kinds].every((k) => k === 'model')) return { code: 'model', error: 'Ingen av modellerna är tillgänglig för nyckeln. En administratör behöver kontrollera Groq-kontot.' };
@@ -200,9 +205,11 @@ export function quotaSummary(usage, keys = 1, avgTokens = 4500) {
     const questions = Math.max(0, Math.min(reqLeft, Math.floor(tokLeft / avgTokens)));
     return { id: m.id, label: m.label, hint: m.hint, requests: Number(u.requests) || 0, requestLimit: reqLimit, tokens: Number(u.tokens) || 0, tokenLimit: tokLimit, questions, full: questions === 0 };
   });
-  const total = rows.reduce((s, r) => s + r.questions, 0);
-  const capacity = rows.reduce((s, r) => s + Math.min(r.requestLimit, Math.floor(r.tokenLimit / avgTokens)), 0);
-  return { models: rows, questionsLeft: total, questionsTotal: capacity, fraction: capacity ? total / capacity : 0 };
+  // the daily request limit is for the whole key, whatever model answered: all models together can never pass it
+  const requestsToday = rows.reduce((s, r) => s + r.requests, 0); const requestLimit = FREE_PLAN.rpd * n;
+  const total = Math.min(rows.reduce((s, r) => s + r.questions, 0), Math.max(0, requestLimit - requestsToday));
+  const capacity = Math.min(rows.reduce((s, r) => s + Math.min(r.requestLimit, Math.floor(r.tokenLimit / avgTokens)), 0), requestLimit);
+  return { models: rows, questionsLeft: total, questionsTotal: capacity, fraction: capacity ? total / capacity : 0, requestsToday, requestLimit, perMinute: FREE_PLAN.rpm * n };
 }
 
 /** models whose quota for today is used up, so the chain can skip them instead of asking Groq and waiting for a 429 */

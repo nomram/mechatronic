@@ -2,6 +2,7 @@
 // A customer sees dates and states only - never who has a machine, never a name. What they may do (ask for a quote or a booking, follow it, open the
 // manual of a machine they have booked, watch a machine, delete their account) is decided by the database functions, not by the buttons here.
 import { html, raw, asHtml, delegate, formField, modelPic, fmtDateTime } from '../util.js';
+import { modelStrip } from '../model-strip.js';
 import { sharedRagStore } from '../rag-store.js';
 import { renderChat } from '../../modules/assistant.js';
 import { buildPassages } from '../../modules/rag.js';
@@ -77,6 +78,7 @@ async function machine(ctx) {
     </div>
     <div class="row wrap" style="gap:8px">${tel ? html`<a class="btn" href="tel:${tel}">${icon('phone', 18)} Ring oss</a>` : ''}${m.contact && m.contact.email ? html`<a class="btn" href="mailto:${m.contact.email}">${icon('mail', 18)} Maila oss</a>` : ''}</div>
     <div class="muted small">Manualer och kontaktuppgifter finns här så länge bokningen pågår.</div></div>` : '';
+  const strip = modelStrip(m.model_code, m.number);
   return {
     title: m.number,
     html: html`<div class="stack"><a class="back" href="#/">${icon('back', 18)} Maskinpark</a>
@@ -90,6 +92,7 @@ async function machine(ctx) {
           ${free ? '' : html`<button class="btn" data-act="watch" data-any="0" aria-pressed="${m.watching.machine}">${icon('clock', 18)} ${m.watching.machine ? 'Du får besked när den blir ledig (ångra)' : 'Meddela mig när den blir ledig'}</button>`}
           ${!free && m.same_model_count > 1 ? html`<button class="btn" data-act="watch" data-any="1" aria-pressed="${m.watching.model}">${icon('clock', 18)} ${m.watching.model ? 'Du bevakar alla av modellen (ångra)' : 'Meddela mig om någon av modellen blir ledig'}</button>` : ''}</div>
         <div class="muted small">Priset anges i offerten. En administratör godkänner varje bokning.</div></div>
+      ${strip ? strip.html : ''}
       ${mine}
       <div class="card stack" style="gap:8px"><h2>Teknisk information</h2>
         ${m.notes ? html`<p style="white-space:pre-wrap">${m.notes}</p>` : html`<p class="muted">Ingen teknisk beskrivning är inlagd ännu. Fråga oss gärna om du undrar något.</p>`}
@@ -99,6 +102,7 @@ async function machine(ctx) {
           <p class="muted small">Efter en uthyrning kontrollerar en mekaniker maskinen, och den är reserverad några arbetsdagar innan den är ledig igen.</p></div></div>
       ${termsHelp()}</div>`,
     mount(root) {
+      if (strip) strip.mount(root);
       delegate(root, {
         togglecal: (el) => { const box = root.querySelector('#machcal'); const open = box.classList.toggle('hidden') === false; el.textContent = open ? 'Dölj' : 'Visa'; el.setAttribute('aria-expanded', String(open)); },
         watch: async (el) => {

@@ -17,7 +17,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2.117.3';
 import { corsHeaders, json } from '../_shared/cors.js';
 import { projectKeys } from '../_shared/keys.js';
 import { countryFrom, isCountryAllowed, normalizeCountries, DEFAULT_ALLOWED, hashIp } from '../_shared/geo.js';
-import { CUSTOMER_PROMPT, buildGroqBody, replyFrom, tokensFrom, planChain, classifyFailure, finalFailure, quotaSummary, quotaDay, GROQ_URL, MODEL_CATALOG } from '../_shared/assistant-core.js';
+import { CUSTOMER_PROMPT, FREE_PLAN, buildGroqBody, replyFrom, tokensFrom, planChain, classifyFailure, finalFailure, quotaSummary, quotaDay, GROQ_URL, MODEL_CATALOG } from '../_shared/assistant-core.js';
 
 const env = (k: string) => Deno.env.get(k) ?? '';
 const keys = projectKeys(env);
@@ -89,6 +89,10 @@ Deno.serve(async (req) => {
     return quotaSummary([...sum.values()], apiKeys.length);
   };
   const used = (keyId: number, model: string) => usage.find((u) => u.key_id === keyId && u.model === model);
+  // the free plan's limits are for the whole key: 1 000 requests a day over all models, 10 a minute (every attempt counts, for every person in the app)
+  const keyToday = (keyId: number) => usage.filter((u) => u.key_id === keyId).reduce((s, u) => s + Number(u.requests), 0);
+  const { data: callRows } = await service.from('llm_calls').select('key_id').gte('at', new Date(Date.now() - 60_000).toISOString());
+  const lastMinute = new Map<number, number>(); for (const c of callRows ?? []) lastMinute.set(c.key_id, (lastMinute.get(c.key_id) ?? 0) + 1);
   const fullFor = (keyId: number, model: string) => {                    // this key's bucket for this model is used up for today
     const info = MODEL_CATALOG.find((m) => m.id === model); const u = used(keyId, model);
     return !!info && !!u && (Number(u.requests) >= info.rpd || Number(u.tokens) >= info.tpd - 3000);
@@ -111,7 +115,10 @@ Deno.serve(async (req) => {
   for (const model of chain) {
     const groqBody = model === first.model ? first : buildGroqBody({ messages: body.messages as never, context: ctxText, model, effort: String(body.effort ?? ''), actions: wantActions, system });
     for (const k of apiKeys) {
-      if (fullFor(k.id, model)) { attempts.push({ kind: 'ratelimit' }); continue; }
+      if (fullFor(k.id, model) || keyToday(k.id) >= FREE_PLAN.rpd) { attempts.push({ kind: 'ratelimit' }); continue; }
+      if ((lastMinute.get(k.id) ?? 0) >= FREE_PLAN.rpm) { attempts.push({ kind: 'busy' }); continue; }
+      lastMinute.set(k.id, (lastMinute.get(k.id) ?? 0) + 1);
+      await service.rpc('llm_call_note', { p_key: k.id });
       let res: Response;
       try {
         res = await fetch(GROQ_URL, { method: 'POST', headers: { Authorization: `Bearer ${k.api_key}`, 'Content-Type': 'application/json' }, body: JSON.stringify(groqBody), signal: AbortSignal.timeout(45000) });

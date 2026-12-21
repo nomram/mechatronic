@@ -103,7 +103,7 @@ test('CORS only echoes configured origins', () => {
 });
 
 // ---------- assistant core ----------
-import { clampMessages, buildGroqBody, pickModel, replyFrom, looksLikeGroqKey, LIMITS, MODELS, DEFAULT_MODEL, planChain, effortFor, classifyFailure, finalFailure, quotaSummary, fullModels, tokensFrom, MODEL_CATALOG } from './assistant-core.js';
+import { clampMessages, buildGroqBody, pickModel, replyFrom, looksLikeGroqKey, LIMITS, MODELS, DEFAULT_MODEL, planChain, effortFor, classifyFailure, finalFailure, quotaSummary, fullModels, tokensFrom, MODEL_CATALOG, FREE_PLAN } from './assistant-core.js';
 test('assistant: only the allow-listed models are used', () => {
   assert.equal(pickModel('openai/gpt-oss-120b'), 'openai/gpt-oss-120b');
   assert.equal(pickModel('some/expensive-model'), DEFAULT_MODEL);
@@ -183,11 +183,17 @@ test('assistant: the quota meter counts questions left and multiplies with the n
   assert.equal(none.questionsLeft, none.questionsTotal); assert.equal(none.fraction, 1);
   assert.ok(none.questionsTotal > 0 && none.models.length === MODELS.length);
   const two = quotaSummary([], 2); assert.equal(two.questionsTotal, none.questionsTotal * 2);
-  const used = quotaSummary([{ model: MODELS[0], requests: 100, tokens: 10000 }], 1);
+  const used = quotaSummary([{ model: MODELS[0], requests: 1000, tokens: 10000 }], 1);
   assert.equal(used.models[0].full, true); assert.deepEqual(fullModels(used), [MODELS[0]]); assert.ok(used.questionsLeft < none.questionsLeft);
   const tokenBound = quotaSummary([{ model: MODELS[1], requests: 3, tokens: 199000 }], 1);          // plenty of requests but no tokens
   assert.equal(tokenBound.models[1].questions, 0);
   assert.ok(quotaSummary([{ model: MODELS[0], requests: 9999, tokens: 99999999 }], 1).models[0].questions === 0);   // never negative
+  // the daily limit is for the whole key, all models together: 600 + 400 requests use up all 1 000
+  const spread = quotaSummary([{ model: MODELS[0], requests: 600, tokens: 1000 }, { model: MODELS[1], requests: 400, tokens: 1000 }], 1);
+  assert.equal(spread.questionsLeft, 0); assert.equal(spread.requestsToday, 1000); assert.equal(spread.requestLimit, 1000); assert.equal(spread.perMinute, 10);
+  assert.equal(quotaSummary([{ model: MODELS[0], requests: 600, tokens: 1000 }, { model: MODELS[1], requests: 400, tokens: 1000 }], 2).requestLimit, 2000);   // two keys: twice the room
+  assert.equal(FREE_PLAN.rpm, 10); assert.equal(FREE_PLAN.rpd, 1000);
+  assert.equal(finalFailure([{ kind: 'busy' }, { kind: 'ratelimit' }]).code, 'busy');
 });
 
 // ---------- parts order mail + confirmation text ----------
