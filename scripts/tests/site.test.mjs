@@ -11,7 +11,7 @@ const jwt = (role) => `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify({ role,
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'mp-site-'));
 
 test('the site contains what the browser needs and nothing else', () => {
-  const out = tmp(); const r = buildSite({ out, env: {} });
+  const out = tmp(); const r = buildSite({ stubBlobs: true, out, env: {} });
   assert.ok(r.files.includes('index.html') && r.files.includes('js/main.js') && r.files.includes('sw.js') && r.files.includes('vendor/pdfjs/pdf.min.mjs'));
   assert.ok(r.files.includes('supabase/functions/_shared/lockout.js') && r.files.includes('supabase/functions/_shared/assistant-core.js'));
   for (const f of r.files) {
@@ -27,7 +27,7 @@ test('the site contains what the browser needs and nothing else', () => {
 
 test('with Supabase variables the config is injected and the demo manual is left out', () => {
   const out = tmp();
-  const r = buildSite({ out, env: { SUPABASE_URL: 'https://abcdefghijklmnop.supabase.co', SUPABASE_ANON_KEY: jwt('anon') } });
+  const r = buildSite({ stubBlobs: true, out, env: { SUPABASE_URL: 'https://abcdefghijklmnop.supabase.co', SUPABASE_ANON_KEY: jwt('anon') } });
   const cfg = fs.readFileSync(path.join(out, 'js/config.js'), 'utf8');
   assert.match(cfg, /supabaseUrl: "https:\/\/abcdefghijklmnop\.supabase\.co"/);
   assert.ok(!r.files.some((f) => f.startsWith('manuals/DEMO/')));
@@ -40,11 +40,11 @@ test('a service_role key or a malformed URL is refused, so it can never be publi
   assert.throws(() => renderConfig('https://abcdefghijklmnop.supabase.co', 'not-a-jwt'), /refused/);
   assert.throws(() => renderConfig('http://evil.example', jwt('anon')), /must look like/);
   assert.throws(() => renderConfig('https://abcdefghijklmnop.supabase.co.evil.com', jwt('anon')), /must look like/);
-  assert.throws(() => buildSite({ out: tmp(), env: { SUPABASE_URL: 'https://abcdefghijklmnop.supabase.co', SUPABASE_ANON_KEY: jwt('service_role') } }), /refused/);
+  assert.throws(() => buildSite({ stubBlobs: true, out: tmp(), env: { SUPABASE_URL: 'https://abcdefghijklmnop.supabase.co', SUPABASE_ANON_KEY: jwt('service_role') } }), /refused/);
 });
 
 test('closure check catches a missing file', () => {
-  const out = tmp(); const r = buildSite({ out, env: {} });
+  const out = tmp(); const r = buildSite({ stubBlobs: true, out, env: {} });
   fs.appendFileSync(path.join(out, 'js/main.js'), "\nimport('./pages/does-not-exist.js');\n");
   assert.ok(checkClosure(r.out, r.files).some((p) => p.includes('does-not-exist')));
 });
@@ -54,7 +54,7 @@ const LLM = { modelId: 'Qwen2.5-3B-Instruct-q4f16_1-MLC', modelUrls: ['https://m
 
 test('LLM_CONFIG and the repository reach config.js, and the model hosts (only) are added to the CSP', () => {
   const out = tmp();
-  const r = buildSite({ out, env: { LLM_CONFIG: JSON.stringify(LLM), GITHUB_REPOSITORY: 'nomram/mechatronic' } });
+  const r = buildSite({ stubBlobs: true, out, env: { LLM_CONFIG: JSON.stringify(LLM), GITHUB_REPOSITORY: 'nomram/mechatronic' } });
   assert.ok(r.llm && r.github && !r.configured);
   const cfg = fs.readFileSync(path.join(out, 'js/config.js'), 'utf8');
   assert.match(cfg, /supabaseUrl: ""/); assert.match(cfg, /"modelId":"Qwen2.5-3B-Instruct-q4f16_1-MLC"/); assert.match(cfg, /"owner":"nomram"/);
@@ -70,7 +70,7 @@ test('a bad LLM_CONFIG or repository name fails the build instead of being publi
     JSON.stringify({ ...LLM, modelLib: 'javascript:alert(1)' }), JSON.stringify({ ...LLM, integrity: { config: 'md5-zzz' } }), JSON.stringify({ ...LLM, sizeGB: 900 }), JSON.stringify({ ...LLM, modelUrls: ['https://a.example/x/ y'] })]) {
     assert.throws(() => parseLlmConfig(bad), /LLM_CONFIG/, bad);
   }
-  assert.throws(() => buildSite({ out: tmp(), env: { LLM_CONFIG: 'nope' } }), /LLM_CONFIG/);
+  assert.throws(() => buildSite({ stubBlobs: true, out: tmp(), env: { LLM_CONFIG: 'nope' } }), /LLM_CONFIG/);
   assert.throws(() => parseRepository('a/b/c'), /GITHUB_REPOSITORY/); assert.throws(() => parseRepository('../x'), /GITHUB_REPOSITORY/);
   assert.deepEqual(parseRepository('nomram/mechatronic'), { owner: 'nomram', repo: 'mechatronic' });
   assert.equal(parseLlmConfig(JSON.stringify(LLM)).modelUrls[0], 'https://models.example.org/Qwen2.5-3B-Instruct-q4f16_1-MLC/resolve/main');
@@ -82,12 +82,12 @@ test('a bad LLM_CONFIG or repository name fails the build instead of being publi
 test('the new publishable key is accepted, the new secret key is refused, and both variable names work', () => {
   const url = 'https://abcdefghijklmnop.supabase.co';
   for (const name of ['SUPABASE_PUBLISHABLE_KEY', 'SUPABASE_ANON_KEY']) {
-    const out = tmp(); const r = buildSite({ out, env: { SUPABASE_URL: url, [name]: 'sb_publishable_abcdefghij1234567890' } });
+    const out = tmp(); const r = buildSite({ stubBlobs: true, out, env: { SUPABASE_URL: url, [name]: 'sb_publishable_abcdefghij1234567890' } });
     assert.ok(r.configured);
     assert.ok(fs.readFileSync(path.join(out, 'js', 'config.js'), 'utf8').includes('sb_publishable_abcdefghij1234567890'));
   }
   for (const bad of ['sb_secret_abcdefghij1234567890', 'sb_publishable_', 'hello'])
-    assert.throws(() => buildSite({ out: tmp(), env: { SUPABASE_URL: url, SUPABASE_PUBLISHABLE_KEY: bad } }), /refused/);
+    assert.throws(() => buildSite({ stubBlobs: true, out: tmp(), env: { SUPABASE_URL: url, SUPABASE_PUBLISHABLE_KEY: bad } }), /refused/);
 });
 
 test('a publishable key is sent as apikey only; the old anon key also as a bearer token', () => {

@@ -88,7 +88,7 @@ export function addConnectSources(indexHtml, llm) {
   return indexHtml.replace(/connect-src ([^;"]*)/, (m, list) => `connect-src ${list.trim()} ${extra.join(' ')}`);
 }
 
-export function buildSite({ out = path.join(root, '_site'), env = process.env } = {}) {
+export function buildSite({ out = path.join(root, '_site'), env = process.env, stubBlobs = false } = {}) {   // stubBlobs: the tests do not need the 250 MB of encrypted manuals copied again and again
   fs.rmSync(out, { recursive: true, force: true });
   const files = [];
   for (const item of INCLUDE) {
@@ -104,7 +104,8 @@ export function buildSite({ out = path.join(root, '_site'), env = process.env } 
   for (const rel of files) {
     if (configured && rel.startsWith('manuals/DEMO/')) continue;                 // the sample manual is for demo mode only
     const dst = path.join(out, rel); fs.mkdirSync(path.dirname(dst), { recursive: true });
-    fs.copyFileSync(path.join(root, rel), dst); shipped.add(rel);
+    if (stubBlobs && /^manuals\/.+\.bin$/.test(rel)) fs.writeFileSync(dst, ''); else fs.copyFileSync(path.join(root, rel), dst);
+    shipped.add(rel);
   }
   if (configured || llm || github) fs.writeFileSync(path.join(out, 'js', 'config.js'), renderConfigFull({ supabase: configured ? { url: env.SUPABASE_URL, key } : null, llm, github }));
   if (llm) { const p = path.join(out, 'index.html'); fs.writeFileSync(p, addConnectSources(fs.readFileSync(p, 'utf8'), llm)); }

@@ -7,6 +7,7 @@ export const CHANGELOG = [
     'Manualerna öppnas snabbare: de har en lätt version som standard, och originalet i full kvalitet (HQ) finns under "Fler val".',
     'Manualen kan delas i två vyer med samma dokument på olika sidor, eller visa två sidor bredvid varandra. Helskärm finns som knapp i verktygsfältet.',
     'Maskinerna visar tillverkare (Häny, TEI, Marini, AHLM), och texten "Utrustad med" / "Sitter på" är lugnare tills du pekar på kortet.',
+    'Nya manualer: DPV-H har nu den senaste versionen (V8.04, svenska och engelska), och HEMH1000-20 har sin instruktionsbok (HEM1000-H90) samt en snabbguide för fjärrkontrollen G2B. Assistenten kan söka i alla tre, även i inskannade sidor (OCR).',
     'Utrustningens manualer följer paret: kopplar du DPV-H, flödesmätaren eller ST-5 VC till en maskin dyker "Manual - DPV-H" (o.s.v.) upp bredvid maskinens egen manual, och försvinner när du kopplar loss. Marini- och HEMH-maskiner tar ingen kopplad utrustning (ingen plusknapp); dataloggern och flödesmätaren passar Häny och AHLM, vågcellen bara ST-5 OV.',
     'Rättat: att koppla en tredje sak till en maskin (och att koppla loss) visas nu direkt, och utrustningens små bilder är lika stora. Tryck på en liten bild för att öppna dess sida - och tvärtom.',
     'Appen går snabbare: bilderna i listorna är mindre, manualer som du har öppnat sparas på enheten och öppnas direkt nästa gång, och en maskin börjar hämtas redan när du håller fingret på den.',

@@ -1,0 +1,17 @@
+{
+ "v": 1,
+ "name": "TEI HEM1000-H90 Owner's manual",
+ "bytes": 7180891,
+ "blockSize": 65536,
+ "blocks": 110,
+ "fileId": "7bf21458",
+ "sha256": "ff3bdfa6a5c50a7cb79a875feac492c8bd6246fda264157296779827dbdbc002",
+ "created": "2026-12-21T08:22:17.704Z",
+ "volumes": [
+  {
+   "file": "vol-001.bin",
+   "blocks": 110,
+   "bytes": 7182651
+  }
+ ]
+}

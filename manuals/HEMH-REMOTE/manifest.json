@@ -1,0 +1,17 @@
+{
+ "v": 1,
+ "name": "TEI HEM, G2B radiostyrning (snabbguide)",
+ "bytes": 2256531,
+ "blockSize": 65536,
+ "blocks": 35,
+ "fileId": "b2e14390",
+ "sha256": "4b5d92f56e1286d95c8a28e1877c92b1e2fddac6df08cd7bef2ed18d8db99469",
+ "created": "2026-12-21T08:11:26.874Z",
+ "volumes": [
+  {
+   "file": "vol-001.bin",
+   "blocks": 35,
+   "bytes": 2257091
+  }
+ ]
+}

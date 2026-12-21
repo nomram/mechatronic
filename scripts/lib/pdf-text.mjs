@@ -21,9 +21,13 @@ export async function extractPages(bytes) {
 }
 
 /** @returns {{ json: object, emptyPages: number[], chars: number }} the searchable text of a manual, ready to encrypt */
-export async function buildTextIndex(bytes, { model, name }) {
+export async function buildTextIndex(bytes, { model, name, ocr }) {
   const pages = await extractPages(bytes);
-  const emptyPages = pages.filter((p) => p.text.replace(/\s/g, '').length < 20).map((p) => p.page);
+  const blank = (p) => p.text.replace(/\s/g, '').length < 20;
+  // pages without a text layer: `ocr` is an async (pageNumbers) => Map(page -> text) (scripts/lib/pdf-ocr.mjs); what it reads is added to the page
+  let ocrDone = 0;
+  if (ocr) { const todo = pages.filter(blank).map((p) => p.page); if (todo.length) { const got = await ocr(todo); for (const p of pages) { const t = got.get(p.page); if (t && t.replace(/\s/g, '').length >= 20) { p.text = t; ocrDone++; } } } }
+  const emptyPages = pages.filter(blank).map((p) => p.page);
   const chunks = chunkPages(pages);
-  return { json: { v: 1, model, name, pages: pages.length, chunks }, emptyPages, chars: pages.reduce((n, p) => n + p.text.length, 0) };
+  return { json: { v: 1, model, name, pages: pages.length, chunks }, emptyPages, ocrDone, chars: pages.reduce((n, p) => n + p.text.length, 0) };
 }

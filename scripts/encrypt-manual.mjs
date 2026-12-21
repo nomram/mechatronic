@@ -12,6 +12,7 @@ import { buildTextIndex } from './lib/pdf-text.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 const skipText = process.argv.includes('--no-text');
+const ocrArg = process.argv.find((a) => a === '--ocr' || a.startsWith('--ocr='));       // --ocr (English) or --ocr=swe: read the scanned pages with OCR so the assistant can search them
 const [input, modelArg, nameArg] = args;
 if (!input || !modelArg) { console.error('usage: node scripts/encrypt-manual.mjs <file.pdf> <MODEL> ["Display name"]'); process.exit(2); }
 const model = modelArg.toUpperCase();
@@ -37,7 +38,9 @@ fs.writeFileSync(path.join(keyDir, `${model}.key`), keyB64 + '\n');
 const mb = (n) => (n / 1048576).toFixed(1);
 // the searchable text (for the AI assistant's knowledge): same key, same format, files txt-NNN.bin + text.manifest.json
 if (!skipText) {
-  const t = await buildTextIndex(plain, { model, name: manifest.name });
+  const ocr = ocrArg ? async (pages) => { const { ocrPages } = await import('./lib/pdf-ocr.mjs'); console.log(`OCR of ${pages.length} page(s) without text ...`); return ocrPages(plain, pages, { lang: ocrArg.split('=')[1] || 'eng', log: console.log }); } : undefined;
+  const t = await buildTextIndex(plain, { model, name: manifest.name, ocr });
+  if (t.ocrDone) console.log(`OCR: ${t.ocrDone} page(s) read from images`);
   const tb = new TextEncoder().encode(JSON.stringify(t.json));
   const enc = await encryptManual(tb, key, { name: 'text', prefix: 'txt', blocksPerVolume: BLOCKS_PER_VOLUME });
   for (const f of fs.readdirSync(dir)) if (/^txt-\d{3}\.bin$/.test(f) || f === 'text.manifest.json') fs.unlinkSync(path.join(dir, f));
