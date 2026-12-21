@@ -142,7 +142,7 @@ export async function openPartRequest(ctx, { machine, inspectionId = null, hint 
       ${hint ? html`<p class="muted" style="margin:0">Gäller: ${hint}</p>` : ''}
       <label class="field" style="margin-top:8px"><span class="sr">Sök del</span><input type="search" id="pq" placeholder="Sök artikelnummer eller benämning, t.ex. kolvtätning" autocomplete="off" autofocus></label>
       <div class="list" id="pr" style="margin-top:6px;max-height:34vh;overflow:auto"></div>
-      <details style="margin-top:10px" id="free"><summary class="muted" style="cursor:pointer">Delen finns inte i katalogen? Skriv in den</summary>
+      <details style="margin-top:10px" id="free"><summary class="muted" style="cursor:pointer">Delen finns inte bland delarna? Skriv in den</summary>
         <form id="ff" class="row wrap" style="margin-top:8px;align-items:flex-end"><label class="field grow" style="min-width:180px"><span>Del</span><input type="text" name="name" maxlength="300" required></label>
           <label class="field" style="width:84px"><span>Antal</span><input type="number" name="qty" min="1" max="999" value="1" inputmode="numeric"></label><button class="btn" type="submit">Lägg till</button></form></details>
       <label class="field" style="margin-top:10px"><span>Anteckning till beställningen (valfritt)</span><input type="text" id="pn" maxlength="500" placeholder="t.ex. slitage, brådskande"></label>

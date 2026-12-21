@@ -1,0 +1,17 @@
+{
+ "v": 1,
+ "name": "Häny IC 650-710V broschyr",
+ "bytes": 2073164,
+ "blockSize": 65536,
+ "blocks": 32,
+ "fileId": "a9dac526",
+ "sha256": "28f082bf972b997f1d61f118a1a830a71838b2e08c59b3291030e96edb64abe3",
+ "created": "2026-12-21T10:25:33.238Z",
+ "volumes": [
+  {
+   "file": "vol-001.bin",
+   "blocks": 32,
+   "bytes": 2073676
+  }
+ ]
+}

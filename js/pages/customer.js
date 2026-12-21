@@ -3,6 +3,7 @@
 // manual of a machine they have booked, watch a machine, delete their account) is decided by the database functions, not by the buttons here.
 import { html, raw, asHtml, delegate, formField, modelPic, fmtDateTime } from '../util.js';
 import { modelStrip } from '../model-strip.js';
+import { specCard } from '../spec-card.js';
 import { sharedRagStore } from '../rag-store.js';
 import { renderChat } from '../../modules/assistant.js';
 import { buildPassages } from '../../modules/rag.js';
@@ -94,9 +95,8 @@ async function machine(ctx) {
         <div class="muted small">Priset anges i offerten. En administratör godkänner varje bokning.</div></div>
       ${strip ? strip.html : ''}
       ${mine}
-      <div class="card stack" style="gap:8px"><h2>Teknisk information</h2>
-        ${m.notes ? html`<p style="white-space:pre-wrap">${m.notes}</p>` : html`<p class="muted">Ingen teknisk beskrivning är inlagd ännu. Fråga oss gärna om du undrar något.</p>`}
-        ${m.accessories.length ? html`<div class="row wrap" style="gap:6px"><span class="muted">Tillbehör:</span>${m.accessories.map((x) => html`<span class="badge">${x}</span>`)}</div>` : ''}</div>
+      ${specCard({ code: m.model_code, name: m.model_name, notes: m.notes }, { title: 'Teknisk information', empty: 'Ingen teknisk beskrivning är inlagd ännu. Fråga oss gärna om du undrar något.' })}
+      ${m.accessories.length ? html`<div class="row wrap" style="gap:6px"><span class="muted">Tillbehör:</span>${m.accessories.map((x) => html`<span class="badge">${x}</span>`)}</div>` : ''}
       <div class="card stack" style="gap:8px"><div class="row"><h2 class="grow">Kalender</h2><button class="btn text" data-act="togglecal" aria-expanded="false">Visa</button></div>
         <div id="machcal" class="hidden">${periods.length ? html`<ul class="plain-list">${periods.map((p) => html`<li><b>${dShort(p.starts_at)}${p.open ? ' och tills vidare' : ` - ${dShort(new Date(Date.parse(p.ends_at) - 1000).toISOString())}`}</b> <span class="badge ${p.kind === 'uthyrd' ? 'rental' : 'service'}">${p.kind === 'uthyrd' ? 'Uthyrd' : 'Reserverad' + (p.why ? ' · ' + (WHY[p.why] || '') : '')}</span></li>`)}</ul>` : html`<p class="muted">Inga kommande uthyrningar eller reservationer. Maskinen är ledig att boka.</p>`}
           <p class="muted small">Efter en uthyrning kontrollerar en mekaniker maskinen, och den är reserverad några arbetsdagar innan den är ledig igen.</p></div></div>

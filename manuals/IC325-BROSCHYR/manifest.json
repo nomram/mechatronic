@@ -1,0 +1,17 @@
+{
+ "v": 1,
+ "name": "Häny IC 325 broschyr",
+ "bytes": 1743650,
+ "blockSize": 65536,
+ "blocks": 27,
+ "fileId": "d4460c59",
+ "sha256": "2348ccd47fdf258d03df2a289ecc769f8746876535cfbc74d4a9cf6565090483",
+ "created": "2026-12-21T10:25:27.592Z",
+ "volumes": [
+  {
+   "file": "vol-001.bin",
+   "blocks": 27,
+   "bytes": 1744082
+  }
+ ]
+}

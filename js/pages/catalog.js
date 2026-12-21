@@ -27,9 +27,9 @@ export async function render(ctx) {
       <div class="muted">${[p.manufacturer, p.btk, p.name_sv && p.name_en && p.name_en !== p.name_sv ? p.name_en : '', p.alt_numbers, stockText(p.stock), p.location].filter(Boolean).join(' · ')}</div></div><button class="icon-btn" data-act="addb" data-i="${i}" aria-label="Lägg i korg" title="Lägg i korg">${icon('basket', 20)}</button>${icon('next', 20)}</div>`;
 
   return {
-    title: 'Katalog',
+    title: 'Delar',
     html: html`<div class="stack">
-      <div class="row wrap"><h1 class="grow">Katalog</h1><span class="muted">${count} artiklar</span>
+      <div class="row wrap"><h1 class="grow">Delar</h1><span class="muted">${count} artiklar</span>
         <button class="btn primary hidden" id="basketbtn" data-act="basket" type="button">${icon('basket', 18)} <span id="basketlabel">Korg</span></button>
         ${ctx.isAdmin ? html`<button class="btn" data-act="sync">${icon('upload', 18)} Hämta från lagret</button>` : ''}
         ${ctx.isAdmin ? html`<label class="btn" style="cursor:pointer">${icon('upload', 18)} Importera CSV<input id="csv" type="file" accept=".csv,text/csv" class="sr"></label>` : ''}</div>
@@ -59,7 +59,7 @@ export async function render(ctx) {
       let browsed = []; let browseTotal = 0;
       const drawFilters = (facets, models) => {
         const opt = (v, label, cur) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(label)}</option>`;
-        const mfs = (facets && facets.manufacturers) || []; const locs = (facets && facets.locations) || [];
+        const mfs = ((facets && facets.manufacturers) || []).filter((x) => !/^(none|several|null|okänd|-)?$/i.test(String((x && x.name) || x || '').trim())); const locs = (facets && facets.locations) || [];
         fbox.innerHTML = `
           <label><span>Tillverkare</span><select data-f="mf">${opt('', 'Alla', f.mf)}${mfs.map((m) => opt(m.name, `${m.name} (${m.n})`, f.mf)).join('')}</select></label>
           <label><span>Maskin</span><select data-f="machine">${opt('', 'Alla', f.machine)}${(models || []).map((m) => opt(m.code, m.code + (m.name && m.name !== m.code ? ' - ' + m.name : ''), f.machine)).join('')}</select></label>
@@ -197,7 +197,7 @@ export async function render(ctx) {
                 <button class="icon-btn" data-act="del" data-id="${x.id}" aria-label="Ta bort ${x.part_number} ur korgen">${icon('trash', 18)}</button></div></div>`)}</div></div>
             <label class="field"><span>Meddelande till lagret (valfritt)</span><input id="bnote" maxlength="200" value="${note}" placeholder="t.ex. behövs till fredag"></label>`
             : html`<div class="empty">Korgen är tom.</div>`}
-          <div class="actions"><button class="btn text" data-act="close">Till katalogen</button>${basket.length ? html`<button class="btn" data-act="clear">Töm korgen</button><button class="btn primary" data-act="send" ${sending ? 'disabled' : ''}>${icon('basket', 18)} ${sending ? 'Skickar…' : `Skicka till lagret (${basket.length})`}</button>` : ''}</div>
+          <div class="actions"><button class="btn text" data-act="close">Till delarna</button>${basket.length ? html`<button class="btn" data-act="clear">Töm korgen</button><button class="btn primary" data-act="send" ${sending ? 'disabled' : ''}>${icon('basket', 18)} ${sending ? 'Skickar…' : `Skicka till lagret (${basket.length})`}</button>` : ''}</div>
           <p class="muted" style="margin:6px 0 0">Beställningen mejlas till lagret och du får ett SMS som bekräftar den (om ditt mobilnummer är sparat).</p>`;
         const draw = (dlg) => { if (dlg.isConnected) dlg.querySelector('.dlg').innerHTML = view().__raw; };
         const save = (dlg) => { saveBasket(uid, basket); refreshBasketBtn(); draw(dlg); };

@@ -1,0 +1,17 @@
+{
+ "v": 1,
+ "name": "Häny IC 311 broschyr",
+ "bytes": 1755847,
+ "blockSize": 65536,
+ "blocks": 27,
+ "fileId": "89706db9",
+ "sha256": "44cf162a0c6b449e5672a88b7762d71bfcc0326cec76f8bf6d50de84351b34e0",
+ "created": "2026-12-21T10:25:25.042Z",
+ "volumes": [
+  {
+   "file": "vol-001.bin",
+   "blocks": 27,
+   "bytes": 1756279
+  }
+ ]
+}

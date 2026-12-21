@@ -158,9 +158,9 @@ async function routeInner() {
 const NAV = [
   ['', 'Maskiner', 'machine', (f) => f === '' || f === 'maskiner' || f === 'm'],
   ['#/kalender', 'Kalender', 'calendar', (f) => f === 'kalender'],
-  ['#/katalog', 'Katalog', 'box', (f) => f === 'katalog'],
+  ['#/katalog', 'Delar', 'box', (f) => f === 'katalog'],
   ['#/skanna', 'Skanna', 'camera', (f) => f === 'skanna'],
-  ['#/forfragningar', 'Förfrågningar', 'inbox', (f) => f === 'forfragningar'],
+  ['#/forfragningar', 'Förfrågan', 'inbox', (f) => f === 'forfragningar'],
   ['#/assistent', 'Assistent', 'spark', (f) => f === 'assistent'],
   ['#/loggar', 'Loggar', 'log', (f) => f === 'loggar', 'desk-only'],
 ];

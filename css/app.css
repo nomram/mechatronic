@@ -128,6 +128,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
   .nav a:hover { background: none; }
   .nav a[aria-current="page"] { background: none; }
   .nav a[aria-current="page"] svg { background: var(--primary-soft); }
+  .nav a span { display: block; max-width: 100%; font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }      /* seven items on a phone: the labels shrink, never collide */
+  .nav a svg { padding-left: 9px; padding-right: 9px; }
   .nav .sep, .nav .desk-only { display: none; }
   .brand { min-width: 0; padding: 0 4px; }
   .brand .name { display: none; }
@@ -468,6 +470,8 @@ h1, h2, .card, .kv dd { overflow-wrap: anywhere; }
   input, select, textarea { font-size: 16px; }
   .btn { min-height: 44px; }
   .btn.sm { min-height: 38px; }
+  /* a long label (a model name, "Hyr ut med ...") wraps inside the button instead of stretching the page */
+  .btn, .btn.sm { height: auto; max-width: 100%; white-space: normal; line-height: 1.25; padding-top: 8px; padding-bottom: 8px; text-align: center; overflow-wrap: anywhere; }
   .icon-btn { width: 44px; height: 44px; }
   .chip { min-height: 40px; }
 }
@@ -1098,7 +1102,7 @@ dialog.imgv.zoomed .imgv-stage { cursor: grab; } dialog.imgv.panning .imgv-stage
 .selbar .freeline { flex-basis: 100%; font-size: 13px; color: var(--ok); padding: 4px 2px; }
 @media (max-width: 640px) { .month .free { padding: 0 3px; font-size: 9px; height: 13px; } }
 
-.m3d{ position: relative; margin: 0; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); aspect-ratio: 4 / 3; max-height: 78vh; min-height: 280px; overflow: hidden; }
+.m3d{ position: relative; margin: 0; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); aspect-ratio: 16 / 9; max-height: min(52vh, 420px); min-height: 220px; overflow: hidden; }
 .m3d__pic{ position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 5% 5% 15%; transition: opacity .5s ease; }
 .m3d__pic img{ max-width: 100%; max-height: 100%; width: auto !important; height: auto !important; object-fit: contain; }
 .m3d__go{ position: absolute; left: 1rem; bottom: 1rem; display: flex; align-items: center; gap: .75rem; padding: .7rem 1.1rem .7rem .85rem; background: var(--m3d-glass); border: 1px solid var(--text); color: var(--text); cursor: pointer; font: inherit; text-align: left; transition: background .2s, color .2s; }
@@ -1336,3 +1340,7 @@ html.is-m3dmax, html.is-m3dmax body{ overflow: hidden; }
 .mstrip-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--line, #d0d5dd); background: color-mix(in srgb, var(--surface, #fff) 92%, transparent); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .mstrip-nav.prev { left: 6px; } .mstrip-nav.next { right: 6px; }
 @media (hover: none) { .mstrip-nav { display: none; } }
+
+/* technical data as a bullet list */
+.spec-list { margin: 0; padding-left: 1.2em; display: grid; gap: 4px; }
+.spec-list li::marker { color: var(--primary, #f37d03); }

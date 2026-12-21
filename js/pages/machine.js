@@ -17,6 +17,7 @@ import { equipmentOn, hostOf, takesEquipment, gearManuals } from '../../modules/
 import { openConnectDialog, disconnect } from '../equipment-ui.js';
 import { galleryPanel } from '../machine-gallery.js';
 import { modelStrip } from '../model-strip.js';
+import { specCard } from '../spec-card.js';
 import { model3dPanel } from '../model3d.js';
 import { warmManual } from '../prefetch.js';
 import * as logger from '../logger.js';
@@ -114,6 +115,7 @@ async function overview(ctx, m, fleet = []) {
       ${gallery.html}
       ${strip ? strip.html : ''}
       ${model3d ? model3d.html : ''}
+      ${specCard(m.model ? { ...m.model, code: m.model_code } : null)}
       <div class="row wrap" style="align-items:flex-start;gap:16px">
         <div class="card grow" style="min-width:280px">
           <h2 style="margin-bottom:12px">Uppgifter</h2>

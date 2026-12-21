@@ -4,7 +4,7 @@
 //  - the back link on a page points at the page you came from and names it ("Katalog"), and a click does history.back()
 //  - switching between the tabs of one machine replaces the history entry, so one "back" leaves the machine instead of stepping through tabs
 const KEY = 'mp_nav';
-const LABELS = { '': 'Maskiner', maskiner: 'Maskiner', m: 'Maskin', kalender: 'Kalender', katalog: 'Katalog', skanna: 'Skanna', assistent: 'Assistent', loggar: 'Loggar', anteckningar: 'Anteckningar', admin: 'Admin', manual: 'Manual' };
+const LABELS = { '': 'Maskiner', maskiner: 'Maskiner', m: 'Maskin', kalender: 'Kalender', katalog: 'Delar', skanna: 'Skanna', assistent: 'Assistent', loggar: 'Loggar', anteckningar: 'Anteckningar', admin: 'Admin', manual: 'Manual' };
 const MAX = 80;                                               // entries kept; older ones are forgotten
 
 let H = { i: 0, hashes: [], scroll: {}, mem: {} };

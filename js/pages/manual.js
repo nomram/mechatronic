@@ -192,7 +192,7 @@ export async function render(ctx) {
       const onSel = () => {
         const s = window.getSelection(); const t = s ? String(s).replace(/\s+/g, ' ').trim() : '';
         const inside = s && s.anchorNode && $('#scroll', root).contains(s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentNode);
-        if (inside && t.length >= 3 && t.length <= 40) { selText = t; chip.textContent = `Sök i katalogen: ${t}`; chip.classList.remove('hidden'); }
+        if (inside && t.length >= 3 && t.length <= 40) { selText = t; chip.textContent = `Sök bland delar: ${t}`; chip.classList.remove('hidden'); }
         else { selText = ''; chip.classList.add('hidden'); }
       };
       document.addEventListener('selectionchange', onSel);

@@ -84,7 +84,7 @@ export function describeAction(a) {
   switch (a.action) {
     case 'open_machine': return { title: `Öppna ${a.number}`, lines: [], writes: false, button: 'Öppna' };
     case 'open_page': return { title: `Öppna ${a.page}`, lines: [], writes: false, button: 'Öppna' };
-    case 'search_products': return { title: `Sök i katalogen: ${a.query}`, lines: [], writes: false, button: 'Sök' };
+    case 'search_products': return { title: `Sök bland delar: ${a.query}`, lines: [], writes: false, button: 'Sök' };
     case 'call': return { title: `Ring om ${a.number}`, lines: ['Öppnar samtalsfönstret.'], writes: false, button: 'Öppna samtal' };
     case 'start_inspection': return { title: `Starta besiktning på ${a.number}`, lines: ['Startar den mall som passar maskinen (eller öppnar en pågående besiktning).'], writes: true, button: 'Starta' };
     case 'set_location': return { title: `Flytta ${a.number}`, lines: [`Plats: ${a.place}`], writes: true, button: 'Spara plats' };

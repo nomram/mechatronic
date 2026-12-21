@@ -1863,7 +1863,7 @@ begin
   execute 'grant usage on schema public to mirror_reader';
   foreach t in array array['audit_log', 'workshops', 'profiles', 'machine_models', 'machines', 'calendar_events', 'service_tasks', 'service_records',
                            'inspection_templates', 'inspections', 'inspection_items', 'parts_requests', 'products', 'settings', 'subscriptions', 'machine_images', 'model_documents',
-                           'messages', 'chats', 'chat_members', 'message_images', 'message_reactions', 'staff_phones', 'notify_prefs', 'product_kits', 'product_kit_items', 'product_images'] loop
+                           'messages', 'chats', 'chat_members', 'message_images', 'message_reactions', 'staff_phones', 'notify_prefs', 'product_kits', 'product_kit_items', 'product_images', 'booking_requests'] loop
     execute format('grant select on public.%I to mirror_reader', t);
     execute format('drop policy if exists mirror_read on public.%I', t);
     execute format('create policy mirror_read on public.%I for select to mirror_reader using (true)', t);
