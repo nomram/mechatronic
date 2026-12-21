@@ -19,7 +19,7 @@ import { sendMail, isPlainEmail } from '../_shared/mail.js';
 const env = (k: string) => Deno.env.get(k) ?? '';
 const keys = projectKeys(env);
 const service = createClient(env('SUPABASE_URL'), keys.secret, { auth: { persistSession: false } });
-const ROLES = ['pending', 'mechanic', 'admin'];
+const ROLES = ['pending', 'mechanic', 'admin', 'user'];       // 'user' = a customer (användare); the partner flag is set with admin_set_partner
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 Deno.serve(async (req) => {
@@ -51,7 +51,7 @@ Deno.serve(async (req) => {
 
   try {
     if (action === 'list') {
-      const { data, error } = await asUser.from('profiles').select('id, email, display_name, role, active, created_at').order('created_at');
+      const { data, error } = await asUser.from('profiles').select('id, email, display_name, role, active, partner, created_at').order('created_at');
       if (error) throw error;
       return json(200, { users: data }, cors);
     }
@@ -67,6 +67,10 @@ Deno.serve(async (req) => {
       if (error || !created?.user) return json(409, { error: 'kunde inte skapa kontot (finns det redan?)' }, cors);
       const { error: roleErr } = await asUser.rpc('admin_set_role', { p_user: created.user.id, p_role: role, p_active: true, p_workshop: null });
       if (roleErr) return json(500, { error: 'kontot skapades men rollen kunde inte sättas' }, cors);
+      if (role === 'user' && body.partner === true) {
+        const { error: pErr } = await asUser.rpc('admin_set_partner', { p_user: created.user.id, p_partner: true });
+        if (pErr) return json(500, { error: 'kontot skapades men partnerstatus kunde inte sättas' }, cors);
+      }
       await mailReset(email, 'Ditt konto i Maskinpark är skapat');
       await asUser.rpc('log_client_event', { p_action: 'admin.invite', p_details: { user: created.user.id, role } });
       return json(200, { ok: true, user_id: created.user.id }, cors);

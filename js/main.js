@@ -25,7 +25,7 @@ window.__mp = { api };          // handy in the browser console while developing
 const app = document.getElementById('app');
 
 // route name -> page module (a fixed table: a URL can never choose which file gets imported)
-const PAGE_FILE = { maskiner: 'dashboard', kalender: 'calendar', katalog: 'catalog', skanna: 'scan', loggar: 'logs', assistent: 'assistant', meddelanden: 'messages', anteckningar: 'notes', admin: 'admin' };
+const PAGE_FILE = { maskiner: 'dashboard', kalender: 'calendar', katalog: 'catalog', skanna: 'scan', loggar: 'logs', assistent: 'assistant', forfragningar: 'requests', meddelanden: 'messages', anteckningar: 'notes', admin: 'admin' };
 const STAFF_ROUTES = new Set(Object.keys(PAGE_FILE));
 let user = null;
 let navToken = 0;
@@ -43,6 +43,8 @@ function parseHash() {
 
 const isStaff = () => !!user && user.active && ['mechanic', 'admin'].includes(user.role);
 const isAdmin = () => !!user && user.active && user.role === 'admin';
+// användare / partner: they see the park, a calendar of what is rented or reserved, their own bookings - and nothing of the staff app (the database says no as well)
+const isCustomer = () => !!user && user.active && user.role === 'user';
 
 /** A tab opened before an update holds old code in memory; one automatic reload (at most one a minute) brings it up to date. */
 function reloadOnceIfStale(e, looksStale) {
@@ -69,12 +71,19 @@ async function routeInner() {
   const arrival = navHistory.arrive();
   const { parts, query } = parseHash();
   const first = parts[0] || '';
-  const ctx = { api, user, parts, query, go, refresh, toast, isStaff: isStaff(), isAdmin: isAdmin(), config, mem: navHistory.memory(), cameBack: arrival.back };
+  const ctx = { api, user, parts, query, go, refresh, toast, isStaff: isStaff(), isAdmin: isAdmin(), isCustomer: isCustomer(), isPartner: isCustomer() && !!user.partner, config, mem: navHistory.memory(), cameBack: arrival.back };
 
   let page; let shell = 'staff';
   try {
     if (first === 'login') { page = await import('./pages/login.js'); shell = 'bare'; }
     else if (first === 'nodlage') { page = await import('./pages/emergency.js'); shell = 'bare'; }
+    else if (isCustomer() && first !== 'q' && first !== 'msg') {
+      const CUSTOMER_VIEW = { '': 'park', m: 'machine', kalender: 'calendar', bokningar: 'bookings', notiser: 'notices', konto: 'account', assistent: 'assistant' };
+      if (first === 'manual' && parts[1]) page = await import('./pages/manual.js');
+      else if (first === 'villkor') page = await import('./pages/terms.js');
+      else if (first in CUSTOMER_VIEW && (first !== 'm' || parts[1])) { page = await import('./pages/customer.js'); ctx.view = CUSTOMER_VIEW[first]; }
+      else return go('#/');
+    }
     else if (first === 'm' && parts[1]) {
       // by machine number: staff only. Customers never get here - their label holds a random token (#/q/<token>)
       if (!isStaff()) { sessionStorage.setItem('mp_return', location.hash); return go('#/login'); }
@@ -126,8 +135,8 @@ async function routeInner() {
     // a NEW #page element (one node, cheap): the pages hang their click handlers on it, and the old element takes all of those with it
     const old = document.getElementById('page'); root = document.createElement('div'); root.id = 'page';
     root.innerHTML = asHtml(body); old.replaceWith(root);
-    const links = [...app.querySelectorAll('.nav > a')];
-    links.forEach((a, i) => { const on = i < NAV.length ? NAV[i][3](first) : (a.getAttribute('href') === '#/admin' && first === 'admin'); a.setAttribute('aria-current', on ? 'page' : 'false'); });
+    const links = [...app.querySelectorAll('.nav > a')]; const navNow = navItems();
+    links.forEach((a, i) => { const on = i < navNow.length ? navNow[i][3](first) : (a.getAttribute('href') === '#/admin' && first === 'admin'); a.setAttribute('aria-current', on ? 'page' : 'false'); });
   } else {
     if (shell === 'bare') app.innerHTML = asHtml(body);
     else app.innerHTML = shellHtml(shell, asHtml(body), first, !!ctx.wide);
@@ -151,9 +160,19 @@ const NAV = [
   ['#/kalender', 'Kalender', 'calendar', (f) => f === 'kalender'],
   ['#/katalog', 'Katalog', 'box', (f) => f === 'katalog'],
   ['#/skanna', 'Skanna', 'camera', (f) => f === 'skanna'],
+  ['#/forfragningar', 'Förfrågningar', 'inbox', (f) => f === 'forfragningar'],
   ['#/assistent', 'Assistent', 'spark', (f) => f === 'assistent'],
   ['#/loggar', 'Loggar', 'log', (f) => f === 'loggar', 'desk-only'],
 ];
+
+const CUSTOMER_NAV = [
+  ['', 'Maskinpark', 'machine', (f) => f === '' || f === 'm'],
+  ['#/kalender', 'Kalender', 'calendar', (f) => f === 'kalender'],
+  ['#/bokningar', 'Bokningar', 'checklist', (f) => f === 'bokningar'],
+  ['#/notiser', 'Meddelanden', 'inbox', (f) => f === 'notiser'],
+  ['#/assistent', 'Assistent', 'spark', (f) => f === 'assistent'],
+];
+const navItems = () => (isCustomer() ? CUSTOMER_NAV : NAV);
 
 function demoBanner() {
   if (api.mode === 'emergency') return html`<div class="banner err" role="status"><span>${api.label}</span> <button class="btn text" data-act="leave-emergency">Lämna nödläget</button></div>`;
@@ -167,6 +186,7 @@ function topbar() {
     ${isStaff() ? html`<div class="search"><span class="ico">${icon('search')}</span>
       <input id="gsearch" type="search" placeholder="${matchMedia('(max-width: 520px)').matches ? 'Sök' : 'Sök maskin eller artikel'}" autocomplete="off" aria-label="Sök"><div id="gsuggest" class="suggest hidden"></div></div>` : html`<div class="grow"></div>`}
     ${isStaff() ? html`<button class="icon-btn call-btn" data-act="call" aria-label="Samtal" title="Samtal">${icon('headset', 22)}</button>` : ''}
+    ${isCustomer() ? html`<a class="icon-btn msg-btn" href="#/notiser" aria-label="Meddelanden" title="Meddelanden">${icon('inbox', 22)}<span class="msg-badge hidden" id="msgbadge" aria-hidden="true"></span></a>` : ''}
     ${isStaff() ? html`<a class="icon-btn msg-btn" href="#/meddelanden" aria-label="Meddelanden" title="Meddelanden">${icon('chat', 22)}<span class="msg-badge hidden" id="msgbadge" aria-hidden="true"></span></a>` : ''}
     ${raw(themeToggleHtml())}
     ${user ? html`<button class="icon-btn" data-act="usermenu" aria-label="Konto" title="${user.display_name || user.email}">${icon('user')}</button>`
@@ -178,7 +198,7 @@ function shellHtml(shell, body, first, wide) {
   if (shell === 'public') {
     return `${asHtml(topbar())}<div id="offline" class="offline hidden" role="status">Du är offline - det går inte att spara just nu.</div>${asHtml(demoBanner())}<main class="public-main${wide ? ' wide' : ''}" id="page">${body}<footer class="site-foot"><a href="#/villkor">Villkor och personuppgifter</a></footer></main>`;
   }
-  const items = NAV.map(([href, label, ic, on, cls]) => html`<a class="${cls || ''}" href="${href || '#/'}" aria-current="${on(first) ? 'page' : 'false'}">${icon(ic)}<span>${label}</span></a>`);
+  const items = navItems().map(([href, label, ic, on, cls]) => html`<a class="${cls || ''}" href="${href || '#/'}" aria-current="${on(first) ? 'page' : 'false'}">${icon(ic)}<span>${label}</span></a>`);
   const adminLink = isAdmin() ? html`<div class="sep"></div><a href="#/admin" aria-current="${first === 'admin' ? 'page' : 'false'}">${icon('people')}<span>Admin</span></a>` : '';
   return `${asHtml(topbar())}<div id="offline" class="offline hidden" role="status">Du är offline - det går inte att spara just nu.</div><div class="layout"><nav class="nav" aria-label="Huvudmeny">${asHtml(items)}${asHtml(adminLink)}</nav><main class="main" id="page-wrap">${asHtml(demoBanner())}<div id="page">${body}</div></main></div>`;
 }
@@ -201,6 +221,7 @@ async function showLog() {
 }
 
 async function showUserMenu() {
+  if (isCustomer()) return showCustomerMenu();
   await openDialog({
     body: html`<div class="row"><div class="grow"><h2>${user.display_name || user.email}</h2><div class="muted">${user.email} · ${user.role === 'admin' ? 'Administratör' : user.role === 'mechanic' ? 'Mekaniker' : 'Väntar på godkännande'}</div></div>
       <button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div>
@@ -227,6 +248,30 @@ async function showUserMenu() {
       tour: (el, e, c) => { c.close(); openTour(); },
       whatsnew: (el, e, c) => { c.close(); openWhatsNew({ all: true }); },
       myphone: (el, e, c) => { c.close(); myPhone(); },
+      changepw: (el, e, c) => { c.close(); changePassword(); },
+      logout: async (el, e, c) => { c.close(); await api.auth.logout(); user = null; toast('Utloggad'); go('#/'); },
+    },
+  });
+}
+
+// the customer's menu: account, theme, terms, password, sign out (no staff tools)
+async function showCustomerMenu() {
+  await openDialog({
+    body: html`<div class="row"><div class="grow"><h2>${user.display_name || user.email}</h2><div class="muted">${user.email} · ${user.partner ? 'Partner' : 'Kund'}</div></div>
+      <button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div>
+      <div class="stack" style="gap:8px">
+        <div class="row wrap" style="gap:10px"><span class="muted">${icon('theme', 18)} Tema</span><div class="seg" role="group" aria-label="Tema">${[['system', 'Systemet'], ['light', 'Ljust'], ['dark', 'Mörkt']].map(([k, l]) => html`<button type="button" data-act="themeset" data-k="${k}" aria-pressed="${getTheme() === k}">${l}</button>`)}</div></div>
+        <a class="btn block" href="#/konto" data-act="account">${icon('user', 18)} Konto och kontaktuppgifter</a>
+        <a class="btn block" href="#/villkor" data-act="terms">${icon('shield', 18)} Villkor och personuppgifter</a>
+        <button class="btn block" data-act="size">${icon('edit', 18)} Stor text: ${getSize() === 'large' ? 'på' : 'av'}</button>
+        <button class="btn block" data-act="changepw">${icon('user', 18)} Byt lösenord</button>
+        <button class="btn block danger" data-act="logout">${icon('logout', 18)} Logga ut</button>
+      </div>`,
+    on: {
+      themeset: (el, e, c) => { document.documentElement.classList.add('theme-fade'); setTimeout(() => document.documentElement.classList.remove('theme-fade'), 500); setTheme(el.dataset.k); c.dlg.querySelectorAll('[data-act="themeset"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === getTheme()))); },
+      account: (el, e, c) => { c.close(); go('#/konto'); },
+      terms: (el, e, c) => { c.close(); go('#/villkor'); },
+      size: (el) => { const v = toggleSize(); el.innerHTML = asHtml(html`${icon('edit', 18)} Stor text: ${v === 'large' ? 'på' : 'av'}`); },
       changepw: (el, e, c) => { c.close(); changePassword(); },
       logout: async (el, e, c) => { c.close(); await api.auth.logout(); user = null; toast('Utloggad'); go('#/'); },
     },
@@ -285,13 +330,14 @@ function showUnread() {
   const a = b.closest('a'); if (a) a.setAttribute('aria-label', unreadMsgs ? `Meddelanden, ${unreadMsgs} olästa` : 'Meddelanden');
 }
 async function refreshMsgBadge(force = false) {
-  if (!isStaff()) return;
+  if (!isStaff() && !isCustomer()) return;
   showUnread();
   if (!force && Date.now() - unreadAt < 30000) return;
   unreadAt = Date.now();
-  try { unreadMsgs = await api.messages.unread(); showUnread(); } catch { /* the number stays as it was */ }
+  try { unreadMsgs = isCustomer() ? (await api.customer.notices()).filter((n) => !n.read).length : await api.messages.unread(); showUnread(); } catch { /* the number stays as it was */ }
 }
 window.addEventListener('mp:messages-changed', () => refreshMsgBadge(true));
+window.addEventListener('mp:notices-changed', () => refreshMsgBadge(true));
 
 // Customers can ring a mechanic who has switched on "Ta emot samtal från kunder": the watcher (js/call-watch.js) runs for signed-in staff only
 async function startCallWatch() {
@@ -407,8 +453,8 @@ async function boot() {
   document.addEventListener('keydown', (e) => { if (e.ctrlKey && e.altKey && e.key.toLowerCase() === 'l') showLog(); });
   await route();
   startCallWatch().catch((e) => logger.warn('Samtalsbevakningen startade inte:', e && e.message));
-  if (user && user.role !== 'pending' && !tourDone()) setTimeout(() => { if (!document.querySelector('dialog[open]')) openTour(); }, 800);
-  if (user && user.role !== 'pending') setTimeout(() => maybeShowWhatsNew({ tourDone: tourDone() }), 1600);          // an updated version: say so, and what is new
+  if (user && user.role !== 'pending' && user.role !== 'user' && !tourDone()) setTimeout(() => { if (!document.querySelector('dialog[open]')) openTour(); }, 800);
+  if (user && user.role !== 'pending' && user.role !== 'user') setTimeout(() => maybeShowWhatsNew({ tourDone: tourDone() }), 1600);          // an updated version: say so, and what is new
 }
 window.__mp.showLog = showLog;
 boot();

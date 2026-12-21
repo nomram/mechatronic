@@ -17,12 +17,23 @@ import { createClient } from 'npm:@supabase/supabase-js@2.117.3';
 import { corsHeaders, json } from '../_shared/cors.js';
 import { projectKeys } from '../_shared/keys.js';
 import { countryFrom, isCountryAllowed, normalizeCountries, DEFAULT_ALLOWED, hashIp } from '../_shared/geo.js';
-import { buildGroqBody, replyFrom, tokensFrom, planChain, classifyFailure, finalFailure, quotaSummary, quotaDay, GROQ_URL, MODEL_CATALOG } from '../_shared/assistant-core.js';
+import { CUSTOMER_PROMPT, buildGroqBody, replyFrom, tokensFrom, planChain, classifyFailure, finalFailure, quotaSummary, quotaDay, GROQ_URL, MODEL_CATALOG } from '../_shared/assistant-core.js';
 
 const env = (k: string) => Deno.env.get(k) ?? '';
 const keys = projectKeys(env);
 const service = createClient(env('SUPABASE_URL'), keys.secret, { auth: { persistSession: false } });
 const HOURLY_LIMIT = 40;                       // questions per person per hour
+
+// a customer's day is the Stockholm calendar day
+const stockholmDay = (d: Date) => d.toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm' });
+
+// What a customer's question is answered from, built HERE from what that person may see (never taken from the browser): the park's availability and their own bookings.
+async function customerContext(asUser: ReturnType<typeof createClient>): Promise<string> {
+  const [park, reqs] = await Promise.all([asUser.rpc('customer_park'), asUser.rpc('my_requests')]);
+  const parkLines = (Array.isArray(park.data) ? park.data : []).slice(0, 80).map((m: Record<string, any>) => `- ${m.number} ${m.model_name}: ${m.state?.state}${m.state?.why ? ' (' + m.state.why + ')' : ''}${m.state?.until ? ' till ' + String(m.state.until).slice(0, 10) : ''}${m.state?.open ? ' tillsvidare' : ''}`);
+  const reqLines = (Array.isArray(reqs.data) ? reqs.data : []).slice(0, 20).map((r: Record<string, any>) => `- ${r.machine_number || r.model_name}: ${r.kind === 'book' ? 'bokning' : 'offertförfrågan'}, ${r.rent_type}, ${r.start_date}${r.end_date ? ' - ' + r.end_date : ' tillsvidare'}, steg: ${r.status}`);
+  return `NU: ${stockholmDay(new Date())}\nMASKINPARK (tillgänglighet):\n${parkLines.join('\n') || '(tom)'}\nKUNDENS BOKNINGAR:\n${reqLines.join('\n') || '(inga)'}`;
+}
 
 Deno.serve(async (req) => {
   const cors = corsHeaders(req.headers.get('origin') ?? '', env('ALLOWED_ORIGINS'));
@@ -31,12 +42,13 @@ Deno.serve(async (req) => {
   const okOrigins = env('ALLOWED_ORIGINS').split(',').map((s) => s.trim()).filter(Boolean);
   if (okOrigins.length && !okOrigins.includes(req.headers.get('origin') ?? '')) return json(403, { error: 'origin not allowed' }, cors);
 
-  // who is asking: an active mechanic or admin
+  // who is asking: an active mechanic or admin - or a customer (användare / partner), who gets the read-only customer assistant and a daily limit
   const token = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '');
   const asUser = createClient(env('SUPABASE_URL'), keys.publishable, { global: { headers: { Authorization: `Bearer ${token}` } }, auth: { persistSession: false } });
   const { data: who } = token ? await asUser.auth.getUser(token) : { data: null };
-  const { data: me } = who?.user ? await service.from('profiles').select('role, active').eq('id', who.user.id).maybeSingle() : { data: null };
-  if (!me || !me.active || !['mechanic', 'admin'].includes(me.role)) return json(403, { error: 'inte behörig' }, cors);
+  const { data: me } = who?.user ? await service.from('profiles').select('role, active, partner').eq('id', who.user.id).maybeSingle() : { data: null };
+  const isCustomer = !!me && me.active && me.role === 'user';
+  if (!me || !me.active || !(['mechanic', 'admin'].includes(me.role) || isCustomer)) return json(403, { error: 'inte behörig' }, cors);
 
   const { data: cs } = await service.from('settings').select('value').eq('key', 'allowed_countries').maybeSingle();
   const allowed = normalizeCountries(cs?.value).length ? normalizeCountries(cs?.value) : (cs?.value?.length === 0 ? [] : DEFAULT_ALLOWED);
@@ -48,8 +60,22 @@ Deno.serve(async (req) => {
   const { count } = await service.from('login_attempts').select('id', { count: 'exact', head: true }).eq('key_hash', key).gte('at', since);
   if ((count ?? 0) >= HOURLY_LIMIT) return json(429, { error: 'Du har ställt många frågor den senaste timmen. Vänta en stund.', code: 'ratelimit' }, cors);
 
-  let body: { messages?: unknown; context?: unknown; model?: unknown; effort?: unknown; actions?: unknown; quota?: unknown };
+  let body: { messages?: unknown; context?: unknown; model?: unknown; effort?: unknown; actions?: unknown; quota?: unknown; passages?: unknown };
   try { body = await req.json(); } catch { return json(400, { error: 'bad request' }, cors); }
+
+  // customers: questions per day (användare 5, partner 10 - editable in Admin). Counted per person; nothing about the question is stored.
+  const dayKey = 'q:' + await hashIp(who!.user!.id, env('THROTTLE_SALT') || 'change-me');
+  let customerLeft = { limit: 0, used: 0 };
+  if (isCustomer) {
+    const { data: lim } = await service.from('settings').select('key, value').in('key', ['customer_assistant_limit', 'partner_assistant_limit']);
+    const pick = (k: string, d: number) => { const v = Number((lim ?? []).find((r) => r.key === k)?.value); return Number.isFinite(v) && v >= 0 ? Math.floor(v) : d; };
+    const limit = me.partner ? pick('partner_assistant_limit', 10) : pick('customer_assistant_limit', 5);
+    const { data: rows } = await service.from('login_attempts').select('at').eq('key_hash', dayKey).gte('at', new Date(Date.now() - 36 * 3600_000).toISOString());
+    const today = stockholmDay(new Date());
+    customerLeft = { limit, used: (rows ?? []).filter((r) => stockholmDay(new Date(r.at)) === today).length };
+    if (body.quota === true) return json(200, { customer: customerLeft }, cors);
+    if (customerLeft.used >= limit) return json(429, { error: `Du har ställt dina ${limit} frågor för i dag. Försök igen i morgon, eller kontakta oss.`, code: 'dailylimit', customer: customerLeft }, cors);
+  }
 
   const { data: keyRows } = await service.from('llm_api_keys').select('id, api_key').order('id');
   const apiKeys = keyRows ?? [];
@@ -71,9 +97,11 @@ Deno.serve(async (req) => {
   if (body.quota === true) return json(200, { quota: quotaNow(), keys: apiKeys.length }, cors);
   if (!apiKeys.length) return json(503, { error: 'Assistenten är inte inställd än. En administratör lägger in en Groq-nyckel under Admin.', code: 'nokey' }, cors);
 
-  const wantActions = body.actions === true;
+  const wantActions = body.actions === true && !isCustomer;               // a customer's assistant never proposes actions
+  const system = isCustomer ? CUSTOMER_PROMPT : null;
+  const ctxText = isCustomer ? `${await customerContext(asUser)}\nMANUALUTDRAG (bara maskiner kunden har bokat):\n${String(body.passages ?? '').slice(0, 5000)}` : String(body.context ?? '');
   let first;
-  try { first = buildGroqBody({ messages: body.messages as never, context: String(body.context ?? ''), model: String(body.model ?? ''), effort: String(body.effort ?? ''), actions: wantActions }); }
+  try { first = buildGroqBody({ messages: body.messages as never, context: ctxText, model: String(body.model ?? ''), effort: String(body.effort ?? ''), actions: wantActions, system }); }
   catch { return json(400, { error: 'tom eller ogiltig fråga' }, cors); }
 
   await service.from('login_attempts').insert({ key_hash: key, ok: false });
@@ -81,7 +109,7 @@ Deno.serve(async (req) => {
   const chain = planChain(String(body.model ?? ''));
   // models first (the chosen one, then the catalogue order), and for each model every key that still has room
   for (const model of chain) {
-    const groqBody = model === first.model ? first : buildGroqBody({ messages: body.messages as never, context: String(body.context ?? ''), model, effort: String(body.effort ?? ''), actions: wantActions });
+    const groqBody = model === first.model ? first : buildGroqBody({ messages: body.messages as never, context: ctxText, model, effort: String(body.effort ?? ''), actions: wantActions, system });
     for (const k of apiKeys) {
       if (fullFor(k.id, model)) { attempts.push({ kind: 'ratelimit' }); continue; }
       let res: Response;
@@ -103,7 +131,8 @@ Deno.serve(async (req) => {
       const tokens = tokensFrom(data);
       await service.rpc('llm_usage_add', { p_key: k.id, p_model: model, p_tokens: tokens });
       const u = used(k.id, model); if (u) { u.requests = Number(u.requests) + 1; u.tokens = Number(u.tokens) + tokens; } else usage.push({ key_id: k.id, model, requests: 1, tokens });
-      return json(200, { reply, model, effort: groqBody.reasoning_effort, fellBack: model !== (first.model), quota: quotaNow() }, cors);
+      if (isCustomer) { await service.from('login_attempts').insert({ key_hash: dayKey, ok: true }); customerLeft.used += 1; }       // counted when it worked
+      return json(200, { reply, model, effort: groqBody.reasoning_effort, fellBack: model !== (first.model), quota: isCustomer ? null : quotaNow(), customer: isCustomer ? customerLeft : undefined }, cors);
     }
   }
   const fail = finalFailure(attempts);

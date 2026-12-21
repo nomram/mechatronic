@@ -23,6 +23,27 @@ const keys = projectKeys(env);
 const service = createClient(env('SUPABASE_URL'), keys.secret, { auth: { persistSession: false } });
 const MAX_RECIPIENTS = 60;
 
+// Customers (användare / partner): who hears that a machine is available again, and the mail / text queue that requests and bookings fill (customer_outbox).
+// customer_tick() and outbox_pending() are open to the service role only; the addresses and numbers are worked out in the database, never taken from a request.
+async function customerRound() {
+  try {
+    await service.rpc('customer_tick');
+    const { data: pending } = await service.rpc('outbox_pending', { p_limit: 40 });
+    if (!Array.isArray(pending) || !pending.length) return { sent: 0, failed: 0 };
+    const { data: gw } = await service.from('settings').select('value').eq('key', 'sms_gateways').maybeSingle();
+    const templates: string[] = Array.isArray(gw?.value) ? gw.value.map(String) : [];
+    const done: number[] = []; const failed: number[] = [];
+    for (const o of pending) {
+      let ok = false; const emails: string[] = Array.isArray(o.emails) ? o.emails : []; const phones: string[] = Array.isArray(o.phones) ? o.phones : [];
+      for (const to of emails) if (isPlainEmail(to)) { try { await sendMail({ to, subject: String(o.subject).slice(0, 200), text: `${String(o.body)}\n\n${env('SITE_URL')}\n` }); ok = true; } catch { /* tried again on the next round */ } }
+      for (const phone of phones) for (const t of templates) { const a = gatewayAddress(t, phone); if (!a) continue; try { await sendMail({ to: a, subject: '', text: String(o.sms || o.subject).slice(0, 160) }); ok = true; } catch { /* the same */ } }
+      (ok || (!emails.length && !phones.length) ? done : failed).push(Number(o.id));          // nobody to tell (opted out): done
+    }
+    await service.rpc('outbox_done', { p_ids: done, p_failed: failed });
+    return { sent: done.length, failed: failed.length };
+  } catch { return { error: true }; }
+}
+
 Deno.serve(async (req) => {
   const cors = corsHeaders(req.headers.get('origin') ?? '', env('ALLOWED_ORIGINS'));
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
@@ -51,6 +72,7 @@ Deno.serve(async (req) => {
     const { data: slot } = await service.rpc('claim_status_tick');
     if (!slot) return json(200, { ok: true, skipped: true }, cors);
 
+    const customer = await customerRound();
     const now = new Date(); const iso = now.toISOString();
     const [machines, events, live, states] = await Promise.all([
       service.from('machines').select('id, number, name, assigned_to').is('archived_at', null),
@@ -83,7 +105,7 @@ Deno.serve(async (req) => {
         items.push({ machine: { number: m.number, name: m.name, assigned_to: m.assigned_to }, kind, outcome });
       }
     }
-    if (!items.length) return json(200, { ok: true, changes: 0 }, cors);
+    if (!items.length) return json(200, { ok: true, changes: 0, customer }, cors);
 
     const { data: people } = await service.from('profiles').select('id, email, role').eq('active', true).in('role', ['mechanic', 'admin']).limit(MAX_RECIPIENTS);
     const [prefs, phones, gw] = await Promise.all([
@@ -103,7 +125,7 @@ Deno.serve(async (req) => {
       if (phone) for (const t of templates) { const a = gatewayAddress(t, phone); if (!a) continue; try { await sendMail({ to: a, subject: '', text: msg.sms }); texts++; } catch { failed++; } }
     }
     await service.rpc('audit_append', { p_action: 'notify.sent', p_entity: 'machines', p_entity_id: null, p_details: { changes: items.length, mails, texts, failed } });
-    return json(200, { ok: true, changes: items.length, mails, texts, failed }, cors);
+    return json(200, { ok: true, changes: items.length, mails, texts, failed, customer }, cors);
   } catch (_e) {
     return json(500, { error: 'något gick fel' }, cors);
   }

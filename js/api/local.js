@@ -23,6 +23,7 @@ import { DEMO_MANUAL_KEY, DEMO_MANUAL_PATH } from '../../modules/demo-manual.js'
 import * as pics from '../../modules/machine-images.js';
 import { planConnect } from '../../modules/equipment.js';
 import { decide } from '../../supabase/functions/_shared/lockout.js';
+import { createCustomerApi, ensureDemoCustomers } from './local-customer.js';
 import { looksHuman } from '../../supabase/functions/_shared/drag-verify.js';
 
 const KEY = 'mp_local_v1';
@@ -84,8 +85,8 @@ function seed() {
 let db;
 const load = () => {
   try { const raw = localStorage.getItem(KEY); if (raw) { const d = JSON.parse(raw); if (d && d.v === 2) { d.parts = d.parts || []; d.images = d.images || []; d.chats = d.chats || []; d.members = d.members || []; d.reactions = d.reactions || []; d.msgImages = d.msgImages || {};
-      if (!d.users.some((u) => u.email === 'mekaniker2@demo.local') && d.users.some((u) => u.email === 'mekaniker@demo.local')) d.users.push({ id: uid(), email: 'mekaniker2@demo.local', password: 'demo', display_name: 'Kim Mekaniker', role: 'mechanic', active: true, created_at: iso(Date.now()) }); for (const m of d.machines) if (!m.public_token) m.public_token = newToken(); d.settings = { order_email: '', order_company: '', ...d.settings }; return d; } } } catch { /* corrupt or blocked: start fresh */ }
-  return seed();
+      if (!d.users.some((u) => u.email === 'mekaniker2@demo.local') && d.users.some((u) => u.email === 'mekaniker@demo.local')) d.users.push({ id: uid(), email: 'mekaniker2@demo.local', password: 'demo', display_name: 'Kim Mekaniker', role: 'mechanic', active: true, created_at: iso(Date.now()) }); for (const m of d.machines) if (!m.public_token) m.public_token = newToken(); d.settings = { order_email: '', order_company: '', ...d.settings }; ensureDemoCustomers(d, uid); return d; } } } catch { /* corrupt or blocked: start fresh */ }
+  { const s = seed(); ensureDemoCustomers(s, uid); return s; }
 };
 let emergency = false;                                                  // opened from a backup file: nothing is ever stored
 const save = () => { if (emergency) return; try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { /* storage full or blocked: keep working in memory */ } };
@@ -126,7 +127,7 @@ async function purgeMessageImages() {
   if (n) { await audit('message.images_purged', 'messages', null, { count: n }); save(); }
 }
 const nameOf = (id) => { const u = db.users.find((x) => x.id === id); return id ? (u && u.display_name) || 'Mekaniker' : ''; };
-const pub = (u) => (u ? { id: u.id, email: u.email, display_name: u.display_name, role: u.role, active: u.active } : null);
+const pub = (u) => (u ? { id: u.id, email: u.email, display_name: u.display_name, role: u.role, active: u.active, partner: !!u.partner } : null);
 const eventsOf = (machineId) => db.events.filter((e) => e.machine_id === machineId && !e.cancelled_at);
 function avail(machineId) {
   const inspecting = db.inspections.some((i) => i.machine_id === machineId && i.kind === 'incoming' && isLive(i));
@@ -170,8 +171,16 @@ export function createLocalApi(opts = {}) {
     me = pub(db.users.find((u) => u.id === id && u.active)) || null;
   } catch { me = null; }
 
+  const cust = createCustomerApi({ db: () => db, me: () => me, save, audit, uid, ApiError, eventsOf, inspecting: (id) => db.inspections.some((i) => i.machine_id === id && i.kind === 'incoming' && isLive(i)), clone, isStaff: () => !!me && me.active && ['mechanic', 'admin'].includes(me.role) });
   const api = {
     mode: emergency ? 'emergency' : 'local',
+    // användare / partner (js/api/local-customer.js): what customers may see and do, and the staff side of their requests
+    customer: { ...cust.customer, async deleteAccount(password) {
+      const u = me; if (!u || u.role !== 'user') throw new ApiError('forbidden', 'Du har inte behörighet till det här.');
+      const row = db.users.find((x) => x.id === u.id); if (!row || row.password !== password) throw new ApiError('invalid', 'Fel lösenord.');
+      await cust.customer.deleteAccount(); me = null; try { localStorage.removeItem(SESSION_KEY); sessionStorage.removeItem(SESSION_KEY); } catch { /* ignore */ } emit();
+    } },
+    requests: cust.requests,
     label: emergency ? 'NÖDLÄGE: du ser en säkerhetskopia' + (opts.at ? ' från ' + String(opts.at).slice(0, 16).replace('T', ' ') : '') + '. Det går bara att läsa.' : 'Demoläge: data sparas bara i den här webbläsaren och är inte säker.',
 
     auth: {
@@ -378,6 +387,14 @@ export function createLocalApi(opts = {}) {
       // demo mode has no server to hold a shared key: use a personal key (Assistent > Inställningar) - the manuals are searchable without any
       async status() { return { shared: false }; },
       async quota() { return null; },
+      // demo: no server and no key; the question is counted like the real one (5 a day, partner 10) and the answer is just the manual passages
+      async customerQuota() { const u = me; if (!u || u.role !== 'user') return null; const day = new Date().toISOString().slice(0, 10); const c = (db.assistantUse || {})[u.id]; return { limit: u.partner ? 10 : 5, used: c && c.day === day ? c.n : 0 }; },
+      async customerChat({ passages }) {
+        const u = me; if (!u || u.role !== 'user') throw new ApiError('forbidden', 'Du har inte behörighet till det här.');
+        const q = await this.customerQuota(); if (q.used >= q.limit) { const e = new ApiError('dailylimit', `Du har ställt dina ${q.limit} frågor för i dag. Försök igen i morgon, eller kontakta oss.`); e.customer = q; throw e; }
+        db.assistantUse = db.assistantUse || {}; db.assistantUse[u.id] = { day: new Date().toISOString().slice(0, 10), n: q.used + 1 }; save();
+        return { reply: passages ? 'I demoläge finns ingen AI kopplad. Det här är de bästa träffarna i dina manualer:\n\n' + String(passages).slice(0, 900) : 'I demoläge finns ingen AI kopplad.', model: 'demo', customer: { limit: q.limit, used: q.used + 1 } };
+      },
       async chat() { throw new ApiError('nokey', 'I demoläge finns ingen delad nyckel. Lägg in din egen Groq-nyckel under Inställningar.'); },
       keys: {
         async list() { needAdmin(); return []; },
@@ -391,11 +408,11 @@ export function createLocalApi(opts = {}) {
         const code = String(model || '').toUpperCase();
         const staffNow = !!me && me.active && ['mechanic', 'admin'].includes(me.role);
         const doc = (db.documents || []).find((d) => d.code === code && !d.archived_at);
-        if (doc) { const dk = db.manualKeys && db.manualKeys[doc.code]; return dk && (staffNow || doc.is_public) ? { model: doc.code, name: doc.title, path: doc.path, key: dk, public: !!doc.is_public } : null; }
+        if (doc) { const dk = db.manualKeys && db.manualKeys[doc.code]; return dk && (staffNow || doc.is_public || cust.mayOpen(doc.code)) ? { model: doc.code, name: doc.title, path: doc.path, key: dk, public: !!doc.is_public } : null; }
         const mo = db.models.find((x) => x.code === code);
         if (!mo || !mo.manual_path) return null;
         const staff = !!me && me.active && ['mechanic', 'admin'].includes(me.role);
-        if (!staff && !mo.manual_public) return null;
+        if (!staff && !mo.manual_public && !cust.mayOpen(mo.code)) return null;
         const key = db.manualKeys && db.manualKeys[mo.code];
         return key ? { model: mo.code, name: mo.name, path: mo.manual_path, key, public: !!mo.manual_public } : null;
       },
@@ -679,12 +696,13 @@ export function createLocalApi(opts = {}) {
         if (!/^\+?[0-9][0-9 ()-]{6,18}$/.test(ph)) throw new ApiError('invalid', 'Det ser inte ut som ett telefonnummer.');
         db.phones[me.id] = { phone: ph, sms_optin: !!optin };
       },
-      async invite({ email, display_name, role }) {
+      async invite(p) {
+        const { email, display_name, role } = p;
         needAdmin();
         const e = String(email || '').trim().toLowerCase();
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw new ApiError('invalid', 'Ogiltig e-postadress.');
         if (db.users.some((u) => u.email.toLowerCase() === e)) throw new ApiError('conflict', 'Användaren finns redan.');
-        const u = { id: uid(), email: e, password: 'demo', display_name: cleanText(display_name, { max: 60 }), role: ['pending', 'mechanic', 'admin'].includes(role) ? role : 'mechanic', active: true, created_at: new Date().toISOString() };
+        const u = { id: uid(), email: e, password: 'demo', display_name: cleanText(display_name, { max: 60 }), role: ['pending', 'mechanic', 'admin', 'user'].includes(role) ? role : 'mechanic', partner: role === 'user' && !!p.partner, active: true, created_at: new Date().toISOString() };
         db.users.push(u); await audit('insert', 'profiles', u.id, { new: pub(u) }); return pub(u);
       },
       async setRole(id, role, active = true) {
@@ -693,6 +711,11 @@ export function createLocalApi(opts = {}) {
         if (id === me.id) throw new ApiError('forbidden', 'Du kan inte ändra din egen roll (be en annan administratör).');
         if (u.role === 'admin' && u.active && (role !== 'admin' || !active) && db.users.filter((x) => x.role === 'admin' && x.active).length <= 1) throw new ApiError('forbidden', 'Den sista administratören kan inte tas bort.');
         u.role = role; u.active = !!active; await audit('update', 'profiles', id, { changes: { role: { to: role }, active: { to: !!active } } });
+      },
+      async setPartner(id, partner) {
+        needAdmin(); const u = db.users.find((x) => x.id === id);
+        if (!u || u.role !== 'user') throw new ApiError('invalid', 'Bara kundkonton kan vara partner.');
+        u.partner = !!partner; await audit('customer.partner', 'profiles', id, { partner: !!partner }); save();
       },
       async reset(id) { needAdmin(); await audit('client.admin.password_reset', 'client', null, { user: id }); return true; },
     },
@@ -707,6 +730,9 @@ export function createLocalApi(opts = {}) {
         if ('mechanics_see_location' in patch) db.settings.mechanics_see_location = patch.mechanics_see_location === true || patch.mechanics_see_location === 'true' || patch.mechanics_see_location === 'on';
         if ('hidden_manufacturers' in patch) db.settings.hidden_manufacturers = hiddenList(patch.hidden_manufacturers);
         if ('allowed_countries' in patch) db.settings.allowed_countries = String(patch.allowed_countries).split(/[\s,;]+/).map((c) => c.toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c));
+        if ('inspection_buffer_days' in patch) db.settings.inspection_buffer_days = Math.min(30, Math.max(0, Math.floor(Number(patch.inspection_buffer_days) || 0)));
+        for (const k of ['customer_assistant_limit', 'partner_assistant_limit']) if (k in patch) db.settings[k] = Math.min(200, Math.max(0, Math.floor(Number(patch[k]) || 0)));
+        for (const k of ['customer_full_removal', 'request_sms']) if (k in patch) db.settings[k] = patch[k] === true || patch[k] === 'true' || patch[k] === 'on';
         if ('sms_gateways' in patch) db.settings.sms_gateways = String(patch.sms_gateways).split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 10);
         await audit('update', 'settings', null, { changes: Object.fromEntries(Object.keys(patch).map((k) => [k, { to: db.settings[k] }])) });
       },
@@ -827,7 +853,7 @@ export function createLocalApi(opts = {}) {
     },
 
     /** Demo only: wipes this browser's demo data and starts over. */
-    async resetDemo() { db = seed(); save(); me = null; try { localStorage.removeItem(SESSION_KEY); sessionStorage.removeItem(SESSION_KEY); } catch { /* ignore */ } emit(); },
+    async resetDemo() { db = seed(); ensureDemoCustomers(db, uid); save(); me = null; try { localStorage.removeItem(SESSION_KEY); sessionStorage.removeItem(SESSION_KEY); } catch { /* ignore */ } emit(); },
   };
   return emergency ? readOnly(api) : api;
 }

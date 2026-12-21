@@ -46,7 +46,7 @@ test('icon-only buttons have an accessible name', () => {
 test('links point at routes that exist', () => {
   const main = read('js/main.js');
   const routes = new Set([...main.matchAll(/'([a-z]+)':\s*['"`]/g)].map((m) => m[1]));
-  const firstSegments = new Set(['', 'login', 'nodlage', 'm', 'q', 'maskiner', 'kalender', 'katalog', 'skanna', 'assistent', 'loggar', 'admin', 'manual', 'anteckningar', 'meddelanden', 'villkor']);
+  const firstSegments = new Set(['', 'login', 'nodlage', 'm', 'q', 'maskiner', 'kalender', 'katalog', 'skanna', 'assistent', 'loggar', 'admin', 'manual', 'anteckningar', 'meddelanden', 'villkor', 'forfragningar', 'bokningar', 'notiser', 'konto']);
   const bad = [];
   for (const f of uiFiles) for (const m of read(f).matchAll(/href="#\/([a-z]*)/g)) if (!firstSegments.has(m[1]) && !routes.has(m[1])) bad.push(`${f}: #/${m[1]}`);
   assert.deepEqual(bad, []);
@@ -266,7 +266,7 @@ test('new accounts: invited or confirmed users start as mechanics, never admins 
 test('notifications: preferences dialog, nudge after changes, function, schedule', () => {
   const main = read('js/main.js'); const sup = read('js/api/supabase.js'); const fn = read('supabase/functions/status-notify/index.ts');
   assert.match(main, /name="mail"/); assert.match(main, /setMyNotify/); assert.match(main, /data-act="mailtest"/); assert.match(main, /Notiser och mobilnummer/);
-  assert.equal((sup.match(/nudge\(\);/g) || []).length, 7);       // inspection: start, pause/resume, cancel, complete; calendar: create, update, cancel
+  assert.equal((sup.match(/nudge\(\);/g) || []).length, 11);       // inspection: start, pause/resume, cancel, complete; calendar: create, update, cancel; customers: request, cancel request, booking step, release
   assert.match(sup, /status-notify/);
   for (const imp of fn.matchAll(/from '(\.\.\/_shared\/[^']+)'/g)) assert.ok(fs.existsSync(path.join(root, 'supabase/functions/status-notify', imp[1])), imp[1]);
   assert.match(read('supabase/config.toml'), /\[functions\.status-notify\]\s+verify_jwt = false/);

@@ -1300,3 +1300,29 @@ html.is-m3dmax, html.is-m3dmax body{ overflow: hidden; }
 .head-host .model-still, .head-host .model-thumb { border: 1px solid var(--border); border-radius: 10px; }
 .gear-hit { display: inline-grid; border-radius: 10px; cursor: pointer; transition: box-shadow .12s; }
 .gear-hit:hover, .gear-hit:focus-visible { box-shadow: 0 0 0 2px var(--primary); }
+
+/* ---- customers (användare / partner): the calendar of what is rented or reserved, the booking steps, the short explanations of the words ---- */
+.cc-month { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.cc-dow, .cc-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.cc-dow span { padding: 6px 0; text-align: center; color: var(--muted); font-size: 12px; background: var(--surface); border-bottom: 1px solid var(--border); }
+.cc-day { min-height: 74px; padding: 4px; border-top: 1px solid var(--border); border-left: 1px solid var(--border); display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.cc-day:first-child { border-left: 0; }
+.cc-week:first-of-type .cc-day { border-top: 0; }
+.cc-day .n { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.cc-day.other { background: var(--surface); }
+.cc-day.other .n { opacity: .55; }
+.cc-day.today .n { color: var(--primary); font-weight: 700; }
+.cc-chip { display: inline-block; max-width: 100%; padding: 1px 6px; border-radius: 6px; font-size: 11.5px; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: none; }
+.cc-chip.uthyrd { background: var(--primary-soft); color: var(--rental); }
+.cc-chip.reserverad { background: var(--warn-soft); color: var(--warn); }
+@media (max-width: 560px) { .cc-day { min-height: 58px; padding: 2px; } .cc-chip { font-size: 10px; padding: 0 3px; } }
+.steps { display: flex; gap: 4px; flex-wrap: wrap; font-size: 11.5px; }
+.steps span { padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); }
+.steps span.done { background: var(--ok-soft); color: var(--ok); }
+.steps span.now { background: var(--primary-soft); color: var(--primary); font-weight: 650; }
+.terms-help { color: var(--muted); font-size: 13px; }
+.terms-help summary { cursor: pointer; }
+.terms-help dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 8px 0 0; }
+.terms-help dt { font-weight: 650; color: var(--text); }
+.terms-help dd { margin: 0; }
+.plain-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }

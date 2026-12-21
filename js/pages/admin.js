@@ -6,7 +6,7 @@ import { fmtDate, modelPic } from '../util.js';
 import { openManualUpload } from '../manual-upload.js';
 
 const TABS = [['', 'Användare'], ['modeller', 'Modeller'], ['verkstader', 'Verkstäder'], ['installningar', 'Inställningar'], ['ai', 'AI'], ['utskick', 'Utskick']];
-const ROLE = { pending: 'Väntar', mechanic: 'Mekaniker', admin: 'Administratör' };
+const ROLE = { pending: 'Väntar', mechanic: 'Mekaniker', admin: 'Administratör', user: 'Kund' };
 
 export async function render(ctx) {
   const tab = ctx.parts[1] || '';
@@ -25,25 +25,26 @@ async function usersTab(ctx) {
   const users = await api.users.list();
   return {
     html: html`<div class="stack">
-      <div class="row"><div class="grow muted">Roller: <b>Mekaniker</b> ser och arbetar med hela maskinparken, <b>Administratör</b> kan dessutom hantera maskiner, användare och inställningar och läsa granskningsloggen. Ingen kan ändra granskningsloggen.</div>
+      <div class="row"><div class="grow muted">Roller: <b>Kund</b> ser bara om maskiner är lediga, kan begära offert eller boka och följa sina bokningar (en <b>partner</b> är en kund med fler assistentfrågor och, senare, egna priser), <b>Mekaniker</b> ser och arbetar med hela maskinparken, <b>Administratör</b> kan dessutom hantera maskiner, användare och inställningar och läsa granskningsloggen. Ingen kan ändra granskningsloggen.</div>
         <button class="btn primary" data-act="invite">${icon('add', 18)} Bjud in</button></div>
       <div class="card scroll-x"><table class="t t-cards"><thead><tr><th>Namn</th><th>E-post</th><th>Roll</th><th>Status</th><th></th></tr></thead><tbody>
         ${users.map((u) => html`<tr><td data-l="Namn">${u.display_name || '-'}${u.id === ctx.user.id ? html` <span class="badge">du</span>` : ''}</td><td data-l="E-post">${u.email}</td>
           <td data-l="Roll"><select data-act-change="role" data-id="${u.id}" ${u.id === ctx.user.id ? 'disabled' : ''}>${Object.entries(ROLE).map(([k, l]) => html`<option value="${k}" ${u.role === k ? 'selected' : ''}>${l}</option>`)}</select></td>
-          <td data-l="Status">${u.active ? html`<span class="badge ok">Aktiv</span>` : html`<span class="badge danger">Inaktiv</span>`}</td>
+          <td data-l="Status">${u.active ? html`<span class="badge ok">Aktiv</span>` : html`<span class="badge danger">Inaktiv</span>`}${u.role === 'user' ? html` <label class="check" style="display:inline-flex"><input type="checkbox" data-act-change="partner" data-id="${u.id}" ${u.partner ? 'checked' : ''}> Partner</label>` : ''}</td>
           <td class="t-actions" style="text-align:right;white-space:nowrap"><button class="btn text" data-act="reset" data-id="${u.id}">Skicka lösenordslänk</button>
             ${u.id !== ctx.user.id ? html`<button class="btn text" data-act="toggle" data-id="${u.id}" data-active="${u.active}">${u.active ? 'Inaktivera' : 'Aktivera'}</button>` : ''}</td></tr>`)}
       </tbody></table></div></div>`,
     mount(root) {
       const act = async (fn, okMsg) => { try { await fn(); if (okMsg) toast(okMsg); ctx.refresh(); } catch (e) { toast(e.message, { error: true }); ctx.refresh(); } };
-      root.addEventListener('change', (e) => { const el = e.target.closest('[data-act-change="role"]'); if (!el) return; const u = users.find((x) => x.id === el.dataset.id); act(() => api.users.setRole(el.dataset.id, el.value, u.active), 'Rollen är ändrad'); });
+      root.addEventListener('change', (e) => { const pe = e.target.closest('[data-act-change="partner"]'); if (pe) { act(() => api.users.setPartner(pe.dataset.id, pe.checked), pe.checked ? 'Markerad som partner' : 'Inte längre partner'); return; } const el = e.target.closest('[data-act-change="role"]'); if (!el) return; const u = users.find((x) => x.id === el.dataset.id); act(() => api.users.setRole(el.dataset.id, el.value, u.active), 'Rollen är ändrad'); });
       delegate(root, {
         invite: async () => {
           await openDialog({
             body: html`<h2>Bjud in användare</h2><p class="muted">Personen får ett mejl med en länk för att välja sitt eget lösenord.</p>
               <form class="stack" style="gap:14px"><label class="field"><span>E-post</span><input type="email" name="email" required autofocus></label>
                 <label class="field"><span>Namn</span><input type="text" name="display_name" maxlength="60"></label>
-                <label class="field"><span>Roll</span><select name="role"><option value="mechanic">Mekaniker</option><option value="admin">Administratör</option></select></label>
+                <label class="field"><span>Roll</span><select name="role"><option value="mechanic">Mekaniker</option><option value="admin">Administratör</option><option value="user">Kund</option></select></label>
+                <label class="check"><input type="checkbox" name="partner"> Partner (bara för kunder)</label>
                 <div class="actions"><button type="button" class="btn text" data-act="close">Avbryt</button><button class="btn primary" type="submit">Skicka inbjudan</button></div></form>`,
             onSubmit: async (form, c) => { await api.users.invite(formField(form)); toast('Inbjudan skickad'); c.close(); ctx.refresh(); },
           });
@@ -145,6 +146,12 @@ async function settingsTab(ctx) {
       <label class="check"><input type="checkbox" name="mechanics_see_location" ${s.mechanics_see_location === false ? '' : 'checked'}> Mekaniker får se var artiklarna finns i lagret</label>
       <h2>Tillverkare som inte visas</h2><p class="muted">Artiklar från dessa tillverkare finns kvar i lagerappen men visas inte i katalogen, sökningen eller för assistenten. Ett namn per rad; det räcker att namnet <i>börjar</i> så (versaler spelar ingen roll), t.ex. <code>heidelberg</code> döljer "Heidelberg Materials". Länken till lagerappen (Visma) visas bara för administratörer.</p>
       <label class="field"><span>Dolda tillverkare</span><textarea name="hidden_manufacturers" rows="4" maxlength="800">${(Array.isArray(s.hidden_manufacturers) ? s.hidden_manufacturers : []).join('\n')}</textarea></label>
+      <h2>Kunder</h2><p class="muted">Efter en uthyrning är maskinen <b>reserverad</b> för kontroll så här många arbetsdagar (lör och sön räknas inte). En mekaniker kan korta eller förlänga per maskin, eller markera maskinen som kontrollerad direkt.</p>
+      <label class="field" style="max-width:240px"><span>Arbetsdagar för kontroll efter uthyrning</span><input type="number" name="inspection_buffer_days" min="0" max="30" value="3"></label>
+      <div class="row wrap"><label class="field grow"><span>Assistentfrågor per dag: kund</span><input type="number" name="customer_assistant_limit" min="0" max="200" value="5"></label>
+        <label class="field grow"><span>... partner</span><input type="number" name="partner_assistant_limit" min="0" max="200" value="10"></label></div>
+      <label class="check"><input type="checkbox" name="request_sms" > SMS till administratörer när en offert- eller bokningsförfrågan kommer in (kräver mobilnummer och SMS-mallar nedan)</label>
+      <label class="check"><input type="checkbox" name="customer_full_removal" > <span><b>Full borttagning:</b> när en kund tar bort sitt konto raderas även hens gamla förfrågningar. Av (standard): de finns kvar utan namn och kontaktuppgifter, för bokföringen.</span></label>
       <h2>Tillåtna länder</h2><p class="muted">Inloggning, lösenordsåterställning och utskick är bara tillåtna från dessa länder (landskoder med komma). Tomt = inga begränsningar. Standard: SE, NO, DK, FI. Landet slås upp i färdiga adressintervall (RIPE) och adressen sparas aldrig; länder utanför SE, NO, DK, FI kräver nya intervall (scripts/build-country-ranges.mjs).</p>
       <label class="field"><span>Landskoder</span><input type="text" name="allowed_countries" value="${(s.allowed_countries || []).join(', ')}" maxlength="80"></label>
       <h2>SMS via e-post (valfritt)</h2><p class="muted">Vissa operatörer levererar e-post till <i>nummer@deras-gateway</i> som SMS. Det beror på mottagarens operatör och fungerar inte alltid - testa först. En mall per rad, t.ex. <code>{national}@gateway.exempel.se</code> (platshållare: {national}, {e164}, {msisdn}).</p>

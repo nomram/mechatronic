@@ -20,6 +20,8 @@ create table auth.users (id uuid primary key default gen_random_uuid(), email te
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
 grant usage on schema auth, public to anon, authenticated;
 grant execute on function auth.uid() to anon, authenticated;
+create function auth.jwt() returns jsonb language sql stable as $$ select jsonb_build_object('iat', nullif(current_setting('request.jwt.claim.iat', true), '')::bigint) $$;
+grant execute on function auth.jwt() to anon, authenticated;
 -- Supabase's default privileges: everything new in public is open to the API roles - the schema must close it itself
 alter default privileges in schema public grant all on tables to anon, authenticated;
 alter default privileges in schema public grant all on functions to anon, authenticated;
@@ -948,6 +950,165 @@ await ok('connect_equipment: staff only; equipment goes on a machine; asks befor
   const log = (await db.query(`select count(*) n from public.audit_log where entity = 'machines' and details::text like '%host_id%'`)).rows[0].n;
   assert.ok(Number(log) >= 4, 'connecting and disconnecting is in the audit log: ' + log);
 });
+
+// ---- customers (användare / partner) ----------------------------------------------------------------------------------------------
+{
+  const C1 = await mk('kund1@test.se'), C2 = await mk('kund2@test.se');
+  const ADM = (await db.query(`select id from public.profiles where role = 'admin' and active limit 1`)).rows[0].id;
+  const MECH = (await db.query(`select id from public.profiles where role = 'mechanic' and active limit 1`)).rows[0].id;
+  const mid = async (n) => (await db.query('select id from public.machines where number = $1', [n])).rows[0].id;
+  const W2 = (await db.query('select id from public.workshops limit 1')).rows[0].id;
+  await db.exec(`insert into public.machines (workshop_id, model_code, seq, number) values ('${W2}', 'IC310', 91, 'IC310-91'), ('${W2}', 'IC310', 92, 'IC310-92')`);
+  const [X1, X2] = [await mid('IC310-91'), await mid('IC310-92')];
+  const park = async (u) => (await as('authenticated', u, `select public.customer_park() as p`)).rows[0].p;
+  const stateOf = async (u, n) => (await park(u)).find((m) => m.number === n).state;
+  const nowIat = () => db.query(`select set_config('request.jwt.claim.iat', extract(epoch from now())::bigint::text, false)`);
+  await nowIat();
+
+  await ok('an admin makes customers (role user) and partners; a signup alone gets no rights', async () => {
+    await as('authenticated', ADM, `select public.admin_set_role($1, 'user')`, [C1]);
+    await as('authenticated', ADM, `select public.admin_set_role($1, 'user')`, [C2]);
+    await as('authenticated', ADM, `select public.admin_set_partner($1, true)`, [C2]);
+    assert.equal((await as('authenticated', C1, `select public.is_customer() c, public.is_staff() s, public.is_partner() p`)).rows[0].c, true);
+    assert.deepEqual((await as('authenticated', C2, `select public.is_staff() s, public.is_partner() p`)).rows[0], { s: false, p: true });
+  });
+  await denied('a customer cannot make anybody partner or change a role', () => as('authenticated', C1, `select public.admin_set_partner($1, true)`, [C1]));
+  await denied('a customer cannot change roles', () => as('authenticated', C1, `select public.admin_set_role($1, 'admin')`, [C1]));
+  await denied('only customer accounts can be partners', () => as('authenticated', ADM, `select public.admin_set_partner($1, true)`, [MECH]), /Bara kundkonton/);
+
+  await ok('a customer reads no table: the fleet, events, requests and the audit log stay closed', async () => {
+    for (const t of ['machines', 'calendar_events', 'inspections', 'parts_requests', 'service_records', 'messages', 'settings', 'audit_log', 'staff_phones']) {
+      assert.equal((await as('authenticated', C1, `select count(*)::int n from public.${t}`)).rows[0].n, 0, t);
+    }
+    for (const t of ['booking_requests', 'customer_info', 'customer_notices', 'machine_watches', 'customer_outbox']) {
+      await assert.rejects(() => as('authenticated', C1, `select * from public.${t}`), /permission denied/, t);
+    }
+    await assert.rejects(() => as('authenticated', C1, `insert into public.calendar_events (machine_id,kind,starts_at,ends_at,created_by) values ($1,'rental',now(),now()+interval '1 day',$2)`, [X1, C1]));
+    await assert.rejects(() => as('authenticated', C1, `select public.machine_availability($1)`, [X1]), /permission denied/);
+  });
+  await denied('a customer cannot use staff functions', () => as('authenticated', C1, `select public.staff_requests(true)`), /inte behörig/);
+  await denied('anon gets nothing of the customer park', () => as('anon', '', `select public.customer_park()`), /permission denied/);
+
+  await ok('the park shows available / rented / reserved, with the days a machine is kept for the inspection, and never who', async () => {
+    assert.equal((await stateOf(C1, 'IC310-91')).state, 'ledig');
+    await db.query(`insert into public.calendar_events (machine_id, kind, title, note, starts_at, ends_at, created_by) values ($1, 'rental', 'SECRET CUSTOMER AB', 'private note', now() - interval '2 days', now() + interval '2 days', $2)`, [X1, MECH]);
+    const st = await stateOf(C1, 'IC310-91'); assert.equal(st.state, 'uthyrd');
+    assert.ok(!JSON.stringify(await park(C1)).includes('SECRET') && !JSON.stringify(await park(C1)).includes('private note'));
+    const cal = (await as('authenticated', C1, `select public.customer_calendar(now() - interval '5 days', now() + interval '30 days') as c`)).rows[0].c;
+    assert.ok(cal.some((e) => e.number === 'IC310-91' && e.kind === 'uthyrd') && !JSON.stringify(cal).includes('SECRET'));
+    await db.query(`update public.calendar_events set ends_at = now() - interval '1 hour', starts_at = now() - interval '3 days' where machine_id = $1`, [X1]);
+    const after = await stateOf(C1, 'IC310-91'); assert.deepEqual([after.state, after.why], ['reserverad', 'kontroll']);      // kept for the mechanics for 3 working days
+    const calAfter = (await as('authenticated', C1, `select public.customer_calendar(now() - interval '5 days', now() + interval '30 days') as c`)).rows[0].c;
+    assert.ok(calAfter.some((e) => e.number === 'IC310-91' && e.why === 'kontroll'));
+    await as('authenticated', MECH, `select public.set_machine_buffer($1, 0)`, [X1]);       // a mechanic can shorten it per machine
+    await as('authenticated', MECH, `select public.release_machine($1)`, [X1]);           // ... or say "inspected": back in the park at once
+    assert.equal((await stateOf(C1, 'IC310-91')).state, 'ledig');
+  });
+  await denied('a bad buffer is refused', () => as('authenticated', MECH, `select public.set_machine_buffer($1, 99)`, [X1]), /ogiltigt/);
+
+  let REQ;
+  const ask = (u, o = {}) => as('authenticated', u, `select public.create_booking_request($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) as id`,
+    [o.machine || X2, o.kind || 'book', o.rent || 'vecka', o.start || new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10), o.end === undefined ? new Date(Date.now() + 12 * 864e5).toISOString().slice(0, 10) : o.end,
+     'Skåne', 'Behöver den till en vägtrumma', 'Kalle Kund', 'Kund AB', o.phone === undefined ? '+46 70 123 45 67' : o.phone, 'kund1@test.se', o.pref || 'email', o.consent === undefined ? true : o.consent]);
+  await denied('a request needs the consent box', () => ask(C1, { consent: false }), /godkänna/);
+  await denied('a bad phone number is refused, a country code is fine', () => ask(C1, { phone: '12ab' }), /Mobilnumret/);
+  await denied('a weekly rental needs an end date', () => ask(C1, { end: null }), /Slutdatumet/);
+  await denied('staff cannot file customer requests', () => ask(MECH), /inte behörig/);
+  await ok('a customer files a request; admins are told with the full text; the audit log has it', async () => {
+    REQ = (await ask(C1)).rows[0].id;
+    const o = (await db.query(`select to_admins, subject, body, sms from public.customer_outbox order by id desc limit 1`)).rows[0];
+    assert.equal(o.to_admins, true); assert.match(o.subject, /IC310-92/); assert.match(o.body, /Kalle Kund/); assert.match(o.body, /\+46 70 123 45 67/); assert.match(o.body, /vägtrumma/);
+    assert.equal((await db.query(`select count(*)::int n from public.audit_log where action = 'request.created'`)).rows[0].n, 1);
+    const pending = (await as('authenticated', ADM, `select public.outbox_pending(10) as o`).catch((e) => e));
+    assert.ok(pending instanceof Error);                                         // admins and customers cannot read the outbox; only the service role
+    const sr = (await as('service_role', '', `select public.outbox_pending(10) as o`)).rows[0].o;
+    assert.ok(sr.length >= 1 && sr[0].emails.includes((await db.query('select email from public.profiles where id = $1', [ADM])).rows[0].email));
+  });
+  await ok('one customer never sees the other one\'s requests; staff see the contact details', async () => {
+    assert.equal((await as('authenticated', C1, `select public.my_requests() as r`)).rows[0].r.length, 1);
+    assert.equal((await as('authenticated', C2, `select public.my_requests() as r`)).rows[0].r.length, 0);
+    const st = (await as('authenticated', MECH, `select public.staff_requests() as r`)).rows[0].r;
+    assert.equal(st[0].contact_phone, '+46 70 123 45 67'); assert.equal(st[0].status, 'ny');
+    await assert.rejects(() => as('authenticated', C2, `select public.cancel_my_request($1)`, [REQ]), /finns inte/);
+  });
+
+  const MK = 'C'.repeat(43);
+  await as('authenticated', ADM, `select public.set_manual_key('IC310', $1, 'manuals/IC310', false)`, [MK]);
+  await ok('manuals: a customer opens the manual only while a booking of theirs is approved or running', async () => {
+    const key = async (u) => (await as('authenticated', u, `select public.get_manual_key('IC310') as k`)).rows[0].k;
+    assert.equal(await key(C1), null);                                           // asked, not approved
+    await as('authenticated', MECH, `select public.set_booking_stage($1, 'godkand', $2, null)`, [REQ, X2]);
+    assert.equal((await key(C1)).key, MK); assert.equal(await key(C2), null); assert.equal(await key(M) && 1, 1);
+    const n = (await as('authenticated', C1, `select public.my_notices() as n`)).rows[0].n;
+    assert.ok(n.length === 1 && /godkänt/.test(n[0].title));
+    const mach = (await as('authenticated', C1, `select public.customer_machine('ic310-92') as m`)).rows[0].m;
+    assert.equal(mach.mine, true); assert.equal(mach.manual, 'IC310'); assert.ok(mach.contact);
+    const other = (await as('authenticated', C2, `select public.customer_machine('ic310-92') as m`)).rows[0].m;
+    assert.equal(other.mine, false); assert.equal(other.manual, null); assert.equal(other.contact, null);
+    const ev = (await db.query(`select kind, open_ended from public.calendar_events where machine_id = $1 and cancelled_at is null`, [X2])).rows;
+    assert.deepEqual(ev, [{ kind: 'reserved', open_ended: false }]);
+    await as('authenticated', MECH, `select public.set_booking_stage($1, 'kontroll_klar', null, null)`, [REQ]);
+    assert.deepEqual((await stateOf(C2, 'IC310-92')).why, 'transport');
+    await as('authenticated', MECH, `select public.set_booking_stage($1, 'skickad', null, null)`, [REQ]);
+    await as('authenticated', MECH, `select public.set_booking_stage($1, 'uthyrd', null, null)`, [REQ]);
+    assert.equal((await db.query(`select kind from public.calendar_events where id = (select event_id from public.booking_requests where id = $1)`, [REQ])).rows[0].kind, 'rental');
+  });
+  await denied('a step cannot be skipped or repeated', () => as('authenticated', MECH, `select public.set_booking_stage($1, 'godkand', null, null)`, [REQ]), /går inte att gå/);
+  await denied('a customer cannot move a booking along', () => as('authenticated', C1, `select public.set_booking_stage($1, 'avslutad', null, null)`, [REQ]), /inte behörig/);
+  await denied('a customer cannot cancel a booking that is out', () => as('authenticated', C1, `select public.cancel_my_request($1)`, [REQ]), /ring oss/);
+
+  await ok('"meddela mig": watching, the one notice when the machine is free again, the watch ends; the renter hears it too; notices expire', async () => {
+    await as('authenticated', C2, `select public.watch_machine($1, false)`, [X2]);
+    await as('service_role', '', `select public.customer_tick()`);                       // first sight: recorded, nothing sent
+    for (const st of ['aterlamnad', 'pa_kontroll']) await as('authenticated', MECH, `select public.set_booking_stage($1, $2, null, null)`, [REQ, st]);
+    await as('service_role', '', `select public.customer_tick()`);                       // now reserved (the inspection)
+    assert.equal((await as('authenticated', C2, `select public.my_notices() as n`)).rows[0].n.filter((x) => x.kind === 'available').length, 0);       // still being inspected: nobody is told yet
+    await as('authenticated', MECH, `select public.set_booking_stage($1, 'avslutad', null, null)`, [REQ]);       // inspected: released, free again
+    assert.equal((await stateOf(C2, 'IC310-92')).state, 'ledig');
+    const told = (await as('service_role', '', `select public.customer_tick() as n`)).rows[0].n; assert.equal(told, 1, 'told ' + told);
+    const n2 = (await as('authenticated', C2, `select public.my_notices() as n`)).rows[0].n; assert.ok(n2.some((x) => x.kind === 'available' && /IC310-92/.test(x.body)));
+    assert.equal((await as('authenticated', C1, `select public.my_notices() as n`)).rows[0].n.some((x) => x.kind === 'available'), true);
+    assert.equal((await db.query(`select count(*)::int n from public.machine_watches`)).rows[0].n, 0, 'watches left');
+    assert.equal((await as('service_role', '', `select public.customer_tick() as n`)).rows[0].n, 0, 'second tick');       // nothing more on the next round
+    await db.query(`update public.customer_notices set expires_at = now() - interval '1 minute'`);
+    assert.equal((await as('authenticated', C2, `select public.my_notices() as n`)).rows[0].n.length, 0, 'c2 notices');
+    assert.equal((await as('authenticated', C1, `select public.my_notices() as n`)).rows[0].n.length, 0);
+  });
+
+  await ok('your own details: a number with country code, opt-in for texts only with a number', async () => {
+    await as('authenticated', C1, `select public.save_my_customer_info('Kalle', '+46701234567', 'Kund AB', true, true)`);
+    const i = (await as('authenticated', C1, `select public.my_customer_info() as i`)).rows[0].i; assert.deepEqual([i.phone, i.sms_optin, i.company], ['+46701234567', true, 'Kund AB']);
+    await as('authenticated', C2, `select public.save_my_customer_info('Ann', '', '', true, true)`);
+    assert.equal((await as('authenticated', C2, `select public.my_customer_info() as i`)).rows[0].i.sms_optin, false);
+  });
+
+  await denied('staff cannot use the delete-my-account function', () => as('authenticated', MECH, `select public.delete_my_account()`), /Bara ett kundkonto/);
+  await ok('deleting an account asks for a fresh sign-in', async () => {
+    await db.query(`select set_config('request.jwt.claim.iat', (extract(epoch from now())::bigint - 3600)::text, false)`);
+    await assert.rejects(() => as('authenticated', C2, `select public.delete_my_account()`), /Logga in igen/);
+    await nowIat();
+  });
+  await ok('deleting an account removes only that person: login, contact details, notices; old bookings stay without personal data', async () => {
+    const before = (await db.query(`select (select count(*)::int from public.profiles) p, (select count(*)::int from public.machines) m, (select count(*)::int from public.booking_requests) r`)).rows[0];
+    await as('authenticated', C1, `select public.delete_my_account()`);
+    assert.equal((await db.query(`select count(*)::int n from auth.users where id = $1`, [C1])).rows[0].n, 0);
+    assert.equal((await db.query(`select count(*)::int n from public.profiles where id = $1`, [C1])).rows[0].n, 0);
+    assert.equal((await db.query(`select count(*)::int n from public.customer_info where user_id = $1`, [C1])).rows[0].n, 0);
+    const after = (await db.query(`select (select count(*)::int from public.profiles) p, (select count(*)::int from public.machines) m, (select count(*)::int from public.booking_requests) r`)).rows[0];
+    assert.deepEqual([after.p, after.m, after.r], [before.p - 1, before.m, before.r]);                    // one account gone; machines and the booking stay
+    const r = (await db.query(`select user_id, contact_name, contact_phone, contact_email, company, location, details, status from public.booking_requests where id = $1`, [REQ])).rows[0];
+    assert.deepEqual(r, { user_id: null, contact_name: '', contact_phone: '', contact_email: '', company: '', location: '', details: '', status: 'avslutad' });
+    assert.equal((await db.query(`select count(*)::int n from auth.users where id in ($1, $2, $3)`, [ADM, MECH, C2])).rows[0].n, 3);     // nobody else was touched
+    assert.equal((await db.query(`select count(*)::int n from public.audit_log where action = 'customer.deleted'`)).rows[0].n, 1);
+  });
+  await ok('with "full removal" switched on the old requests go too', async () => {
+    const R2 = (await ask(C2, { machine: X1 })).rows[0].id;
+    await db.query(`update public.settings set value = 'true' where key = 'customer_full_removal'`);
+    await as('authenticated', C2, `select public.delete_my_account()`);
+    assert.equal((await db.query(`select count(*)::int n from public.booking_requests where id = $1`, [R2])).rows[0].n, 0);
+    await db.query(`update public.settings set value = 'false' where key = 'customer_full_removal'`);
+  });
+}
 
 console.log(`\n${pass} passed, ${fails.length} failed`);
 if (fails.length) { console.log('FAILED:\n - ' + fails.join('\n - ')); process.exit(1); }

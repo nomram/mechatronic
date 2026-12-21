@@ -56,7 +56,8 @@ export function createSupabaseApi(cfg) {
   async function loadProfile() {
     const { data: s } = await sb.auth.getSession();
     if (!s?.session) { me = null; return null; }
-    const { data, error } = await sb.from('profiles').select('id, email, display_name, role, active').eq('id', s.session.user.id).maybeSingle();
+    let { data, error } = await sb.from('profiles').select('id, email, display_name, role, active, partner').eq('id', s.session.user.id).maybeSingle();
+    if (error && /partner/i.test(String(error.message))) ({ data, error } = await sb.from('profiles').select('id, email, display_name, role, active').eq('id', s.session.user.id).maybeSingle());
     me = error || !data ? null : data;
     return me;
   }
@@ -206,6 +207,17 @@ export function createSupabaseApi(cfg) {
         }
         return data;
       },
+      // customers (användare / partner): the read-only assistant. The server builds the context itself; only the question and the manual passages come from here.
+      async customerChat({ messages, passages }) {
+        const { data, error } = await sb.functions.invoke('assistant', { body: { messages, passages: String(passages || '').slice(0, 5000), actions: false } });
+        if (error) {
+          let j = {}; try { j = await error.context.json(); } catch { /* no body */ }
+          if (error.context && error.context.status === 401) window.dispatchEvent(new Event('mp:session-expired'));
+          const err = new ApiError(j.code || 'upstream', j.error || 'Assistenten kunde inte nås just nu.'); err.customer = j.customer || null; throw err;
+        }
+        return data;
+      },
+      async customerQuota() { try { const { data } = await sb.functions.invoke('assistant', { body: { quota: true } }); return (data && data.customer) || null; } catch { return null; } },
       // today's free quota of the shared keys (the meter): counted on the server, shown to every signed-in staff member
       async quota() {
         try {
@@ -420,6 +432,7 @@ export function createSupabaseApi(cfg) {
       async setMyNotify(email) { unwrap(await sb.rpc('set_my_notify', { p_email: !!email })); },
       async setMyPhone(phone, optin) { unwrap(await sb.rpc('set_my_phone', { p_phone: phone || '', p_optin: !!optin })); },
       async setRole(id, role, active = true) { await invoke('admin-users', { action: 'set_role', user_id: id, role, active }); },
+      async setPartner(id, partner) { unwrap(await sb.rpc('admin_set_partner', { p_user: id, p_partner: !!partner })); },
       async reset(id) { await invoke('admin-users', { action: 'reset', user_id: id }); return true; },
     },
 
@@ -430,9 +443,48 @@ export function createSupabaseApi(cfg) {
         const map = { contact_name: (v) => cleanText(v, { max: 120 }), contact_phone: (v) => cleanText(v, { max: 40 }), contact_email: (v) => cleanText(v, { max: 254 }), order_email: (v) => cleanText(v, { max: 254 }), stock_email: (v) => cleanText(v, { max: 254 }), order_company: (v) => cleanText(v, { max: 120 }), mechanics_see_location: (v) => v === true || v === 'true' || v === 'on',
           hidden_manufacturers: hiddenList,
           allowed_countries: (v) => String(v).split(/[\s,;]+/).map((c) => c.toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c)),
-          sms_gateways: (v) => String(v).split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 10) };
+          sms_gateways: (v) => String(v).split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 10),
+          inspection_buffer_days: (v) => Math.min(30, Math.max(0, Math.floor(Number(v) || 0))),
+          customer_assistant_limit: (v) => Math.min(200, Math.max(0, Math.floor(Number(v) || 0))), partner_assistant_limit: (v) => Math.min(200, Math.max(0, Math.floor(Number(v) || 0))),
+          customer_full_removal: (v) => v === true || v === 'true' || v === 'on', request_sms: (v) => v === true || v === 'true' || v === 'on' };
         for (const [k, v] of Object.entries(patch)) if (map[k]) unwrap(await sb.from('settings').update({ value: map[k](v), updated_at: new Date().toISOString() }).eq('key', k));
       },
+    },
+
+    // användare / partner: everything goes through database functions (supabase/schema.sql, customers section); a customer can read no table
+    customer: {
+      async park() { return unwrap(await sb.rpc('customer_park')) || []; },
+      async machine(number) { return unwrap(await sb.rpc('customer_machine', { p_number: cleanText(number, { max: 30 }) })); },
+      async calendar(from, to) { return unwrap(await sb.rpc('customer_calendar', { p_from: new Date(from).toISOString(), p_to: new Date(to).toISOString() })) || []; },
+      async request(p) {
+        const id = unwrap(await sb.rpc('create_booking_request', {
+          p_machine: p.machine_id, p_kind: p.kind, p_rent_type: p.rent_type, p_start: p.start_date, p_end: p.rent_type === 'tillsvidare' ? null : p.end_date,
+          p_location: cleanText(p.location, { max: 200 }), p_details: cleanText(p.details, { max: 2000, multiline: true }), p_name: cleanText(p.name, { max: 80 }), p_company: cleanText(p.company, { max: 80 }),
+          p_phone: cleanText(p.phone, { max: 30 }), p_email: cleanText(p.email, { max: 254 }), p_preferred: p.preferred === 'phone' ? 'phone' : 'email', p_consent: !!p.consent }));
+        nudge(); return id;
+      },
+      async myRequests() { return unwrap(await sb.rpc('my_requests')) || []; },
+      async cancelRequest(id) { unwrap(await sb.rpc('cancel_my_request', { p_id: id })); nudge(); },
+      async notices() { return unwrap(await sb.rpc('my_notices')) || []; },
+      async markNoticesRead() { unwrap(await sb.rpc('mark_notices_read')); },
+      async dismissNotice(id) { unwrap(await sb.rpc('dismiss_notice', { p_id: id })); },
+      async watch(machineId, anyOfModel = false) { unwrap(await sb.rpc('watch_machine', { p_machine: machineId, p_any_of_model: !!anyOfModel })); },
+      async unwatch(machineId, anyOfModel = false) { unwrap(await sb.rpc('unwatch_machine', { p_machine: machineId, p_any_of_model: !!anyOfModel })); },
+      async info() { return unwrap(await sb.rpc('my_customer_info')); },
+      async saveInfo(p) { unwrap(await sb.rpc('save_my_customer_info', { p_name: cleanText(p.name, { max: 60 }), p_phone: cleanText(p.phone, { max: 30 }), p_company: cleanText(p.company, { max: 80 }), p_email_optin: p.email_optin !== false, p_sms_optin: !!p.sms_optin })); return true; },
+      // removing the account asks for the password again (a fresh sign-in is what the database function checks), then signs out
+      async deleteAccount(password) {
+        if (!me) throw new ApiError('forbidden', 'Du är inte inloggad.');
+        await api.auth.login({ email: me.email, password, remember: remember() });
+        unwrap(await sb.rpc('delete_my_account'));
+        try { await sb.auth.signOut(); } finally { wipePrivateData(); me = null; emit(); }
+      },
+    },
+    requests: {
+      async list(all = false) { return unwrap(await sb.rpc('staff_requests', { p_all: !!all })) || []; },
+      async setStage(id, stage, machineId = null, note = '') { unwrap(await sb.rpc('set_booking_stage', { p_id: id, p_stage: stage, p_machine: machineId || null, p_note: cleanText(note, { max: 1000 }) || null })); nudge(); },
+      async release(machineId) { unwrap(await sb.rpc('release_machine', { p_machine: machineId })); nudge(); },
+      async setBuffer(machineId, days) { unwrap(await sb.rpc('set_machine_buffer', { p_machine: machineId, p_days: days === null || days === '' ? null : Math.floor(Number(days)) })); },
     },
 
     messages: {
