@@ -618,7 +618,7 @@ create trigger inspection_items_lock before insert or update or delete on public
 -- starts an inspection from a template: copies the checklist, so later template edits never change a running inspection
 create or replace function public.start_inspection(p_machine uuid, p_template uuid)
 returns uuid language plpgsql security definer set search_path = public, pg_temp as $$
-declare t public.inspection_templates; i uuid; x jsonb; n int := 0;
+declare t public.inspection_templates; i uuid; x jsonb; n int := 0; g record;
 begin
   if not public.is_staff() then raise exception 'not allowed' using errcode = '42501'; end if;
   select * into t from public.inspection_templates where id = p_template and archived_at is null;
@@ -626,6 +626,15 @@ begin
   select id into i from public.inspections where machine_id = p_machine and kind = t.kind and status in ('open', 'paused') limit 1;
   if found then return i; end if;            -- already running: open that one instead of a duplicate
   insert into public.inspections (machine_id, template_id, kind, name, started_by) values (p_machine, t.id, t.kind, t.name, auth.uid()) returning id into i;
+  -- "Före utlämning": the equipment on the machine comes first as a note to the mechanic: "Koppla DPV-H-1 (DPV-H dataloggare) till IC311-1" (same text as connectLabel in modules/equipment.js)
+  if t.kind = 'predelivery' then
+    for g in select 'Koppla ' || e.number || ' (' || mo.name || ') till ' || h.number as label from public.machines e
+        join public.machine_models mo on mo.code = e.model_code join public.machines h on h.id = e.host_id
+        where e.host_id = p_machine and e.archived_at is null and mo.category = 'utrustning' order by e.number loop
+      insert into public.inspection_items (inspection_id, position, label) values (i, n, left(g.label, 200));
+      n := n + 1;
+    end loop;
+  end if;
   for x in select * from jsonb_array_elements(t.items) loop
     insert into public.inspection_items (inspection_id, position, label) values (i, n, left(x #>> '{}', 200));
     n := n + 1;
@@ -1953,7 +1962,7 @@ grant execute on function public.manufacturer_hidden(text) to authenticated;
 -- With p_replace the old pair is broken first and the new one made. Every change is in the audit log (the row trigger on machines).
 create or replace function public.connect_equipment(p_equipment uuid, p_host uuid, p_replace boolean default false)
 returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
-declare e record; h record; cur record; other record;
+declare e record; h record; cur record; other record; ip uuid; en text; lbl text;
 begin
   if not public.is_staff() then raise exception 'inte behörig' using errcode = '42501'; end if;
   select m.id, m.number, m.model_code, m.host_id, mo.category into e from public.machines m join public.machine_models mo on mo.code = m.model_code where m.id = p_equipment and m.archived_at is null;
@@ -1979,6 +1988,15 @@ begin
     update public.machines set host_id = null where id = other.id;
   end if;
   update public.machines set host_id = h.id where id = e.id;
+  -- a "Före utlämning" inspection that is running on the machine gets the note at once
+  select id into ip from public.inspections where machine_id = h.id and kind = 'predelivery' and status = 'open' limit 1;
+  if ip is not null then
+    select name into en from public.machine_models where code = e.model_code;
+    lbl := left('Koppla ' || e.number || ' (' || en || ') till ' || h.number, 200);
+    if not exists (select 1 from public.inspection_items where inspection_id = ip and label = lbl) then
+      insert into public.inspection_items (inspection_id, position, label) select ip, coalesce(max(position) + 1, 0), lbl from public.inspection_items where inspection_id = ip;
+    end if;
+  end if;
   return jsonb_build_object('ok', true, 'equipment', e.number, 'host', h.number, 'was', cur.number);
 end $$;
 revoke all on function public.connect_equipment(uuid, uuid, boolean) from public, anon;

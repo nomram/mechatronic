@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { equipmentOn, hostOf, gearList, planConnect } from '../equipment.js';
+import { equipmentOn, hostOf, gearList, planConnect, connectNotes, connectLabel } from '../equipment.js';
 
 const mk = (id, number, model_code, category, extra = {}) => ({ id, number, model_code, model_category: category, ...extra });
 const ic1 = mk('a', 'IC310-1', 'IC310', 'maskin', { model_manufacturer: 'HÄNY' }), ic2 = mk('b', 'IC325-1', 'IC325', 'maskin', { model_manufacturer: 'HÄNY' });
@@ -62,4 +62,14 @@ test('Marini rigs and the TEI drill take no connected equipment; Häny and AHLM 
   assert.equal(m[1].href, '#/manual/FMH-FLODE');
   assert.deepEqual(gearManuals([gear[0]], models, [[]]).map((x) => x.label), ['Manual - DPV-H']);
   assert.deepEqual(gearManuals([], models, []), []);
+});
+
+test('the note for the mechanic: connect each unit on the machine, in number order', () => {
+  const named = (x, n) => ({ ...x, model_name: n });
+  const all = [ic1, ic2, named({ ...fm, host_id: 'a' }, 'Flödesmätare Häny'), named({ ...dpv, host_id: 'a' }, 'DPV-H dataloggare'), named({ ...dpv2, host_id: 'b', archived_at: 'x' }, 'DPV-H dataloggare')];
+  assert.deepEqual(connectNotes(all, 'a'), ['Koppla DPV-H-1 (DPV-H dataloggare) till IC310-1', 'Koppla FM-H-1 (Flödesmätare Häny) till IC310-1']);
+  assert.deepEqual(connectNotes(all, 'b'), [], 'an archived unit is not mentioned');
+  assert.deepEqual(connectNotes(all, 'd'), [], 'equipment itself gets none');
+  assert.deepEqual(connectNotes(all, 'nope'), []);
+  assert.equal(connectLabel({ number: 'ST5VC-1', model_code: 'ST5VC' }, { number: 'ST5OV-1' }), 'Koppla ST5VC-1 (ST5VC) till ST5OV-1');
 });

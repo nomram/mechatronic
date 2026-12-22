@@ -13,7 +13,7 @@ import { activeService, endService, openStartService, openPartRequest, openOrder
 import { shareLinks } from '../../modules/contact-links.js';
 import { openEventDialog } from './event-dialog.js';
 import { optionsOf } from '../../modules/booking-extras.js';
-import { equipmentOn, hostOf, takesEquipment, gearManuals } from '../../modules/equipment.js';
+import { equipmentOn, hostOf, takesEquipment, gearManuals, connectNotes } from '../../modules/equipment.js';
 import { openConnectDialog, disconnect } from '../equipment-ui.js';
 import { galleryPanel } from '../machine-gallery.js';
 import { modelStrip } from '../model-strip.js';
@@ -424,7 +424,9 @@ async function inspectionView(ctx, m, id) {
   const { api } = ctx;
   const insp = await api.inspections.get(id);
   if (!insp) return { html: html`<div class="empty">Besiktningen finns inte. <a href="#/m/${encodeURIComponent(m.number)}/besiktning">Tillbaka</a></div>` };
-  const [parts, service] = await Promise.all([api.parts.list().then((l) => l.filter((x) => x.inspection_id === id)).catch(() => []), activeService(api, m.id)]);
+  const [parts, service, fleetNow] = await Promise.all([api.parts.list().then((l) => l.filter((x) => x.inspection_id === id)).catch(() => []), activeService(api, m.id), api.machines.list().catch(() => [])]);
+  // equipment connected to this machine that has no point in a "Före utlämning" list yet (it was connected while the list was paused, or the list is older): told here instead
+  const toConnect = isLive(insp) && insp.kind === 'predelivery' ? connectNotes(fleetNow, m.id).filter((l) => !insp.items.some((x) => x.label === l)) : [];
   const p = progress(insp.items);
   const n = countResults(insp.items);
   const running = insp.status === 'open'; const paused = insp.status === 'paused'; const finished = insp.status === 'done'; const cancelled = insp.status === 'cancelled';
@@ -460,6 +462,7 @@ async function inspectionView(ctx, m, id) {
       <div class="row"><a class="icon-btn" href="#/m/${encodeURIComponent(m.number)}/besiktning" aria-label="Tillbaka">${icon('back')}</a><div class="grow"><h2>${insp.name}</h2>
         <div class="muted">Maskinen togs in ${fmtDateTime(insp.created_at)}${insp.started_by_name ? ' av ' + insp.started_by_name : ''}${finished && insp.completed_at ? ' · klar ' + fmtDateTime(insp.completed_at) : ''}</div></div>
         <span class="badge ${finished && !n.fault ? 'ok' : finished ? 'danger' : paused ? 'service' : ''}">${INSP_STATUS[insp.status] || insp.status}${finished && n.fault ? ` · ${n.fault} fel` : ''}</span></div>
+      ${toConnect.length ? html`<div class="banner service">${icon('link', 16)} <span class="grow">Ska kopplas ihop före utlämning: ${toConnect.map((l, i) => html`${i ? ' · ' : ''}<b>${l}</b>`)}</span></div>` : ''}
       ${paused ? html`<div class="banner">${icon('pause', 16)} Besiktningen är pausad${insp.paused_at ? ' sedan ' + fmtDateTime(insp.paused_at) : ''}. Återuppta den för att fortsätta signera punkter.</div>` : ''}
       ${finished ? html`<div class="banner ok">${icon('lock', 16)} Besiktningen är avslutad och kan inte längre ändras.</div>` : ''}
       ${cancelled ? html`<div class="banner">${icon('close', 16)} Avbruten ${fmtDateTime(insp.cancelled_at)}${insp.cancelled_by_name ? ' av ' + insp.cancelled_by_name : ''}: ${insp.cancel_reason}</div>` : ''}

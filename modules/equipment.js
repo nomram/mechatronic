@@ -45,6 +45,16 @@ export function gearManuals(gear, models, docLists) {
   return out;
 }
 
+/**
+ * The note the mechanic gets for each piece of equipment that sits on a machine, written as a checklist point in the "Före utlämning" inspection:
+ * "Koppla DPV-H-1 (DPV-H dataloggare) till IC311-1". The same text is made by start_inspection / connect_equipment in the database.
+ */
+export const connectLabel = (gear, host) => `Koppla ${gear.number} (${gear.model_name || gear.model_code}) till ${host.number}`;
+export function connectNotes(machines, hostId) {
+  const host = (machines || []).find((x) => x.id === hostId && live(x)); if (!host || isGear(host)) return [];
+  return equipmentOn(machines, hostId).slice().sort((a, b) => String(a.number).localeCompare(String(b.number))).map((g) => connectLabel(g, host));
+}
+
 /** every piece of equipment, with where it is: for the picker ("DPV-H-1 · free" / "FM-H-1 · on IC310-1") */
 export function gearList(machines) {
   return (machines || []).filter((x) => live(x) && isGear(x)).map((g) => ({ gear: g, host: hostOf(machines, g) }));

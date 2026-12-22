@@ -944,6 +944,20 @@ await ok('connect_equipment: staff only; equipment goes on a machine; asks befor
   const [vc, st5] = [await id('ST5VC-1'), await id('ST5OV-1')];
   await assert.rejects(() => call(M, vc, ic1), /passar bara på ST-5/);
   assert.equal((await call(M, vc, st5)).ok, true);
+  // the mechanic's note: a "Före utlämning" inspection starts with "Koppla <equipment> (<model>) till <machine>" for what sits on the machine, and a unit connected later is added to the running list once
+  const tp = (await db.query(`insert into public.inspection_templates (kind, name, items, created_by) values ('predelivery', 'Före (koppling)', '["Provkörning"]'::jsonb, $1) returning id`, [A])).rows[0].id;
+  const ti = (await db.query(`insert into public.inspection_templates (kind, name, items, created_by) values ('incoming', 'In (koppling)', '["Kontroll"]'::jsonb, $1) returning id`, [A])).rows[0].id;
+  const labels = async (iid) => (await db.query(`select label from public.inspection_items where inspection_id = $1 order by position`, [iid])).rows.map((x) => x.label);
+  const pre = (await as('authenticated', M, `select public.start_inspection($1, $2) i`, [st5, tp])).rows[0].i;
+  let ls = await labels(pre);
+  assert.equal(ls.length, 2); assert.match(ls[0], /^Koppla ST5VC-1 \(.+\) till ST5OV-1$/); assert.equal(ls[1], 'Provkörning');
+  assert.equal((await call(M, dpv, st5, true)).ok, true);
+  await call(M, dpv, st5);
+  ls = await labels(pre);
+  assert.equal(ls.length, 3); assert.match(ls[2], /^Koppla DPV-H-1 \(.+\) till ST5OV-1$/);
+  const inc = (await as('authenticated', M, `select public.start_inspection($1, $2) i`, [st5, ti])).rows[0].i;
+  assert.deepEqual(await labels(inc), ['Kontroll'], 'the incoming inspection has no connect notes');
+  await db.query(`update public.inspections set status = 'cancelled', cancelled_at = now(), cancelled_by = $2, cancel_reason = 'test' where id = any($1)`, [[pre, inc], A]);
   await as('authenticated', M, `select public.disconnect_equipment($1)`, [vc]);
   await as('authenticated', M, `select public.disconnect_equipment($1)`, [dpv]);
   assert.equal((await db.query(`select host_id from public.machines where id = $1`, [dpv])).rows[0].host_id, null);

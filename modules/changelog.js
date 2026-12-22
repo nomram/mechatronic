@@ -9,6 +9,7 @@ export const CHANGELOG = [
     'Ny maskin: MARINI MR-6 PN, med bilder att bläddra bland, broschyr och ritningar. Häny-flödesmätaren har fått ett foto.',
     'Nytt: Utseende i kontomenyn. Åtta stilar, tre nivåer av täthet och sex sätt att visa maskinlistan, med en knapp för att gå tillbaka.',
     'Lättare att använda: den viktigaste knappen står först och större, övriga knappar är ordnade i en rad av lika stora rutor, och knapparna i rutor och formulär ligger alltid kvar i bild.',
+    'Före utlämning: en punkt först i listan för varje sak som sitter på maskinen, till exempel "Koppla DPV-H-1 till IC311-1".',
     'Förbättringar i administrationen.',
   ] },
   { id: '2026-12-20', title: 'HEMH1000-20 och snabbare appen', items: [
