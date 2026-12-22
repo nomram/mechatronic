@@ -156,7 +156,7 @@ async function settingsTab(ctx) {
       <label class="field"><span>Landskoder</span><input type="text" name="allowed_countries" value="${(s.allowed_countries || []).join(', ')}" maxlength="80"></label>
       <h2>SMS via e-post (valfritt)</h2><p class="muted">Vissa operatörer levererar e-post till <i>nummer@deras-gateway</i> som SMS. Det beror på mottagarens operatör och fungerar inte alltid - testa först. En mall per rad, t.ex. <code>{national}@gateway.exempel.se</code> (platshållare: {national}, {e164}, {msisdn}).</p>
       <label class="field"><span>Mallar</span><textarea name="sms_gateways" rows="3" maxlength="600">${(s.sms_gateways || []).join('\n')}</textarea></label>
-      <div class="row"><button class="btn primary" type="submit">Spara</button></div></form>`,
+      <div class="row save-bar"><button class="btn primary big" type="submit">Spara inställningar</button></div></form>`,
     mount(root) {
       $('#sf', root).addEventListener('submit', async (e) => { e.preventDefault(); try { await api.settings.save(formField(e.target)); toast('Inställningarna är sparade'); } catch (err) { toast(err.message, { error: true }); } });
     },

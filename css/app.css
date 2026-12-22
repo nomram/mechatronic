@@ -1410,6 +1410,9 @@ html.is-m3dmax, html.is-m3dmax body{ overflow: hidden; }
 .scan-actions .btn.primary { flex: 1 1 200px; }
 /* a button beside a long text keeps its width (it used to be squeezed into a thin pill with the label broken letter by letter) */
 .row > .btn, .row > label.btn, .page-head > .btn { flex-shrink: 0; max-width: 100%; }
+/* a long settings page keeps its Save button in view */
+.save-bar { position: sticky; bottom: 0; z-index: 5; justify-content: flex-end; padding: 12px 0; background: var(--bg); box-shadow: 0 -12px 12px -12px rgba(0, 0, 0, .18); }
+@media (max-width: 860px) { .save-bar { bottom: calc(64px + env(safe-area-inset-bottom)); justify-content: stretch; } .save-bar .btn { flex: 1; } }
 /* a long form is cut into short numbered steps: when, where and what, who */
 .form-h { font-size: 13px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin: 8px 0 -2px; padding-top: 10px; border-top: 1px solid var(--border); }
 .form-h:first-child { border-top: 0; padding-top: 0; margin-top: 0; }
