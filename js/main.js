@@ -5,6 +5,7 @@ import { watchIdle } from './idle-lock.js';
 import { html, raw, asHtml, delegate, esc, $ } from './util.js';
 import { icon, logoMark, toast, openDialog, confirmDialog, closeAllDialogs, dialogsSettled } from './ui.js';
 import { looseMachineNumber, compactNumber } from '../modules/machine-number.js';
+import { applyLooks, openLookPicker, mountLookPill, unmountLookPill } from './looks.js';
 import { applyTheme, watchSystemTheme, setTheme, getTheme, applySize, toggleSize, getSize } from './theme.js';
 import { openTour, tourDone } from './tour.js';
 import { openWhatsNew, maybeShowWhatsNew } from './whats-new.js';
@@ -18,6 +19,7 @@ import { warmApp, warmOnIntent } from './prefetch.js';
 logger.installConsoleCapture();
 applyTheme();
 applySize();
+applyLooks();
 watchSystemTheme();
 
 const api = await createApi();
@@ -143,6 +145,7 @@ async function routeInner() {
     root = shell === 'bare' ? app : $('#page', app);
     if (shell !== 'bare') wireShell();
   }
+  if (shell === 'staff' && isAdmin()) mountLookPill(); else unmountLookPill();          // administrators compare looks with a button on the page; everyone else finds Utseende in their menu
   shownShell = shell === 'staff' ? shellKey : '';
   if (shell !== 'bare') arriveAnimation();
   if (shell !== 'bare') refreshMsgBadge();
@@ -229,6 +232,7 @@ async function showUserMenu() {
         <div class="row wrap" style="gap:10px"><span class="muted">${icon('theme', 18)} Tema</span><div class="seg" role="group" aria-label="Tema">${[['system', 'Systemet'], ['light', 'Ljust'], ['dark', 'Mörkt']].map(([k, l]) => html`<button type="button" data-act="themeset" data-k="${k}" aria-pressed="${getTheme() === k}">${l}</button>`)}</div></div>
         <a class="btn block" href="#/anteckningar" data-act="notes">${icon('note', 18)} Mina anteckningar</a>
         <a class="btn block" href="#/villkor" data-act="terms">${icon('shield', 18)} Villkor och personuppgifter</a>
+        <button class="btn block" data-act="looks">${icon('theme', 18)} Utseende</button>
         <button class="btn block" data-act="size">${icon('edit', 18)} Stor text: ${getSize() === 'large' ? 'på' : 'av'}</button>
         <button class="btn block" data-act="tour">${icon('book', 18)} Visa guiden</button>
         <button class="btn block" data-act="whatsnew">${icon('spark', 18)} Vad är nytt</button>
@@ -244,6 +248,7 @@ async function showUserMenu() {
       logpage: (el, e, c) => { c.close(); go('#/loggar'); },
       notes: (el, e, c) => { c.close(); go('#/anteckningar'); },
       terms: (el, e, c) => { c.close(); go('#/villkor'); },
+      looks: (el, e, c) => { c.close(); openLookPicker(); },
       size: (el) => { const v = toggleSize(); el.innerHTML = asHtml(html`${icon('edit', 18)} Stor text: ${v === 'large' ? 'på' : 'av'}`); },
       tour: (el, e, c) => { c.close(); openTour(); },
       whatsnew: (el, e, c) => { c.close(); openWhatsNew({ all: true }); },
@@ -263,6 +268,7 @@ async function showCustomerMenu() {
         <div class="row wrap" style="gap:10px"><span class="muted">${icon('theme', 18)} Tema</span><div class="seg" role="group" aria-label="Tema">${[['system', 'Systemet'], ['light', 'Ljust'], ['dark', 'Mörkt']].map(([k, l]) => html`<button type="button" data-act="themeset" data-k="${k}" aria-pressed="${getTheme() === k}">${l}</button>`)}</div></div>
         <a class="btn block" href="#/konto" data-act="account">${icon('user', 18)} Konto och kontaktuppgifter</a>
         <a class="btn block" href="#/villkor" data-act="terms">${icon('shield', 18)} Villkor och personuppgifter</a>
+        <button class="btn block" data-act="looks">${icon('theme', 18)} Utseende</button>
         <button class="btn block" data-act="size">${icon('edit', 18)} Stor text: ${getSize() === 'large' ? 'på' : 'av'}</button>
         <button class="btn block" data-act="changepw">${icon('user', 18)} Byt lösenord</button>
         <button class="btn block danger" data-act="logout">${icon('logout', 18)} Logga ut</button>
@@ -271,6 +277,7 @@ async function showCustomerMenu() {
       themeset: (el, e, c) => { document.documentElement.classList.add('theme-fade'); setTimeout(() => document.documentElement.classList.remove('theme-fade'), 500); setTheme(el.dataset.k); c.dlg.querySelectorAll('[data-act="themeset"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === getTheme()))); },
       account: (el, e, c) => { c.close(); go('#/konto'); },
       terms: (el, e, c) => { c.close(); go('#/villkor'); },
+      looks: (el, e, c) => { c.close(); openLookPicker(); },
       size: (el) => { const v = toggleSize(); el.innerHTML = asHtml(html`${icon('edit', 18)} Stor text: ${v === 'large' ? 'på' : 'av'}`); },
       changepw: (el, e, c) => { c.close(); changePassword(); },
       logout: async (el, e, c) => { c.close(); await api.auth.logout(); user = null; toast('Utloggad'); go('#/'); },
