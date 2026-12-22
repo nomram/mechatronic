@@ -1,43 +1,58 @@
-// "Utseende" (the choices; the picker is js/looks.js): several looks of the app one can switch between, like the look buttons on the company website. A look is only a set of colours,
-// corners and spacing (css/app.css, [data-look]); the list of machines can also be shown as boxes, a plain list or big pictures ([data-list]).
-// The choice is remembered on this phone or computer. ?look=b&lista=bilder in the address previews a choice without saving it.
-// Everything a person reads here is plain Swedish: what each choice looks like in a sentence, and one button back to how it was.
-const LOOK_KEY = 'mp_look', LIST_KEY = 'mp_list';
+// "Utseende" (the choices; the picker is js/looks.js). Three independent choices, each one attribute on the page (css/app.css):
+//   Stil          [data-look]     colours, corners, type      (Standard, Industri, Lugn, Papper, Blåkopia, Svart, Verkstad, Extra tydlig)
+//   Täthet        [data-density]  how much fits on the screen (Normal, Tät, Mycket tät) - works with every Stil
+//   Maskinlistan  [data-list]     how the machines are laid out (Rutor, Lista, Stora bilder, Små rutor, Tabell, Minimal)
+// The choice is remembered on this phone or computer. ?look=g&tathet=mini&lista=tabell in the address previews a choice without saving it.
+// Everything a person reads is plain Swedish: what each choice looks like in one sentence, and one button back to how it was.
+
 export const LOOKS = [
   { key: 'a', name: 'Standard', text: 'Så här ser appen ut idag. Blå och lugn.' },
   { key: 'b', name: 'Industri', text: 'Orange och grafit, tydliga kanter och stora rubriker.' },
   { key: 'c', name: 'Lugn', text: 'Mjuka former, grönt och mycket luft.' },
-  { key: 'd', name: 'Tät', text: 'Tätare, så att mer får plats på skärmen. Bra på dator.' },
+  { key: 'f', name: 'Papper', text: 'Varmt papper, smala linjer och rubriker med serif.' },
+  { key: 'g', name: 'Blåkopia', text: 'Mörkblått som en ritning, med skarpa hörn och siffror i ritstil.' },
+  { key: 'h', name: 'Svart', text: 'Riktigt svart med grönt. Sparar batteri på moderna skärmar.' },
+  { key: 'i', name: 'Verkstad', text: 'Svart och gult som varningsskyltar. Kraftigt och tydligt.' },
   { key: 'e', name: 'Extra tydlig', text: 'Svart och vitt med gul markering och större text. Lättast att läsa.' },
+];
+export const DENSITIES = [
+  { key: 'normal', name: 'Vanlig', text: 'Som idag, med gott om plats runt allt.' },
+  { key: 'tat', name: 'Tät', text: 'Mindre mellanrum, så att mer syns på skärmen.' },
+  { key: 'mini', name: 'Mycket tät', text: 'Så mycket som möjligt på en gång, med små knappar och liten text.' },
 ];
 export const LISTS = [
   { key: 'rutor', name: 'Rutor', text: 'Flera maskiner bredvid varandra.' },
-  { key: 'lista', name: 'Lista', text: 'En maskin per rad. Tar minst plats.' },
+  { key: 'lista', name: 'Lista', text: 'En maskin per rad. Tar mindre plats.' },
   { key: 'bilder', name: 'Stora bilder', text: 'Stora bilder som är lätta att känna igen.' },
+  { key: 'smaa', name: 'Små rutor', text: 'Många små rutor med bild, nummer och status.' },
+  { key: 'tabell', name: 'Tabell', text: 'Rader som i en tabell, med liten bild.' },
+  { key: 'minimal', name: 'Minimal', text: 'En tunn rad per maskin, utan bilder. Tar minst plats.' },
 ];
-const DEFAULT_LOOK = 'a', DEFAULT_LIST = 'rutor';
-const valid = (arr, k) => arr.some((x) => x.key === k);
 
+/** the three choices in one table: the page attribute, what is remembered, the address word for a preview, the one that means "as before" */
+export const SETTINGS = {
+  look: { attr: 'data-look', store: 'mp_look', param: 'look', dflt: 'a', items: LOOKS },
+  density: { attr: 'data-density', store: 'mp_density', param: 'tathet', dflt: 'normal', items: DENSITIES },
+  list: { attr: 'data-list', store: 'mp_list', param: 'lista', dflt: 'rutor', items: LISTS },
+};
+const valid = (s, k) => s.items.some((x) => x.key === k);
 const read = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
 const write = (key, v, dflt) => { try { if (v === dflt) localStorage.removeItem(key); else localStorage.setItem(key, v); } catch { /* private mode: the choice just isn't remembered */ } };
 
-export function getLook() { const v = read(LOOK_KEY); return valid(LOOKS, v) ? v : DEFAULT_LOOK; }
+/** the saved choice of one kind ('look' | 'density' | 'list') */
+export function getChoice(kind) { const s = SETTINGS[kind]; const v = read(s.store); return valid(s, v) ? v : s.dflt; }
 /** what is on the page right now (a preview from the address counts) */
-export const activeLook = () => (typeof document !== 'undefined' && document.documentElement.getAttribute('data-look')) || DEFAULT_LOOK;
-export const activeList = () => (typeof document !== 'undefined' && document.documentElement.getAttribute('data-list')) || DEFAULT_LIST;
-export function getList() { const v = read(LIST_KEY); return valid(LISTS, v) ? v : DEFAULT_LIST; }
+export function activeChoice(kind) { const s = SETTINGS[kind]; return (typeof document !== 'undefined' && document.documentElement.getAttribute(s.attr)) || s.dflt; }
 
-/** put the choice on the page (the saved one, or the one in the address when previewing) */
+/** put the choices on the page: the saved ones, or the ones in the address when previewing */
 export function applyLooks(search = (typeof location !== 'undefined' ? location.search : '')) {
-  const p = new URLSearchParams(search);
-  const look = valid(LOOKS, p.get('look')) ? p.get('look') : getLook();
-  const list = valid(LISTS, p.get('lista')) ? p.get('lista') : getList();
-  const root = document.documentElement;
-  if (look === DEFAULT_LOOK) root.removeAttribute('data-look'); else root.setAttribute('data-look', look);
-  if (list === DEFAULT_LIST) root.removeAttribute('data-list'); else root.setAttribute('data-list', list);
-  return { look, list };
+  const p = new URLSearchParams(search); const root = document.documentElement; const out = {};
+  for (const [kind, s] of Object.entries(SETTINGS)) {
+    const v = valid(s, p.get(s.param)) ? p.get(s.param) : getChoice(kind);
+    if (v === s.dflt) root.removeAttribute(s.attr); else root.setAttribute(s.attr, v);
+    out[kind] = v;
+  }
+  return out;
 }
-export function setLook(k) { if (!valid(LOOKS, k)) return; write(LOOK_KEY, k, DEFAULT_LOOK); applyLooks(''); }
-export function setList(k) { if (!valid(LISTS, k)) return; write(LIST_KEY, k, DEFAULT_LIST); applyLooks(''); }
-export function resetLooks() { write(LOOK_KEY, DEFAULT_LOOK, DEFAULT_LOOK); write(LIST_KEY, DEFAULT_LIST, DEFAULT_LIST); applyLooks(''); }
-
+export function setChoice(kind, k) { const s = SETTINGS[kind]; if (!s || !valid(s, k)) return; write(s.store, k, s.dflt); applyLooks(''); }
+export function resetLooks() { for (const s of Object.values(SETTINGS)) write(s.store, s.dflt, s.dflt); applyLooks(''); }

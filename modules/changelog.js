@@ -7,7 +7,7 @@ export const CHANGELOG = [
     'Efter en uthyrning är maskinen reserverad för kontroll i några arbetsdagar (vanligtvis tre) tills kontrollen är klar. Tiden kan kortas eller förlängas per maskin.',
     'Den som vill kan bevaka en maskin och får besked en gång när den blir ledig. Efter godkänd bokning finns manualerna så länge bokningen pågår.',
     'Ny maskin: MARINI MR-6 PN, med bilder att bläddra bland, broschyr och ritningar. Häny-flödesmätaren har fått ett foto.',
-    'Nytt: Utseende i kontomenyn. Välj mellan fem stilar och tre sätt att visa maskinlistan, och gå alltid tillbaka med en knapp.',
+    'Nytt: Utseende i kontomenyn. Åtta stilar, tre nivåer av täthet och sex sätt att visa maskinlistan, med en knapp för att gå tillbaka.',
     'Förbättringar i administrationen.',
   ] },
   { id: '2026-12-20', title: 'HEMH1000-20 och snabbare appen', items: [
