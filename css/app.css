@@ -1387,6 +1387,24 @@ html.is-m3dmax, html.is-m3dmax body{ overflow: hidden; }
 .machine-head { align-items: flex-start; }
 .machine-head .btn.equip-plus { display: inline-flex; flex-direction: row; place-items: initial; }
 
+/* the customer: two equal main buttons, the "tell me when it is free" choices as quiet links under them */
+.cta-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.cta-row .btn { width: 100%; }
+@media (max-width: 380px) { .cta-row { grid-template-columns: 1fr; } }
+.cta-more { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: -4px; }
+.cta-more:empty { display: none; }
+.cta-more .btn.text { height: auto; min-height: 40px; padding: 6px 12px 6px 8px; white-space: normal; text-align: left; justify-content: flex-start; }
+.cust-head { flex-wrap: wrap; }
+.cust-head .grow { min-width: 130px; }
+.cust-head h1 { white-space: nowrap; }
+/* a long form is cut into short numbered steps: when, where and what, who */
+.form-h { font-size: 13px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin: 8px 0 -2px; padding-top: 10px; border-top: 1px solid var(--border); }
+.form-h:first-child { border-top: 0; padding-top: 0; margin-top: 0; }
+form > .form-h:first-child { margin-top: 0; }
+.field.grow { min-width: 150px; }
+.check { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; padding: 6px 0; cursor: pointer; line-height: 1.4; }
+.check input { flex: none; margin-top: 2px; }
+
 /* dialogs: the buttons stay in view, in the same place every time */
 @media (min-width: 601px) {
   dialog .actions { position: sticky; bottom: 0; background: var(--bg); padding: 12px 0 0; margin-top: 4px; box-shadow: 0 -12px 12px -12px rgba(0, 0, 0, .12); }

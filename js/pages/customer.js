@@ -72,26 +72,26 @@ async function machine(ctx) {
   const tel = m.contact && m.contact.phone ? String(m.contact.phone).replace(/[^+\d]/g, '') : '';
   const mine = m.mine ? html`<div class="card stack" style="gap:10px"><h2>Din bokning</h2>
     <div>${STAGE_TEXT[m.my_status] || ''}</div>
-    <div class="row wrap" style="gap:8px">
+    <div class="act-grid">
       ${m.manual ? html`<a class="btn primary" href="#/manual/${encodeURIComponent(m.manual)}">${icon('book', 18)} Manual - ${m.model_name}</a>` : ''}
       ${m.documents.filter((d) => d.code !== m.manual).map((d) => html`<a class="btn" href="#/manual/${encodeURIComponent(d.code)}">${icon('book', 18)} ${d.title}</a>`)}
       ${m.equipment_manuals.filter((e) => !m.documents.some((d) => d.code === e.model_code)).map((e) => html`<a class="btn" href="#/manual/${encodeURIComponent(e.model_code)}">${icon('book', 18)} Manual - ${e.name}</a>`)}
     </div>
-    <div class="row wrap" style="gap:8px">${tel ? html`<a class="btn" href="tel:${tel}">${icon('phone', 18)} Ring oss</a>` : ''}${m.contact && m.contact.email ? html`<a class="btn" href="mailto:${m.contact.email}">${icon('mail', 18)} Maila oss</a>` : ''}</div>
+    <div class="act-grid">${tel ? html`<a class="btn" href="tel:${tel}">${icon('phone', 18)} Ring oss</a>` : ''}${m.contact && m.contact.email ? html`<a class="btn" href="mailto:${m.contact.email}">${icon('mail', 18)} Maila oss</a>` : ''}</div>
     <div class="muted small">Manualer och kontaktuppgifter finns här så länge bokningen pågår.</div></div>` : '';
   const strip = modelStrip(m.model_code, m.number);
   return {
     title: m.number,
     html: html`<div class="stack"><a class="back" href="#/">${icon('back', 18)} Maskinpark</a>
-      <div class="card stack" style="gap:12px"><div class="row" style="align-items:flex-start;gap:14px"><span class="fleet-pics">${modelPic(m.model_code, { cls: 'fleet-photo', size: 88 })}</span>
+      <div class="card stack" style="gap:12px"><div class="row cust-head" style="align-items:flex-start;gap:14px"><span class="fleet-pics">${modelPic(m.model_code, { cls: 'fleet-photo', size: 88 })}</span>
         <div class="grow"><h1>${m.number}</h1><div class="muted">${m.model_name}${m.manufacturer ? ` · ${m.manufacturer}` : ''}</div></div>${stateBadge(m.state)}</div>
         <div>${explain(m.state)}</div>
         ${m.equipped.length ? html`<div class="small equip-note">Utrustad med ${m.equipped.map((e) => e.name).join(' + ')}</div>` : ''}
-        <div class="row wrap" style="gap:8px">
-          <button class="btn primary" data-act="ask" data-kind="quote">${icon('mail', 18)} Begär offert</button>
-          <button class="btn" data-act="ask" data-kind="book">${icon('calendar', 18)} Boka</button>
-          ${free ? '' : html`<button class="btn" data-act="watch" data-any="0" aria-pressed="${m.watching.machine}">${icon('clock', 18)} ${m.watching.machine ? 'Du får besked när den blir ledig (ångra)' : 'Meddela mig när den blir ledig'}</button>`}
-          ${!free && m.same_model_count > 1 ? html`<button class="btn" data-act="watch" data-any="1" aria-pressed="${m.watching.model}">${icon('clock', 18)} ${m.watching.model ? 'Du bevakar alla av modellen (ångra)' : 'Meddela mig om någon av modellen blir ledig'}</button>` : ''}</div>
+        <div class="cta-row"><button class="btn primary big" data-act="ask" data-kind="quote">${icon('mail', 18)} Begär offert</button>
+          <button class="btn big" data-act="ask" data-kind="book">${icon('calendar', 18)} Boka</button></div>
+        <div class="cta-more">
+          ${free ? '' : html`<button class="btn text" data-act="watch" data-any="0" aria-pressed="${m.watching.machine}">${icon('clock', 18)} ${m.watching.machine ? 'Du får besked när den blir ledig (ångra)' : 'Meddela mig när den blir ledig'}</button>`}
+          ${!free && m.same_model_count > 1 ? html`<button class="btn text" data-act="watch" data-any="1" aria-pressed="${m.watching.model}">${icon('clock', 18)} ${m.watching.model ? 'Du bevakar alla av modellen (ångra)' : 'Meddela mig om någon av modellen blir ledig'}</button>` : ''}</div>
         <div class="muted small">Priset anges i offerten. En administratör godkänner varje bokning.</div></div>
       ${strip ? strip.html : ''}
       ${mine}
@@ -122,11 +122,14 @@ async function openRequest(ctx, m, kind, info, periods) {
     body: html`<h2>${kind === 'book' ? 'Boka' : 'Begär offert'}: ${m.number}</h2>
       <p class="muted">${kind === 'book' ? 'Din bokning är preliminär tills vi har godkänt den.' : 'Vi återkommer med pris och villkor.'} ${m.state.state === 'ledig' ? '' : 'Maskinen är inte ledig just nu - välj gärna ett datum när den är det.'}</p>
       <form class="stack" style="gap:12px" data-warn>
+        <h3 class="form-h">1. När behöver du maskinen?</h3>
         <div class="row wrap" style="gap:12px"><label class="field grow"><span>Typ av hyra</span><select name="rent_type">${Object.entries(RENT_TYPES).map(([k, l]) => html`<option value="${k}">${l}</option>`)}</select></label>
           <label class="field grow"><span>Från och med</span><input type="date" name="start_date" value="${today}" min="${today}" required></label>
           <label class="field grow" id="endf"><span>Till och med</span><input type="date" name="end_date" value="${addDays(today, 6)}" min="${today}"></label></div>
+        <h3 class="form-h">2. Var och till vad?</h3>
         <label class="field"><span>Plats (adress eller ort där maskinen ska användas)</span><input type="text" name="location" maxlength="200" autocomplete="street-address"></label>
         <label class="field"><span>Meddelande (vad ska maskinen användas till?)</span><textarea name="details" rows="3" maxlength="2000"></textarea></label>
+        <h3 class="form-h">3. Dina uppgifter</h3>
         <div class="row wrap" style="gap:12px"><label class="field grow"><span>Namn</span><input type="text" name="name" maxlength="80" value="${info.name || ''}" autocomplete="name" required></label>
           <label class="field grow"><span>Företag (valfritt)</span><input type="text" name="company" maxlength="80" value="${info.company || ''}" autocomplete="organization"></label></div>
         <div class="row wrap" style="gap:12px"><label class="field grow"><span>E-post</span><input type="email" name="email" maxlength="254" value="${user.email || ''}" autocomplete="email" required></label>
@@ -198,8 +201,8 @@ async function bookings(ctx) {
     <div class="muted small">Skickad ${fmtDateTime(r.created_at)}</div></div>`;
   return {
     title: 'Mina bokningar',
-    html: html`<div class="stack"><div class="page-head"><h1 class="grow">Mina bokningar</h1><a class="btn primary" href="#/">${icon('machine', 18)} Maskinpark</a></div>
-      ${rows.length ? html`<div class="stack">${rows.map(card)}</div>` : html`<div class="empty">Du har inga bokningar eller förfrågningar ännu. Välj en maskin i maskinparken för att begära offert eller boka.</div>`}</div>`,
+    html: html`<div class="stack"><div class="page-head"><h1 class="grow">Mina bokningar</h1>${rows.length ? html`<a class="btn" href="#/">${icon('machine', 18)} Maskinpark</a>` : ''}</div>
+      ${rows.length ? html`<div class="stack">${rows.map(card)}</div>` : html`<div class="empty stack" style="align-items:center"><div>Du har inga bokningar eller förfrågningar ännu. Välj en maskin i maskinparken för att begära offert eller boka.</div><a class="btn primary big" href="#/">${icon('machine', 20)} Se maskinparken</a></div>`}</div>`,
     mount(root) {
       delegate(root, { cancel: async (el) => { if (!(await confirmDialog({ title: 'Avboka?', text: 'Förfrågan avbryts. Du kan skicka en ny när som helst.', ok: 'Avboka', cancel: 'Behåll', danger: true }))) return; try { await api.customer.cancelRequest(el.dataset.id); toast('Avbokad'); ctx.refresh(); } catch (e) { toast(e.message, { error: true }); } } });
     },
