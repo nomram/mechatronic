@@ -31,9 +31,9 @@ export async function render(ctx) {
           <button class="btn primary big block" type="submit" id="go">Logga in</button>
         </form>
         <button class="btn text block" data-act="forgot">Glömt lösenordet?</button>
-        <div style="text-align:center"><a href="#/">Tillbaka</a></div>
-        <div class="muted small" style="text-align:center"><a href="#/villkor">Villkor och personuppgifter</a></div>
-        <div class="muted small" style="text-align:center">Går det inte att logga in alls? <a href="#/nodlage">Nödläge (läsa från säkerhetskopia)</a></div>
+        <a class="btn text block" href="#/">Tillbaka</a>
+        <div class="muted small" style="text-align:center"><a class="tap-link" href="#/villkor">Villkor och personuppgifter</a></div>
+        <div class="muted small" style="text-align:center">Går det inte att logga in alls? <a class="tap-link" href="#/nodlage">Nödläge (läsa från säkerhetskopia)</a></div>
       </div>
     </div></div>`;
 

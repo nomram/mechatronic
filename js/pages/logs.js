@@ -15,7 +15,7 @@ export async function render(ctx) {
     return {
       title: 'Loggar',
       html: html`<div class="stack"><div class="row wrap"><h1 class="grow">Loggar</h1>
-          <button class="btn" data-act="clear">Rensa</button><button class="btn primary" data-act="copy">${icon('copy', 18)} Kopiera alla</button></div>${tabs}
+          <button class="btn danger" data-act="clear">Rensa</button><button class="btn primary" data-act="copy">${icon('copy', 18)} Kopiera alla</button></div>${tabs}
         <p class="muted">Allt som händer i appen i den här webbläsarfliken. Inga lösenord eller tokens loggas.</p><div class="console" id="box" tabindex="0" aria-live="polite"></div></div>`,
       mount(root) {
         const box = $('#box', root);

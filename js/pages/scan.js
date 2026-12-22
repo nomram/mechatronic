@@ -25,7 +25,7 @@ export async function render(ctx) {
     html: html`<div class="stack" style="max-width:560px;margin:0 auto"><h1>Skanna QR-kod</h1>
       <div class="card" style="padding:0;overflow:hidden;position:relative;background:#000;min-height:260px"><video id="v" playsinline muted style="width:100%;display:block"></video>
         <div id="vmsg" class="muted" style="position:absolute;inset:0;display:grid;place-items:center;color:#fff;text-align:center;padding:16px">Kameran är avstängd</div></div>
-      <div class="row wrap"><button class="btn primary" data-act="start">${icon('camera', 18)} Starta kameran</button><button class="btn" data-act="stop">Stäng av</button></div>
+      <div class="row wrap scan-actions"><button class="btn primary big" data-act="start">${icon('camera', 20)} Starta kameran</button><button class="btn text" data-act="stop">Stäng av</button></div>
       <form id="mf" class="row" autocomplete="off"><label class="field grow"><span>...eller skriv maskinnumret</span><input type="text" name="n" placeholder="IC325-1" autocapitalize="characters"></label><button class="btn primary" type="submit" style="align-self:end">Öppna</button></form></div>`,
     mount(root) {
       const video = $('#v', root); const msg = $('#vmsg', root);

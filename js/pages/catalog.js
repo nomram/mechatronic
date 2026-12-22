@@ -31,8 +31,9 @@ export async function render(ctx) {
     html: html`<div class="stack">
       <div class="row wrap"><h1 class="grow">Delar</h1><span class="muted">${count} artiklar</span>
         <button class="btn primary hidden" id="basketbtn" data-act="basket" type="button">${icon('basket', 18)} <span id="basketlabel">Korg</span></button>
-        ${ctx.isAdmin ? html`<button class="btn" data-act="sync">${icon('upload', 18)} Hämta från lagret</button>` : ''}
-        ${ctx.isAdmin ? html`<label class="btn" style="cursor:pointer">${icon('upload', 18)} Importera CSV<input id="csv" type="file" accept=".csv,text/csv" class="sr"></label>` : ''}</div>
+      </div>
+      ${ctx.isAdmin ? html`<div class="row wrap head-tools"><button class="btn sm" data-act="sync">${icon('upload', 16)} Hämta från lagret</button>
+        <label class="btn sm" style="cursor:pointer">${icon('upload', 16)} Importera CSV<input id="csv" type="file" accept=".csv,text/csv" class="sr"></label></div>` : ''}
       <div class="search" style="max-width:none;margin:0"><span class="ico">${icon('search')}</span>
         <input id="q" type="search" placeholder="Artikelnummer eller namn - t.ex. 714.842 eller kolvtätning" value="${q0}" autocomplete="off" autofocus></div>
       <div class="muted small">Obs: antalet i lager kan vara felaktigt. Kontrollera på hyllan innan du lovar något.</div>

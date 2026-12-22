@@ -1405,6 +1405,11 @@ html.is-m3dmax, html.is-m3dmax body{ overflow: hidden; }
 .req-actions .btn.danger { order: 3; margin-left: auto; }
 @media (max-width: 600px) { .req-actions .btn.primary { flex: 1 1 100%; } .req-actions .btn.danger { margin-left: 0; } }
 @media (max-width: 600px) { form.card > .actions { display: flex; } form.card > .actions .btn { flex: 1 1 100%; min-height: 48px; } }
+.tap-link { display: inline-flex; align-items: center; min-height: 40px; padding: 0 6px; }
+.head-tools { gap: 8px; margin-top: -6px; }
+.scan-actions .btn.primary { flex: 1 1 200px; }
+/* a button beside a long text keeps its width (it used to be squeezed into a thin pill with the label broken letter by letter) */
+.row > .btn, .row > label.btn, .page-head > .btn { flex-shrink: 0; max-width: 100%; }
 /* a long form is cut into short numbered steps: when, where and what, who */
 .form-h { font-size: 13px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin: 8px 0 -2px; padding-top: 10px; border-top: 1px solid var(--border); }
 .form-h:first-child { border-top: 0; padding-top: 0; margin-top: 0; }
