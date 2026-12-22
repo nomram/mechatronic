@@ -25,16 +25,16 @@ export async function render(ctx) {
     <div class="row" style="align-items:flex-start"><div class="grow"><b>${r.kind === 'book' ? 'Bokning' : 'Offertförfrågan'}</b> · ${r.model_name} ${r.partner ? html`<span class="badge ok">Partner</span>` : ''}
       <div class="muted small">${RENT_TYPES[r.rent_type]} · ${dates(r)} · inkom ${fmtDateTime(r.created_at)}</div></div>
       <span class="badge ${['avvisad', 'avbruten'].includes(r.status) ? 'danger' : r.status === 'ny' ? 'service' : r.status === 'avslutad' ? '' : 'rental'}">${STAGE_LABEL[r.status]}</span></div>
-    <div class="row wrap" style="gap:14px"><span>${icon('user', 16)} ${r.contact_name || '(inget namn)'}${r.company ? ` · ${r.company}` : ''}</span>
-      ${r.contact_phone ? html`<a href="tel:${r.contact_phone.replace(/[^+\d]/g, '')}">${icon('phone', 16)} ${r.contact_phone}</a>` : ''}
-      ${r.contact_email ? html`<a href="mailto:${r.contact_email}">${icon('mail', 16)} ${r.contact_email}</a>` : ''}
+    <div class="row wrap req-contact"><span>${icon('user', 16)} ${r.contact_name || '(inget namn)'}${r.company ? ` · ${r.company}` : ''}</span>
+      ${r.contact_phone ? html`<a class="chip-link" href="tel:${r.contact_phone.replace(/[^+\d]/g, '')}">${icon('phone', 16)} ${r.contact_phone}</a>` : ''}
+      ${r.contact_email ? html`<a class="chip-link" href="mailto:${r.contact_email}">${icon('mail', 16)} ${r.contact_email}</a>` : ''}
       <span class="muted">Vill bli kontaktad via ${r.preferred === 'phone' ? 'telefon' : 'e-post'}</span></div>
     ${r.location ? html`<div>${icon('pin', 16)} ${r.location}</div>` : ''}
     ${r.details ? html`<div style="white-space:pre-wrap">${r.details}</div>` : ''}
     ${r.status === 'ny' ? html`<label class="field" style="max-width:360px"><span>Maskin</span><select data-machine>${same(r).map((m) => html`<option value="${m.id}" ${m.id === r.machine_id ? 'selected' : ''}>${m.number} (${m.state.state === 'ledig' ? 'ledig' : m.state.state === 'uthyrd' ? 'uthyrd' : 'reserverad'})</option>`)}</select></label>`
       : r.machine_number ? html`<div class="muted">Maskin: <a href="#/m/${encodeURIComponent(r.machine_number)}"><b>${r.machine_number}</b></a></div>` : ''}
     ${r.staff_note ? html`<div class="muted small">Anteckning: ${r.staff_note}</div>` : ''}
-    <div class="row wrap" style="gap:8px">${(NEXT_STAGES[r.status] || []).map((s) => html`<button class="btn ${PRIMARY.has(s) ? 'primary' : 'text'}${s === 'avvisad' || s === 'avbruten' ? ' danger' : ''}" data-act="stage" data-id="${r.id}" data-stage="${s}">${DO[s]}</button>`)}
+    <div class="row wrap req-actions">${(NEXT_STAGES[r.status] || []).map((s) => html`<button class="btn ${PRIMARY.has(s) ? 'primary' : 'text'}${s === 'avvisad' || s === 'avbruten' ? ' danger' : ''}" data-act="stage" data-id="${r.id}" data-stage="${s}">${DO[s]}</button>`)}
       <button class="btn text" data-act="note" data-id="${r.id}">Anteckning</button></div></div>`;
   return {
     title: 'Förfrågningar',

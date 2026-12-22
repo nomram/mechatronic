@@ -61,13 +61,15 @@ async function machinePage(ctx) {
         ${a.next_start && a.state === 'ledig' ? html`<p class="muted" style="margin-top:12px">Nästa bokning börjar ${fmtDate(a.next_start)}</p>` : ''}
       </div>
 
-      <div class="actions-big">
-        ${canRing ? html`<button class="btn primary big" data-act="ring">${icon('phone', 20)} Ring en mekaniker</button>` : ''}
-        ${a.state !== 'ledig' && !a.inspecting ? html`<button class="btn primary big" data-act="prolong">${icon('calendar', 20)} Förläng hyran</button>` : ''}
+      <div class="act-panel">
+        ${canRing ? html`<button class="btn primary big act-main" data-act="ring">${icon('phone', 20)} Ring en mekaniker</button>` : ''}
+        ${a.state !== 'ledig' && !a.inspecting ? html`<button class="btn primary big act-main" data-act="prolong">${icon('calendar', 20)} Förläng hyran</button>` : ''}
+        <div class="actions-big">
         ${phone ? html`<a class="btn big" href="${telLink(phone)}" data-native="1">${icon('phone', 20)} Ring ${c.name || ''}</a>` : ''}
         ${m.manual_model ? html`<a class="btn big" href="#/manual/${encodeURIComponent(m.manual_model)}">${icon('book', 20)} Manual</a>` : manual ? html`<a class="btn big" href="${manual}" target="_blank" rel="noopener noreferrer" data-native="1">${icon('book', 20)} Manual</a>` : ''}
         ${(Array.isArray(m.documents) ? m.documents : []).map((d) => html`<a class="btn big" href="#/manual/${encodeURIComponent(d.code)}">${icon('book', 20)} ${String(d.title)}</a>`)}
         <button class="btn big" data-act="share">${icon('share', 20)} Dela</button>
+        </div>
       </div>
 
       ${m.accessories && m.accessories.length ? html`<div class="card flat"><h3>Tillbehör</h3><div class="row wrap" style="margin-top:8px">${m.accessories.map((x) => html`<span class="badge">${x}</span>`)}</div></div>` : ''}

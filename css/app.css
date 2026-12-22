@@ -520,10 +520,7 @@ h1, h2, .card, .kv dd { overflow-wrap: anywhere; }
   .tag { min-width: 58px; }
   .hero .num { font-size: 36px; }
   .landing h1 { font-size: 34px; line-height: 40px; }
-  .actions-big { grid-template-columns: 1fr 1fr; }
-  .actions-big .btn.primary { grid-column: 1 / -1; }
-  /* an odd one left over takes the whole row */
-  .actions-big > .primary ~ :last-child:nth-child(even), .actions-big > :first-child:not(.primary) ~ :last-child:nth-child(odd) { grid-column: 1 / -1; }
+  /* (the main action now sits above the tiles, see .act-panel) */
   /* action rows: the main action full width, the rest two per row */
   .row.wrap > .btn.big { flex: 1 1 calc(50% - 8px); }
   .row.wrap > .btn.primary.big { flex-basis: 100%; }
@@ -1397,6 +1394,17 @@ html.is-m3dmax, html.is-m3dmax body{ overflow: hidden; }
 .cust-head { flex-wrap: wrap; }
 .cust-head .grow { min-width: 130px; }
 .cust-head h1 { white-space: nowrap; }
+/* the staff inbox: tap to call or write, the next step first, the "no" buttons far from the "yes" button */
+.req-contact { gap: 8px 12px; }
+.chip-link { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; border: 1px solid var(--border-strong); border-radius: var(--btn-radius, 999px); color: var(--text); font-weight: 550; }
+.chip-link:hover { background: var(--surface-2); text-decoration: none; }
+.chip-link svg { color: var(--muted); }
+.req-actions { gap: 8px; }
+.req-actions .btn.primary { order: 1; min-height: 44px; }
+.req-actions .btn.text { order: 2; }
+.req-actions .btn.danger { order: 3; margin-left: auto; }
+@media (max-width: 600px) { .req-actions .btn.primary { flex: 1 1 100%; } .req-actions .btn.danger { margin-left: 0; } }
+@media (max-width: 600px) { form.card > .actions { display: flex; } form.card > .actions .btn { flex: 1 1 100%; min-height: 48px; } }
 /* a long form is cut into short numbered steps: when, where and what, who */
 .form-h { font-size: 13px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin: 8px 0 -2px; padding-top: 10px; border-top: 1px solid var(--border); }
 .form-h:first-child { border-top: 0; padding-top: 0; margin-top: 0; }

@@ -235,9 +235,11 @@ async function account(ctx) {
     html: html`<div class="stack" style="max-width:640px"><div class="page-head"><h1 class="grow">Konto</h1>${i.partner ? html`<span class="badge ok">Partner</span>` : ''}</div>
       <form class="card stack" style="gap:12px" id="accform">
         <div class="muted">Inloggad som <b>${i.email}</b></div>
+        <h3 class="form-h">Dina uppgifter</h3>
         <label class="field"><span>Namn</span><input type="text" name="name" maxlength="60" value="${i.name}" autocomplete="name"></label>
         <label class="field"><span>Företag</span><input type="text" name="company" maxlength="80" value="${i.company}" autocomplete="organization"></label>
         <label class="field"><span>Mobilnummer (med landskod, t.ex. +46 70 123 45 67)</span><input type="tel" name="phone" maxlength="20" value="${i.phone}" autocomplete="tel"></label>
+        <h3 class="form-h">Så vill jag bli kontaktad</h3>
         <label class="check"><input type="checkbox" name="email_optin" ${i.email_optin ? 'checked' : ''}> Skicka besked om mina bokningar och bevakningar till min e-post</label>
         <label class="check"><input type="checkbox" name="sms_optin" ${i.sms_optin ? 'checked' : ''}> Skicka även SMS (kräver mobilnummer)</label>
         <div class="actions"><button class="btn primary" type="submit">Spara</button></div></form>
