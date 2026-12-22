@@ -1346,6 +1346,59 @@ html.is-m3dmax, html.is-m3dmax body{ overflow: hidden; }
 .spec-list li::marker { color: var(--primary, #f37d03); }
 
 /* ======================================================================================================================================
+   Användbarhet (no colours here, only size, shape and place). Ideas used, in plain words:
+   - One main action per view, big and easy to hit; the others are grouped and look alike (fewer choices, faster choice).
+   - Buttons are pill shaped and at least 44 px high on a touch screen; there is always room between two buttons.
+   - Related things sit together: the action rows of a machine are one tidy grid, not seven buttons that wrap by chance.
+   - The buttons of a dialog stay in view and are the same place every time: Cancel to the left, the main button last (to the right).
+   - On a phone the buttons of a dialog are wide, so a thumb finds them anywhere on the row.
+   ====================================================================================================================================== */
+:root { --btn-radius: 999px; }
+:root[data-look="b"], :root[data-look="f"], :root[data-look="g"], :root[data-look="i"] { --btn-radius: var(--radius-s); }
+.btn, .btn.big, .btn.sm { border-radius: var(--btn-radius); }
+.btn { padding-left: 18px; padding-right: 18px; font-weight: 600; }
+.btn.text { padding-left: 14px; padding-right: 14px; }
+.btn.sm { padding-left: 14px; padding-right: 14px; }
+.btn.big { min-height: 48px; }
+.icon-btn { border-radius: 50%; }
+:root[data-look="b"] .icon-btn, :root[data-look="g"] .icon-btn, :root[data-look="i"] .icon-btn, :root[data-look="f"] .icon-btn { border-radius: var(--radius-s); }
+.back { min-height: 36px; padding-right: 12px; }
+.tabs a { padding: 12px 14px 12px; border-bottom-width: 3px; border-radius: 3px 3px 0 0; }
+@media (pointer: coarse), (max-width: 860px) {
+  input[type="text"], input[type="email"], input[type="password"], input[type="date"], input[type="datetime-local"], input[type="time"], input[type="number"], input[type="search"], input[type="url"], input[type="tel"], select { min-height: 48px; border-radius: 12px; }
+  input[type="checkbox"], input[type="radio"] { width: 22px; height: 22px; }
+  .back { min-height: 44px; }
+  .tabs a { min-height: 48px; display: inline-flex; align-items: center; }
+  .seg button { min-height: 40px; }
+}
+
+/* the action rows of a machine: the main action on its own row, the rest as equal tiles */
+.act-panel { display: grid; gap: 12px; }
+.act-main { width: 100%; justify-content: center; }
+@media (min-width: 700px) { .act-main { width: auto; justify-self: start; min-width: 340px; } }
+.act-grid, .actions-big { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
+.act-grid > .btn, .actions-big > .btn { flex-direction: column; justify-content: center; height: auto; min-height: 78px; padding: 12px 8px; gap: 6px; font-size: 13px; line-height: 1.2; text-align: center; border-radius: var(--radius); white-space: normal; overflow-wrap: anywhere; }
+.act-grid > .btn svg, .actions-big > .btn svg { width: 24px; height: 24px; }
+.actions-big > .btn.block { width: auto; }
+.machine-head .btn.equip-plus { width: auto; height: 36px; min-height: 36px; padding: 0 14px; border: 1.5px dashed var(--primary); background: var(--primary-soft); color: var(--primary); border-radius: 999px; font-size: 13px; margin-top: 8px; }
+.machine-head .btn.equip-plus svg { color: inherit; }
+.machine-head .btn.equip-plus:hover { transform: none; background: var(--primary); color: var(--primary-ink); }
+
+.machine-head { align-items: flex-start; }
+.machine-head .btn.equip-plus { display: inline-flex; flex-direction: row; place-items: initial; }
+
+/* dialogs: the buttons stay in view, in the same place every time */
+@media (min-width: 601px) {
+  dialog .actions { position: sticky; bottom: 0; background: var(--bg); padding: 12px 0 0; margin-top: 4px; box-shadow: 0 -12px 12px -12px rgba(0, 0, 0, .12); }
+  dialog .actions .btn { min-width: 96px; }
+}
+@media (max-width: 600px) {
+  dialog .actions { gap: 10px; flex-wrap: wrap; bottom: 0; padding: 10px 0 2px; }
+  dialog .actions > .btn { flex: 1 1 120px; min-width: 0; min-height: 48px; }
+  dialog .actions > .btn.text { flex: 1 1 90px; }
+}
+
+/* ======================================================================================================================================
    Utseende (js/looks.js, modules/looks-core.js). Three independent choices:
    [data-look]    colours, corners and type: every look only replaces tokens (and a few shapes). light-dark() picks the light or the dark
                   value, so each look works in the light and the dark theme.
