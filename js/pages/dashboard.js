@@ -1,13 +1,13 @@
 // Maskiner: the fleet at a glance - filter by state, search, add a machine (admin).
-import { html, delegate, $, formField, downloadText, fmtDateTime, modelPic } from '../util.js';
+import { html, delegate, $, formField, fmtDateTime, modelPic } from '../util.js';
 import { icon, openDialog, toast } from '../ui.js';
 import { stateLabel, daysRemainingLabel } from '../../modules/availability.js';
-import { nextMachineNumber, compactNumber } from '../../modules/machine-number.js';
+import { nextMachineNumber } from '../../modules/machine-number.js';
 import { dueTasks } from '../../modules/service-due.js';
 import { boardOrder, isLive, STATUS_LABEL as INSP_STATUS } from '../../modules/checklist.js';
 import { REQ_STATUS } from '../../modules/parts-order.js';
 import { takeInMachine, finishInspection, openOrderDialog, openStartService } from '../inspection-actions.js';
-import { toCsv, safeFileName } from '../../modules/csv.js';
+import { matches } from '../../modules/fleet-search.js';
 import { todayStockholm } from '../../modules/calendar-range.js';
 import { isoWeek } from '../../modules/holidays-se.js';
 import { equipmentOn, hostOf } from '../../modules/equipment.js';
@@ -58,11 +58,7 @@ export async function render(ctx) {
     </a>`;
   };
 
-  const shown = () => {
-    const ql = q.toLowerCase();
-    return machines.filter((m) => (filter === 'alla' || stateOf(m) === filter)
-      && (!ql || `${m.number} ${m.name} ${m.serial} ${m.order_number} ${m.model_name}`.toLowerCase().includes(ql) || (compactNumber(ql) && compactNumber(m.number).includes(compactNumber(ql)))));
-  };
+  const shown = () => machines.filter((m) => (filter === 'alla' || stateOf(m) === filter) && matches(m, q));
   const asCards = () => activeChoice('list') === 'kort' && machines.length > 0;      // "Kort" is drawn by js/card-view.js into the same box
   const list = () => {
     if (asCards()) return '';
@@ -91,16 +87,16 @@ export async function render(ctx) {
         <button class="btn text sm bd-act" data-act="bd-svc" data-id="${i.id}" aria-label="Starta service" title="Starta service">${icon('wrench', 18)}<span>Service</span></button></div></div>`;
   };
 
-  const queue = html`<section class="panel">
-    <div class="panel-head">${icon('inbox', 20)}<h2>Inkommande<span class="not-mobile"> maskiner</span></h2><span class="count">${live.length}</span><span class="grow"></span><button class="btn primary sm" data-act="takein">${icon('add', 16)} Ta in maskin</button></div>
-    ${live.length ? live.map(queueRow) : html`<div class="panel-note">Inga maskiner väntar på besiktning. Tryck <b>Ta in maskin</b> när en kommer in - den senaste ligger överst.</div>`}
-    ${doneToday.length ? html`<details class="panel-foot"><summary>Avklarade idag (${doneToday.length})</summary><div class="list">${doneToday.map((i) => html`<a class="plain" href="${link(i)}"><span class="tag">${num(i.machine_id)}</span><span class="grow">klar ${fmtDateTime(i.completed_at)}</span></a>`)}</div></details>` : ''}
+  // one list of what needs a person: machines that came in and wait to be inspected, then what is soon due
+  const waiting = live.length + todo.length;
+  const todoPanel = html`<section class="panel todo-panel">
+    <div class="panel-head">${icon('clock', 20)}<h2>Att göra</h2>${waiting ? html`<span class="count">${waiting}</span>` : ''}<span class="grow"></span><button class="btn primary sm" data-act="takein">${icon('add', 16)} Ta in maskin</button></div>
+    ${waiting ? '' : html`<div class="panel-note">Inget väntar just nu. Har en maskin kommit tillbaka? Tryck <b>Ta in maskin</b>.</div>`}
+    ${live.length ? html`<h3 class="panel-sub">Har kommit in och ska besiktas</h3>${live.map(queueRow)}` : ''}
+    ${todo.length ? html`<h3 class="panel-sub">Snart dags</h3>${todo.slice(0, 8).map((x) => html`<a class="item" href="${x.href}"><span class="dot" style="color:var(${x.rank === 0 ? '--danger' : x.rank === 1 ? '--primary' : '--service'})"></span><span class="tag">${x.n}</span><span class="grow">${x.kind}: ${x.text}</span>${icon('next', 16)}</a>`)}` : ''}
+    ${todo.length > 8 ? html`<div class="panel-foot">+ ${todo.length - 8} till</div>` : ''}
+    ${doneToday.length ? html`<details class="panel-foot"><summary>Avklarade idag (${doneToday.length})</summary><div class="list">${doneToday.map((i) => html`<a class="plain" href="${link(i)}"><span class="tag">${num(i.machine_id)}</span></a>`)}</div></details>` : ''}
   </section>`;
-
-  const todoPanel = todo.length ? html`<section class="panel">
-    <div class="panel-head">${icon('clock', 20)}<h2>Att göra</h2><span class="count">${todo.length}</span></div>
-    ${todo.slice(0, 8).map((x) => html`<a class="item" href="${x.href}"><span class="dot" style="color:var(${x.rank === 0 ? '--danger' : x.rank === 1 ? '--primary' : '--service'})"></span><span class="tag">${x.n}</span><span class="grow">${x.kind}: ${x.text}</span>${icon('next', 16)}</a>`)}
-    ${todo.length > 8 ? html`<div class="panel-foot">+ ${todo.length - 8} till</div>` : ''}</section>` : '';
 
   const toOrder = parts.filter((p) => p.status === 'requested').length;
   const partsPanel = parts.length ? html`<section class="panel">
@@ -113,18 +109,19 @@ export async function render(ctx) {
     ${notes.slice(0, 8).map((n) => html`<a class="item top" href="${link(n)}"><span class="tag">${num(n.machine_id)}</span><span class="grow"><div class="title">${n.fault ? html`<span class="badge danger">Fel</span> ` : ''}${n.note}</div><div class="muted small">${n.label}</div><div class="muted small">${n.by_name || ''} ${n.at ? fmtDateTime(n.at) : ''}</div></span>${icon('next', 16)}</a>`)}
     ${notes.length > 8 ? html`<div class="panel-foot">+ ${notes.length - 8} till</div>` : ''}</section>` : '';
 
-  const hasSide = todo.length || parts.length || notes.length;
+  const hasSide = parts.length || notes.length;
 
   return {
     title: 'Maskiner',
     html: html`<div class="stack" style="gap:18px">
       <div class="page-head"><div class="grow"><div class="sub">${dateLine}</div><h1>Maskiner</h1></div>
-        <button class="btn" data-act="export" aria-label="Exportera CSV" title="Exportera CSV">${icon('download', 18)}<span class="not-mobile">Exportera CSV</span></button>
         ${ctx.isAdmin ? html`<button class="btn primary not-mobile" data-act="add">${icon('add', 18)} Ny maskin</button>` : ''}</div>
-      <div class="stats" id="tiles">${TILES.map(([k, l, c]) => html`<button class="stat" data-act="tile" data-k="${k}" aria-pressed="${k === filter}"><span><span class="dot ${c}"></span>${l}</span><b>${counts[k]}</b></button>`)}</div>
-      <div class="cols ${hasSide ? 'two' : ''}">${queue}${hasSide ? html`<div class="stack">${todoPanel}${partsPanel}${notesPanel}</div>` : ''}</div>
-      <div class="section-head" id="fleet"><h2 id="fleettitle">${HEADING[filter]}</h2><button class="chip on hidden" id="showall" data-act="showall">Visa alla ${icon('close', 14)}</button>
-        <label class="field filter"><span class="sr">Filtrera</span><input type="search" id="q" placeholder="Filtrera maskiner" value="${q}"></label></div>
+      <div class="cols ${hasSide ? 'two' : ''}">${todoPanel}${hasSide ? html`<div class="stack">${partsPanel}${notesPanel}</div>` : ''}</div>
+      <div class="section-head" id="fleet"><h2 id="fleettitle">${HEADING[filter]}</h2></div>
+      <div class="fleet-filter">
+        <label class="field filter"><span class="sr">Sök i maskinparken</span><input type="search" id="q" placeholder="Sök maskin, modell eller tillverkare" value="${q}"></label>
+        <div class="row wrap" id="tiles" role="group" aria-label="Visa">${TILES.map(([k, l, c]) => html`<button type="button" class="chip" data-act="tile" data-k="${k}" aria-pressed="${k === filter}">${k === 'alla' ? '' : html`<span class="dot ${c}"></span>`}${l} <b>${counts[k]}</b></button>`)}</div>
+      </div>
       <div id="list">${list()}</div>
       ${ctx.isAdmin ? html`<button class="fab only-mobile" data-act="add">${icon('add', 20)} Ny maskin</button>` : ''}
     </div>`,
@@ -139,7 +136,6 @@ export async function render(ctx) {
       const redraw = () => {
         drawList();
         $('#fleettitle', root).textContent = HEADING[filter];
-        $('#showall', root).classList.toggle('hidden', filter === 'alla');
         $('#tiles', root).querySelectorAll('[data-k]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === filter)));
       };
       $('#q', root).addEventListener('input', (e) => { q = e.target.value.trim(); mem.set('q', q); redraw(); });
@@ -158,15 +154,7 @@ export async function render(ctx) {
           guard(() => finishInspection(ctx, { machine: mById.get(i.machine_id), id: i.id }));
         },
         'bd-svc': async (el) => { const i = insp(el.dataset.id); const mm = i && mById.get(i.machine_id); if (mm && await openStartService(ctx, { machine: mm, inspection: i })) ctx.refresh(); },
-        tile: (el) => { filter = el.dataset.k; mem.set('filter', filter); redraw(); $('#fleet', root).scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); },
-        showall: () => { filter = 'alla'; mem.set('filter', filter); redraw(); },
-        export: () => {
-          const cols = [{ label: 'Nummer', key: 'number' }, { label: 'Namn', key: 'name' }, { label: 'Modell', key: 'model_name' }, { label: 'Serienummer', key: 'serial' },
-            { label: 'Ordernummer', key: 'order_number' }, { label: 'Status', get: (m) => (m.availability ? m.availability.state : '') }, { label: 'Dagar kvar', get: (m) => (m.availability ? m.availability.days_remaining : '') },
-            { label: 'Tillbehör', get: (m) => (m.accessories || []).join(', ') }, { label: 'Verkstad', key: 'workshop_name' }, { label: 'Anteckningar', key: 'notes' }];
-          downloadText(safeFileName('flotta-' + todayStockholm() + '.csv'), toCsv(machines, cols));
-          toast('Exporterade ' + machines.length + ' maskiner');
-        },
+        tile: (el) => { filter = el.dataset.k; mem.set('filter', filter); redraw(); },
         add: async () => {
           if (!models.length) { toast('Lägg först till en maskinmodell under Admin.', { error: true }); return ctx.go('#/admin/modeller'); }
           await openDialog({

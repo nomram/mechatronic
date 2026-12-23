@@ -1,11 +1,12 @@
 // Boot, shell (top bar, navigation) and hash router. Pages are loaded on demand and each exports
 //   render(ctx) -> html`` | { html, mount(root) }      (async allowed)
 // ctx = { api, user, parts (route segments), query, go(hash), refresh(), toast }.
+import { searchFleet } from '../modules/fleet-search.js';
 import { watchIdle } from './idle-lock.js';
 import { html, raw, asHtml, delegate, esc, $ } from './util.js';
 import { icon, logoMark, toast, openDialog, confirmDialog, closeAllDialogs, dialogsSettled } from './ui.js';
-import { looseMachineNumber, compactNumber } from '../modules/machine-number.js';
-import { applyLooks, openLookPicker, mountLookPill, unmountLookPill } from './looks.js';
+import { looseMachineNumber } from '../modules/machine-number.js';
+import { applyLooks, openLookPicker } from './looks.js';
 import { applyTheme, watchSystemTheme, setTheme, getTheme, applySize, toggleSize, getSize } from './theme.js';
 import { openTour, tourDone } from './tour.js';
 import { openWhatsNew, maybeShowWhatsNew } from './whats-new.js';
@@ -145,7 +146,6 @@ async function routeInner() {
     root = shell === 'bare' ? app : $('#page', app);
     if (shell !== 'bare') wireShell();
   }
-  if (shell === 'staff' && isAdmin()) mountLookPill(); else unmountLookPill();          // administrators compare looks with a button on the page; everyone else finds Utseende in their menu
   shownShell = shell === 'staff' ? shellKey : '';
   if (shell !== 'bare') arriveAnimation();
   if (shell !== 'bare') refreshMsgBadge();
@@ -187,7 +187,7 @@ function topbar() {
   return html`<header class="topbar" role="banner">
     <a class="brand" href="#/">${logoMark(32)}<span class="name">${config.appName}</span></a>
     ${isStaff() ? html`<div class="search"><span class="ico">${icon('search')}</span>
-      <input id="gsearch" type="search" placeholder="${matchMedia('(max-width: 520px)').matches ? 'Sök' : 'Sök maskin eller artikel'}" autocomplete="off" aria-label="Sök"><div id="gsuggest" class="suggest hidden"></div></div>` : html`<div class="grow"></div>`}
+      <input id="gsearch" type="search" placeholder="${matchMedia('(max-width: 520px)').matches ? 'Sök' : 'Sök i maskinparken eller bland delar'}" autocomplete="off" aria-label="Sök"><div id="gsuggest" class="suggest hidden"></div></div>` : html`<div class="grow"></div>`}
     ${isStaff() ? html`<button class="icon-btn call-btn" data-act="call" aria-label="Samtal" title="Samtal">${icon('headset', 22)}</button>` : ''}
     ${isCustomer() ? html`<a class="icon-btn msg-btn" href="#/notiser" aria-label="Meddelanden" title="Meddelanden">${icon('inbox', 22)}<span class="msg-badge hidden" id="msgbadge" aria-hidden="true"></span></a>` : ''}
     ${isStaff() ? html`<a class="icon-btn msg-btn" href="#/meddelanden" aria-label="Meddelanden" title="Meddelanden">${icon('chat', 22)}<span class="msg-badge hidden" id="msgbadge" aria-hidden="true"></span></a>` : ''}
@@ -236,6 +236,7 @@ async function showUserMenu() {
         <button class="btn block" data-act="size">${icon('edit', 18)} Stor text: ${getSize() === 'large' ? 'på' : 'av'}</button>
         <button class="btn block" data-act="tour">${icon('book', 18)} Visa guiden</button>
         <button class="btn block" data-act="whatsnew">${icon('spark', 18)} Vad är nytt</button>
+        ${isAdmin() ? html`<button class="btn block" data-act="exportcsv">${icon('download', 18)} Exportera maskinlistan (CSV)</button>` : ''}
         <button class="btn block" data-act="myphone">${icon('phone', 18)} Notiser och mobilnummer</button>
         <button class="btn block" data-act="changepw">${icon('user', 18)} Byt lösenord</button>
         <button class="btn block" data-act="logpage">${icon('log', 18)} Loggar och granskning</button>
@@ -252,6 +253,7 @@ async function showUserMenu() {
       size: (el) => { const v = toggleSize(); el.innerHTML = asHtml(html`${icon('edit', 18)} Stor text: ${v === 'large' ? 'på' : 'av'}`); },
       tour: (el, e, c) => { c.close(); openTour(); },
       whatsnew: (el, e, c) => { c.close(); openWhatsNew({ all: true }); },
+      exportcsv: async (el, e, c) => { c.close(); try { await (await import('./fleet-export.js')).exportFleet(api); } catch (err) { toast(err.message || 'Det gick inte att exportera.', { error: true }); } },
       myphone: (el, e, c) => { c.close(); myPhone(); },
       changepw: (el, e, c) => { c.close(); changePassword(); },
       logout: async (el, e, c) => { c.close(); await api.auth.logout(); user = null; toast('Utloggad'); go('#/'); },
@@ -388,16 +390,19 @@ function wireShell() {
     const q = input.value.trim();
     if (!q) return close();
     if (!machines) { try { machines = await api.machines.list(); } catch { machines = []; } }
-    const ql = q.toLowerCase(); const qn = compactNumber(q);
-    const hits = machines.filter((m) => `${m.number} ${m.name} ${m.serial} ${m.order_number}`.toLowerCase().includes(ql) || (qn.length > 2 && compactNumber(m.number).includes(qn))).slice(0, 6);
-    box.innerHTML = asHtml(html`${hits.map((m) => html`<a href="#/m/${encodeURIComponent(m.number)}" data-close>${icon('machine', 20)}<span><b>${m.number}</b> <span class="muted">${m.name}</span></span></a>`)}
+    const hits = searchFleet(machines, q); const more = hits.length - 8;
+    box.innerHTML = asHtml(html`${hits.length ? html`<div class="gs-head">Maskinparken</div>` : html`<div class="gs-head">Ingen maskin heter så</div>`}
+      ${hits.slice(0, 8).map((m) => html`<a href="#/m/${encodeURIComponent(m.number)}" data-close>${icon('machine', 20)}<span><b>${m.number}</b> <span class="muted">${[m.model_manufacturer, m.name || m.model_name].filter(Boolean).join(' · ')}</span></span></a>`)}
+      ${more > 0 ? html`<div class="gs-head">+ ${more} till - skriv mer</div>` : ''}
+      <div class="gs-head">Delar</div>
       <a href="#/katalog?q=${encodeURIComponent(q)}" data-close>${icon('search', 20)}<span>Sök artikel: <b>${q}</b></span></a>`);
     box.classList.remove('hidden');
   });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && input.value.trim()) {
       close();
-      const n = looseMachineNumber(input.value); const hit = n && (machines || []).find((x) => x.number === n);      // a whole machine number opens the machine
+      const n = looseMachineNumber(input.value); const found = searchFleet(machines, input.value);
+      const hit = (n && (machines || []).find((x) => x.number === n)) || found[0];          // a machine first; the parts catalog when none matches
       go(hit ? `#/m/${encodeURIComponent(hit.number)}` : `#/katalog?q=${encodeURIComponent(input.value.trim())}`);
     }
     if (e.key === 'Escape') close();

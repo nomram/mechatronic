@@ -1,6 +1,7 @@
 // The customer app (användare / partner): the park with what is available, one machine, the calendar, my bookings, my notices and my account.
 // A customer sees dates and states only - never who has a machine, never a name. What they may do (ask for a quote or a booking, follow it, open the
 // manual of a machine they have booked, watch a machine, delete their account) is decided by the database functions, not by the buttons here.
+import { lockText } from '../../modules/equipment.js';
 import { html, raw, asHtml, delegate, formField, modelPic, fmtDateTime } from '../util.js';
 import { modelStrip } from '../model-strip.js';
 import { specCard } from '../spec-card.js';
@@ -89,6 +90,7 @@ async function machine(ctx) {
         <div class="grow"><h1>${m.number}</h1><div class="muted">${m.model_name}${m.manufacturer ? ` · ${m.manufacturer}` : ''}</div></div>${stateBadge(m.state)}</div>
         <div>${explain(m.state)}</div>
         ${m.equipped.length ? html`<div class="small equip-note">Utrustad med ${m.equipped.map((e) => e.name).join(' + ')}</div>` : ''}
+        ${(m.equipped.some((e) => e.name === 'TE1000') ? [{ model_code: 'TE1000' }] : []).map((e) => html`<div class="lock-note">${icon('lock', 15)}<span><b>TE1000</b>: ${lockText(e)}</span></div>`)}
         <div class="cta-row"><button class="btn primary big" data-act="ask" data-kind="quote">${icon('mail', 18)} Begär offert</button>
           <button class="btn big" data-act="ask" data-kind="book">${icon('calendar', 18)} Boka</button></div>
         <div class="cta-more">

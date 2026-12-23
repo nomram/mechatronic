@@ -47,7 +47,7 @@ export function formField(form) {
 // product photos of the models (img/models/<CODE>.webp, taken from the company site); only listed codes have one, so no broken images.
 // A code or a model name ("ST5OV", "ST-5 OV", "st 5 ov") is matched ignoring case, spaces and dashes.
 const norm = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-const PHOTO_CODES = new Map(['IC310', 'IC311', 'IC325', 'IC650712', 'MRC30', 'MR6PN', 'DPV-H', 'ST5OV', 'HEMH-20', 'ID800', 'MA5002ID'].map((c) => [norm(c), c]));
+const PHOTO_CODES = new Map(['IC310', 'IC311', 'IC325', 'IC650712', 'MRC30', 'MR6PN', 'DPV-H', 'ST5OV', 'HEMH-20', 'ID800', 'MA5002ID', 'TE1000'].map((c) => [norm(c), c]));
 // small = the 240 px copy (img/models/thumb/) for lists and cards: the first page never loads the big pictures
 export const modelPhoto = (v, small = false) => { const c = PHOTO_CODES.get(norm(v)); return c ? `img/models/${small ? 'thumb/' : ''}${c}.webp` : ''; };
 // the ST-5 and the flow meter are shown with the still of their 3D model instead (a light and a dark one: the one that matches the app's background is shown)

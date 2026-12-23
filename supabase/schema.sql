@@ -630,7 +630,7 @@ begin
   if t.kind = 'predelivery' then
     for g in select 'Koppla ' || e.number || ' (' || mo.name || ') till ' || h.number as label from public.machines e
         join public.machine_models mo on mo.code = e.model_code join public.machines h on h.id = e.host_id
-        where e.host_id = p_machine and e.archived_at is null and mo.category = 'utrustning' order by e.number loop
+        where e.host_id = p_machine and e.archived_at is null and mo.category = 'utrustning' and e.model_code <> 'TE1000' order by e.number loop
       insert into public.inspection_items (inspection_id, position, label) values (i, n, left(g.label, 200));
       n := n + 1;
     end loop;
@@ -2000,6 +2000,7 @@ begin
   if e.id is null or h.id is null then raise exception 'Maskinen finns inte.' using errcode = 'P0002'; end if;
   if e.category <> 'utrustning' then raise exception 'Bara utrustning kan kopplas till en maskin.' using errcode = '22023'; end if;
   if h.category = 'utrustning' then raise exception 'Utrustning kan inte kopplas till annan utrustning.' using errcode = '22023'; end if;
+  if e.model_code = 'TE1000' and (h.model_code <> 'HEMH-20' or (e.host_id is not null and e.host_id <> h.id)) then raise exception 'TE1000 sitter fast på HEMH och kan inte flyttas.' using errcode = '22023'; end if;
   if e.model_code = 'ST5VC' and h.model_code <> 'ST5OV' then raise exception 'ST-5 VC vågcell passar bara på ST-5-maskiner.' using errcode = '22023'; end if;
   if e.model_code = 'DPV-H' and upper(h.manufacturer) <> 'HÄNY' then raise exception 'DPV-H dataloggern passar bara på Häny-maskiner.' using errcode = '22023'; end if;
   if e.model_code in ('ID800', 'MA5002ID') and h.model_code <> 'MRC30' then raise exception 'Rotatorn och borrhammaren passar bara på MARINI MR C 30.' using errcode = '22023'; end if;
@@ -2033,6 +2034,7 @@ begin
   if not public.is_staff() then raise exception 'inte behörig' using errcode = '42501'; end if;
   select host_id into old from public.machines where id = p_equipment;
   if old is null then return; end if;
+  if exists (select 1 from public.machines where id = p_equipment and model_code = 'TE1000') then raise exception 'TE1000 sitter fast på HEMH och kan inte kopplas loss.' using errcode = '22023'; end if;
   update public.machines set host_id = null where id = p_equipment;
   perform public.connect_note(p_equipment, old, false);
 end $$;
@@ -2334,6 +2336,7 @@ begin
   if (select count(*) from public.booking_requests where user_id = uid and created_at > now() - interval '1 hour') >= 8 then raise exception 'Du har skickat många förfrågningar nyligen. Vänta en stund.' using errcode = 'P0001'; end if;
   select ma.id, ma.number, ma.model_code, mo.name as model_name, mo.category into m from public.machines ma join public.machine_models mo on mo.code = ma.model_code where ma.id = p_machine and ma.archived_at is null;
   if not found then raise exception 'Maskinen finns inte.' using errcode = 'P0002'; end if;
+  if m.model_code = 'TE1000' then raise exception 'TE1000 hyrs ut ihop med HEMH - fråga efter HEMH.' using errcode = '22023'; end if;
   insert into public.booking_requests (user_id, machine_id, model_code, kind, rent_type, start_date, end_date, location, details, contact_name, contact_phone, contact_email, company, preferred, consent_at)
   values (uid, m.id, m.model_code, p_kind, p_rent_type, p_start, case when p_rent_type = 'tillsvidare' then null else p_end end, left(trim(coalesce(p_location, '')), 200), left(trim(coalesce(p_details, '')), 2000),
           nm, ph, left(em, 254), left(trim(coalesce(p_company, '')), 80), case when p_preferred = 'phone' then 'phone' else 'email' end, now())

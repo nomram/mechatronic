@@ -31,14 +31,3 @@ export function openLookPicker() {
     },
   });
 }
-
-/** the small button at the bottom of the screen that opens the picker (shown to administrators, who compare looks) */
-export function mountLookPill() {
-  if (document.getElementById('look-pill')) return;
-  const b = document.createElement('button');
-  b.id = 'look-pill'; b.type = 'button'; b.className = 'look-pill'; b.setAttribute('aria-label', 'Välj utseende');
-  b.innerHTML = asHtml(icon('theme', 16)) + '<span>Utseende</span>';
-  b.addEventListener('click', () => openLookPicker());
-  document.body.appendChild(b);
-}
-export const unmountLookPill = () => { const b = document.getElementById('look-pill'); if (b) b.remove(); };

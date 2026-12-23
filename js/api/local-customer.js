@@ -1,5 +1,6 @@
 // The customer side of the DEMO backend (användare / partner): the same rules as the database functions in supabase/schema.sql (customers section),
 // kept apart from local.js so that file does not grow without end. The real backend never uses this file.
+import { locked, lockText } from '../../modules/equipment.js';
 import { DRILL_HOST, DRILL_PREFIX, unitsInRequest } from '../../modules/drill-units.js';
 import { customerState, customerPeriods, addWorkingDays, DEFAULT_BUFFER_DAYS, NEXT_STAGES, ACCESS_STAGES, PHONE_RE } from '../../modules/customer-state.js';
 
@@ -119,6 +120,7 @@ export function createCustomerApi({ db, me, save, audit, uid, ApiError, eventsOf
       if (!phone && p.preferred === 'phone') throw new ApiError('invalid', 'Ange ett nummer om vi ska ringa dig.');
       if (d.requests.filter((r) => r.user_id === u.id && Date.now() - Date.parse(r.created_at) < 3600000).length >= 8) throw new ApiError('invalid', 'Du har skickat många förfrågningar nyligen. Vänta en stund.');
       const m = live().find((x) => x.id === p.machine_id); if (!m) throw new ApiError('notfound', 'Maskinen finns inte.');
+      if (locked(m)) throw new ApiError('invalid', lockText(m));
       const now = new Date().toISOString();
       const r = { id: uid(), user_id: u.id, machine_id: m.id, model_code: m.model_code, kind: p.kind, rent_type: p.rent_type, start_date: p.start_date, end_date: p.rent_type === 'tillsvidare' ? null : p.end_date,
         location: String(p.location || '').slice(0, 200), details: String(p.details || '').slice(0, 2000), contact_name: String(p.name || '').slice(0, 80), contact_phone: phone, contact_email: email.slice(0, 254), company: String(p.company || '').slice(0, 80),

@@ -13,7 +13,7 @@ import { activeService, endService, openStartService, openPartRequest, openOrder
 import { shareLinks } from '../../modules/contact-links.js';
 import { openEventDialog } from './event-dialog.js';
 import { optionsOf } from '../../modules/booking-extras.js';
-import { equipmentOn, hostOf, takesEquipment, gearManuals, connectNotes } from '../../modules/equipment.js';
+import { equipmentOn, hostOf, takesEquipment, gearManuals, connectNotes, locked, lockText } from '../../modules/equipment.js';
 import { openConnectDialog, disconnect } from '../equipment-ui.js';
 import { galleryPanel } from '../machine-gallery.js';
 import { modelStrip } from '../model-strip.js';
@@ -39,13 +39,15 @@ export async function render(ctx) {
   const isGear = self.model_category === 'utrustning';
   const onIt = isGear ? [] : equipmentOn(fleet, m.id);                 // what sits on this machine
   const sitsOn = isGear ? hostOf(fleet, self) : null;                   // the machine this equipment sits on
+  const fixed = locked(self);                                           // built on that machine
   const header = html`<div class="stack" style="gap:14px">
     <div class="page-head machine-head">
-      <div class="head-pics">${modelPic(m.model_code, { alt: m.model_code, size: 72 })}${sitsOn ? html`<a class="head-host" href="#/m/${encodeURIComponent(sitsOn.number)}" title="Sitter på ${sitsOn.number}: öppna" aria-label="Öppna ${sitsOn.number}">${modelPic(sitsOn.model_code, { alt: sitsOn.model_code, size: 44 })}</a>` : ''}${onIt.map((g) => html`<span class="head-gear"><a class="gear-link" href="#/m/${encodeURIComponent(g.number)}" title="Öppna ${g.number}" aria-label="Öppna ${g.number}">${modelPic(g.model_code, { alt: g.model_code, size: 44 })}</a><button type="button" class="gear-x" data-act="unequip" data-id="${g.id}" aria-label="Koppla loss ${g.number}" title="Koppla loss ${g.number}">${icon('close', 12)}</button></span>`)}</div>
+      <div class="head-pics">${modelPic(m.model_code, { alt: m.model_code, size: 72 })}${sitsOn ? html`<a class="head-host" href="#/m/${encodeURIComponent(sitsOn.number)}" title="Sitter på ${sitsOn.number}: öppna" aria-label="Öppna ${sitsOn.number}">${modelPic(sitsOn.model_code, { alt: sitsOn.model_code, size: 44 })}</a>` : ''}${onIt.map((g) => html`<span class="head-gear"><a class="gear-link" href="#/m/${encodeURIComponent(g.number)}" title="Öppna ${g.number}" aria-label="Öppna ${g.number}">${modelPic(g.model_code, { alt: g.model_code, size: 44 })}</a>${locked(g) ? html`<span class="gear-lock" title="${lockText(g)}">${icon('lock', 11)}</span>` : html`<button type="button" class="gear-x" data-act="unequip" data-id="${g.id}" aria-label="Koppla loss ${g.number}" title="Koppla loss ${g.number}">${icon('close', 12)}</button>`}</span>`)}</div>
       <div class="grow"><div class="sub">${m.model ? m.model.name : m.model_code}${m.model && m.model.manufacturer ? ' · ' + m.model.manufacturer : ''}</div><h1>${m.number}</h1>${m.name ? html`<div class="muted">${m.name}</div>` : ''}
         ${onIt.length ? html`<div class="muted small">Utrustad med ${onIt.map((g) => g.model_name || g.model_code).join(' + ')}</div>` : ''}
+        ${onIt.filter(locked).map((g) => html`<div class="lock-note">${icon('lock', 15)}<span><b>${g.model_name || g.model_code}</b>: ${lockText(g)}</span></div>`)}
         ${isGear || !takesEquipment(fleet, self) ? '' : html`<div><button type="button" class="btn sm equip-plus" data-act="equip" title="Koppla utrustning till ${m.number}">${icon('add', 16)} Koppla utrustning</button></div>`}
-        ${isGear ? html`<div class="equip-line">${sitsOn ? html`Sitter på <a href="#/m/${encodeURIComponent(sitsOn.number)}">${sitsOn.number}</a> <button type="button" class="btn text sm" data-act="unequip" data-id="${m.id}">Koppla loss</button><button type="button" class="btn text sm" data-act="equip">Flytta</button>` : html`Ledig, sitter inte på någon maskin. <button type="button" class="btn sm" data-act="equip">${icon('add', 16)} Koppla till maskin</button>`}</div>` : ''}</div>
+        ${isGear && fixed ? html`<div class="lock-note">${icon('lock', 15)}<span>${sitsOn ? html`Sitter fast på <a href="#/m/${encodeURIComponent(sitsOn.number)}">${sitsOn.number}</a>. ` : ''}${lockText(self)}</span></div>` : isGear ? html`<div class="equip-line">${sitsOn ? html`Sitter på <a href="#/m/${encodeURIComponent(sitsOn.number)}">${sitsOn.number}</a> <button type="button" class="btn text sm" data-act="unequip" data-id="${m.id}">Koppla loss</button><button type="button" class="btn text sm" data-act="equip">Flytta</button>` : html`Ledig, sitter inte på någon maskin. <button type="button" class="btn sm" data-act="equip">${icon('add', 16)} Koppla till maskin</button>`}</div>` : ''}</div>
       ${m.archived_at ? html`<span class="badge danger">Arkiverad</span>` : ''}
       <button class="btn" data-act="callmachine">${icon('phone', 18)} Samtal</button>
       <span class="badge ${m.availability.state === 'ledig' ? 'ok' : m.availability.state === 'service' ? 'service' : 'rental'}"><span class="dot"></span>${stateLabel(m.availability)}${m.availability.days_remaining ? ' · ' + daysRemainingLabel(m.availability.days_remaining) : ''}</span></div>
@@ -100,9 +102,9 @@ async function overview(ctx, m, fleet = []) {
         ${m.model && (m.model.manual_path || m.model.manual_url) ? html`<a class="btn big" href="${m.model.manual_path ? '#/manual/' + encodeURIComponent(m.model_code) : m.model.manual_url}" ${m.model.manual_path ? '' : html`target="_blank" rel="noopener noreferrer"`}>${icon('book', 20)} Manual</a>` : ''}
         ${docs.map((d) => html`<a class="btn big" href="#/manual/${encodeURIComponent(d.code)}">${icon('book', 20)} ${d.title}</a>`)}
         ${gearDocs.map((d) => html`<a class="btn big" href="${d.href}" ${d.external ? html`target="_blank" rel="noopener noreferrer"` : ''}>${icon('book', 20)} ${d.label}</a>`)}
-        <button class="btn big" data-act="rent">${icon('basket', 20)} Hyr ut</button>
+        ${locked(self) ? '' : html`<button class="btn big" data-act="rent">${icon('basket', 20)} Hyr ut</button>`}
         <button class="btn big" data-act="svc">${icon('wrench', 20)} Service</button>
-        <button class="btn big" data-act="book">${icon('calendar', 20)} Boka</button>
+        ${locked(self) ? '' : html`<button class="btn big" data-act="book">${icon('calendar', 20)} Boka</button>`}
         <button class="btn big" data-act="share">${icon('share', 20)} Dela</button>
         <a class="btn big" href="#/m/${encodeURIComponent(m.number)}/etikett">${icon('qr', 20)} QR-etikett</a>
         </div>

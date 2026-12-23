@@ -57,7 +57,7 @@ const A = await mk('admin@test.se'), M = await mk('mech@test.se'), M2 = await mk
 await db.exec(`select public.bootstrap_first_admin('admin@test.se')`);
 await ok('the seed created models, 120 service tasks, 2 templates and a workshop', async () => {
   const c = async (s) => Number((await db.query(s)).rows[0].n);
-  assert.equal(await c('select count(*) n from public.machine_models'), 13); assert.equal(await c('select count(*) n from public.service_tasks'), 120);
+  assert.equal(await c('select count(*) n from public.machine_models'), 14); assert.equal(await c('select count(*) n from public.service_tasks'), 120);
   assert.equal(await c('select count(*) n from public.service_tasks where verified'), 0); assert.equal(await c('select count(*) n from public.inspection_templates'), 2);
   assert.equal(await c('select count(*) n from public.workshops'), 1);
 });
@@ -1056,6 +1056,23 @@ await ok('connect_equipment: staff only; equipment goes on a machine; asks befor
   const ask = (u, o = {}) => as('authenticated', u, `select public.create_booking_request($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) as id`,
     [o.machine || X2, o.kind || 'book', o.rent || 'vecka', o.start || new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10), o.end === undefined ? new Date(Date.now() + 12 * 864e5).toISOString().slice(0, 10) : o.end,
      'Skåne', 'Behöver den till en vägtrumma', 'Kalle Kund', 'Kund AB', o.phone === undefined ? '+46 70 123 45 67' : o.phone, 'kund1@test.se', o.pref || 'email', o.consent === undefined ? true : o.consent]);
+  await ok('TE1000 is built on the HEMH: it stays there, is left out of the park and the mechanic list, and is not requested by itself', async () => {
+    const [te, hemh, st5] = [await mid('TE1000-1'), await mid('HEMH-20-1'), await mid('ST5OV-1')];
+    assert.equal((await db.query('select host_id from public.machines where id = $1', [te])).rows[0].host_id, hemh);
+    await assert.rejects(() => as('authenticated', MECH, 'select public.connect_equipment($1, $2, true)', [te, st5]), /sitter fast/);
+    await assert.rejects(() => as('authenticated', MECH, 'select public.disconnect_equipment($1)', [te]), /sitter fast/);
+    const park = (await as('authenticated', C1, 'select public.customer_park() p')).rows[0].p;
+    assert.ok(!park.some((x) => x.number === 'TE1000-1')); assert.ok(park.find((x) => x.number === 'HEMH-20-1').equipped.includes('TE1000'));
+    await assert.rejects(() => as('authenticated', C2, `select public.create_booking_request($1,'book','vecka',current_date + 30,current_date + 33,'','x','Kund Två','', '', 'kund2@test.se','email', true)`, [te]), /ihop med HEMH/);
+    const tpl = (await db.query("select id from public.inspection_templates where kind = 'pre' limit 1")).rows[0];
+    if (tpl) {
+      const i = (await as('authenticated', MECH, 'select public.start_inspection($1, $2) i', [hemh, tpl.id])).rows[0].i;
+      const labels = (await db.query('select label from public.inspection_items where inspection_id = $1', [i])).rows.map((r) => r.label);
+      assert.ok(!labels.some((l) => l.includes('TE1000')), labels.join());
+      await db.query("update public.inspections set status = 'cancelled', cancelled_at = now(), cancelled_by = $2, cancel_reason = 'test' where id = $1", [i, A]);
+    }
+  });
+
   await denied('a request needs the consent box', () => ask(C1, { consent: false }), /godkänna/);
   await denied('a bad phone number is refused, a country code is fine', () => ask(C1, { phone: '12ab' }), /Mobilnumret/);
   await denied('a weekly rental needs an end date', () => ask(C1, { end: null }), /Slutdatumet/);

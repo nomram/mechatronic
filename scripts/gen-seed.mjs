@@ -31,6 +31,10 @@ for (const m of EXTRA_MODELS) {
 for (const m of EXTRA_MODELS.filter((x) => x.units > 0)) {
   out.push(`insert into public.machines (workshop_id, model_code, seq, number, name) select w.id, ${q(m.code)}, g, ${q(m.code)} || '-' || g, '' from (select id from public.workshops order by created_at limit 1) w, generate_series(1, ${m.units}) g on conflict (number) do nothing;`);
 }
+// equipment that is built on a machine sits on the first unit of it
+for (const m of EXTRA_MODELS.filter((x) => x.host)) {
+  out.push(`update public.machines set host_id = (select id from public.machines where number = ${q(m.host + '-1')}) where number = ${q(m.code + '-1')} and host_id is null;`);
+}
 for (const m of SEED_MODELS) {
   out.push(`update public.machine_models set options = ${j(PUMP_OPTIONS)} where code = ${q(m.code)} and options = '[]'::jsonb;`);
   if (PUMP_NOTES[m.code]) out.push(`update public.machine_models set notes = ${q(PUMP_NOTES[m.code])} where code = ${q(m.code)} and notes = '';`);

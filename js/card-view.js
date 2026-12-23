@@ -1,16 +1,18 @@
 // "Kort": the machine list as cards (Utseende -> Maskinlistan). What is connected to a machine lies behind its card and shows as a round
 // mark on the picture. Press a card for the machine's page, a card behind or a mark to pull that card out of the pile and lay it on top.
-// Connect, move and take off by dragging or with the buttons under a card - NOTHING is sent until it is confirmed in the bar at the bottom.
+// The free accessories are cards of their own below the machines. Connect, move and take off by dragging or with the "Val" button under a card - NOTHING is sent until it is confirmed in the bar at the bottom.
 import { html, asHtml, modelPic } from './util.js';
 import { icon, openDialog, toast } from './ui.js';
-import { fits, takesEquipment, equipmentOn } from '../modules/equipment.js';
+import { fits, takesEquipment, equipmentOn, locked, lockText } from '../modules/equipment.js';
 import { effective, check, stage, unstage, stale, describe, applyOrder } from '../modules/card-draft.js';
 import { stateLabel, daysRemainingLabel } from '../modules/availability.js';
 import { specItems } from '../modules/spec-list.js';
 import { DRILL_UNITS } from '../modules/drill-units.js';
 
 const MAKER = { 'HÄNY': '#e8b500', AHLM: '#a8a05a', MARINI: '#e0632c', 'JEAN LUTZ': '#2ba3b8', 'TEI ROCK DRILLS': '#b8433a' };
-const tone = (u) => MAKER[String(u.model_manufacturer || '').toUpperCase()] || 'var(--primary)';
+// the edge takes the maker's colour; the DPV-H is made by Jean Lutz but is Häny's data logger and goes with their things
+const FAMILY = { 'DPV-H': 'HÄNY' };
+const tone = (u) => MAKER[FAMILY[u.model_code] || String(u.model_manufacturer || '').toUpperCase()] || 'var(--primary)';
 const KIND = { 'DPV-H': 'en DPV-H', 'FM-H': 'en flödesmätare', ST5VC: 'en vågcell', ID800: 'en rotator eller borrhammare', MA5002ID: 'en rotator eller borrhammare' };
 const isGear = (u) => u.model_category === 'utrustning';
 
@@ -44,6 +46,9 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
   const tile = (u, m, cls) => {
     const gear = cls === 'home' ? by(m.front) : u;
     const back = cls === 'add' || cls === 'drop';
+    if (locked(gear)) return html`<span class="mk-tile ${cls} locked" style="--c:${tone(u)}">
+      <button type="button" class="mk-badge" data-act="bring" data-unit="${u.id}" data-drag="" aria-label="Lägg ${u.number} överst">${picture(u, 40)}</button>
+      <button type="button" class="mk-lock" data-act="lock" data-unit="${gear.id}" data-tip="${lockText(gear)}" aria-label="${lockText(gear)}">${icon('lock', 12)}</button></span>`;
     const label = back ? `Ångra ändringen för ${gear.number}` : `Koppla loss ${gear.number} från ${by(m.id).number}`;
     return html`<span class="mk-tile ${cls}" style="--c:${tone(u)}">
       <button type="button" class="mk-badge" data-act="bring" data-unit="${u.id}" data-drag="${cls === 'home' ? '' : u.id}" aria-label="Lägg ${u.number} överst">${picture(u, 40)}</button>
@@ -64,6 +69,7 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
     return html`<div class="mk-top"><div><a class="mk-no" href="#/m/${encodeURIComponent(u.number)}" data-native="1">${u.number}</a>
         <small>${[u.model_manufacturer, u.name || u.model_name].filter(Boolean).join(' · ')}</small></div>${badge(u)}</div>
       ${line(u)}
+      ${draft[u.id] && !hostNow(u.id) ? html`<div class="mk-line mk-warn">Tas bort, inte skickat</div>` : ''}
       <div class="mk-art ${tiles.length ? 'has' : ''}">${picture(u, 120)}${tiles.length ? html`<div class="mk-tiles">${tiles}</div>` : ''}</div>
       <p class="mk-text">${intro}</p>
       ${facts.length ? html`<div class="mk-facts">${facts.map((x) => html`<div><small>${x.label}</small><b>${x.value}</b></div>`)}</div>` : ''}`;
@@ -71,17 +77,18 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
   const choices = (m, f) => {
     const u = by(f); const href = `#/m/${encodeURIComponent(u.number)}`;
     const open = html`<a class="btn sm primary" href="${href}" data-native="1">Öppna profil</a>`;
-    if (isGear(u)) return html`${open}<button type="button" class="btn sm" data-act="move" data-unit="${f}">Flytta</button>${hostNow(f) ? html`<button type="button" class="btn sm danger" data-act="off" data-unit="${f}">Koppla loss</button>` : ''}`;
+    if (isGear(u) && locked(u)) return html`${open}<button type="button" class="btn sm" data-act="lock" data-unit="${f}">${icon('lock', 14)} Sitter fast</button>`;
+    if (isGear(u)) return html`${open}<button type="button" class="btn sm" data-act="move" data-unit="${f}">${hostNow(f) ? 'Flytta' : 'Koppla till maskin'}</button>${hostNow(f) ? html`<button type="button" class="btn sm danger" data-act="off" data-unit="${f}">Koppla loss</button>` : html`<a class="btn sm" href="${href}/tillganglighet" data-native="1">Boka</a>`}`;
     return html`${open}${takesEquipment(machines, u) ? html`<button type="button" class="btn sm" data-act="pick" data-unit="${f}">Koppla tillbehör</button>` : ''}
       <a class="btn sm" href="${href}/tillganglighet" data-native="1">Boka</a><a class="btn sm" href="${href}/besiktning" data-native="1">Besiktning</a>
-      ${equipmentOn(now(), m.id).map((g) => html`<button type="button" class="btn sm danger mk-wide" data-act="off" data-unit="${g.id}">Koppla loss ${g.number}</button>`)}`;
+      ${equipmentOn(now(), m.id).filter((g) => !locked(g)).map((g) => html`<button type="button" class="btn sm danger mk-wide" data-act="off" data-unit="${g.id}">Koppla loss ${g.number}</button>`)}`;
   };
   const stack = (m) => {
     const f = frontOf(m); const behind = [m.id, ...onPile(m)].filter((x) => x !== f);
     return html`<div class="mk-stack" data-stack="${m.id}" style="--n:${Math.min(behind.length, 3)}"><div class="mk-holder">
-      ${behind.map((x, i) => html`<button type="button" class="mk-under ${x === m.id ? 'ok' : mode(x, m.id)}" data-i="${Math.min(i + 1, 3)}" data-act="bring" data-unit="${x}" data-drag="${x === m.id ? '' : x}" style="--c:${tone(by(x))}" aria-label="Lägg ${by(x).number} överst"><b>${by(x).number}</b><small>${x === m.id ? 'Maskinen' : word(x, m.id)}</small></button>`)}
-      <div class="mk-card" data-card="${f}" data-drag="${isGear(by(f)) ? f : ''}" style="--c:${tone(by(f))}">${face(m, f)}</div>
-      </div><div class="mk-menu"><button type="button" class="btn sm mk-more" data-act="more">Val</button><div class="mk-choices">${choices(m, f)}</div></div>
+      ${behind.map((x, i) => html`<button type="button" class="mk-under ${x === m.id ? 'ok' : mode(x, m.id)}" data-i="${Math.min(i + 1, 3)}" data-act="bring" data-unit="${x}" data-drag="${x === m.id || locked(by(x)) ? '' : x}" style="--c:${tone(by(x))}" aria-label="Lägg ${by(x).number} överst"><b>${by(x).number}</b><small>${x === m.id ? 'Maskinen' : locked(by(x)) ? 'Sitter fast' : word(x, m.id)}</small></button>`)}
+      <div class="mk-card" data-card="${f}" data-drag="${isGear(by(f)) && !locked(by(f)) ? f : ''}" style="--c:${tone(by(f))}">${face(m, f)}</div>
+      </div><div class="mk-menu"><button type="button" class="btn sm mk-more" data-act="more" aria-label="Val för ${by(f).number}">${icon('more', 16)} Val</button><div class="mk-choices">${choices(m, f)}</div></div>
     </div>`;
   };
 
@@ -92,9 +99,10 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
     const free = machines.filter((g) => isGear(g) && !g.archived_at && !hostNow(g.id) && (!narrowed() || wanted.has(g.id)));
     const changes = describe(machines, draft);
     box.innerHTML = asHtml(html`<div class="mk ${changes.length ? 'pending' : ''}">
-      <div class="mk-tray" data-drop="tray"><h3>Lediga tillbehör</h3><div class="mk-tray-row">${free.length ? free.map((g) => html`<button type="button" class="mk-gear" data-act="info" data-unit="${g.id}" data-drag="${g.id}" style="--c:${tone(g)}">${picture(g, 40)}<span><b>${g.number}</b><small>${g.name || g.model_name}</small>${g.availability && g.availability.state !== 'ledig' ? html`<small class="mk-warn">${stateLabel(g.availability)}</small>` : ''}${draft[g.id] ? html`<small class="mk-warn">Tas bort, inte skickat</small>` : ''}</span></button>`) : html`<p class="muted small">Inga lediga tillbehör. Dra hit ett för att koppla loss det.</p>`}</div></div>
-      <p class="muted small">Dra ett tillbehör till en maskin för att koppla eller flytta det. Inget skickas förrän du bekräftar.</p>
-      <div class="mk-grid">${piles.length ? piles.map(stack) : html`<div class="empty">Inga maskiner matchar.</div>`}</div>
+      <div class="mk-grid mk-machines">${piles.length ? piles.map(stack) : html`<div class="empty">Inga maskiner matchar.</div>`}</div>
+      ${narrowed() && !free.length ? '' : html`<section class="mk-zone" data-drop="tray"><h3>Tillbehör <span class="count">${free.length}</span></h3>
+        <p class="muted small">De här sitter inte på någon maskin. Dra ett till en maskin för att koppla det, eller dra hit för att koppla loss. Inget skickas förrän du bekräftar.</p>
+        ${free.length ? html`<div class="mk-grid mk-gears">${free.map(stack)}</div>` : html`<p class="muted small">Alla tillbehör sitter på en maskin.</p>`}</section>`}
       ${changes.length ? html`<div class="mk-bar" role="status"><div class="grow"><b>Inte skickat än: ${changes.length} ${changes.length === 1 ? 'ändring' : 'ändringar'}</b>
         <ul>${changes.map((c) => html`<li>${c.text} <button type="button" class="btn text sm" data-act="undo" data-unit="${c.id}">Ångra</button></li>`)}</ul></div>
         <button type="button" class="btn" data-act="undoall">Ångra allt</button><button type="button" class="btn primary" data-act="review">Granska och bekräfta</button></div>` : ''}
@@ -105,6 +113,7 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
   const plan = (gearId, hostId) => { draft = stage(machines, draft, gearId, hostId); if (hostId) front[hostId] = null; draw(); };
   async function connect(gearId, hostId) {
     const g = by(gearId); if (hostNow(gearId) === hostId) return;
+    if (locked(g)) return toast(lockText(g), { ms: 6000 });
     const v = check(machines, draft, gearId, hostId);
     if (v.ok) return plan(gearId, hostId);
     if (v.conflict !== 'host_has') return toast(v.message, { error: true });
@@ -118,6 +127,7 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
   }
   async function disconnect(gearId) {
     const host = hostNow(gearId); if (!host) return;
+    if (locked(by(gearId))) return toast(lockText(by(gearId)), { ms: 6000 });
     let yes = false;
     await openDialog({
       body: html`<div class="stack"><h2>Koppla loss?</h2><p>Vill du koppla loss <b>${by(gearId).number}</b> från <b>${by(host).number}</b>?</p>
@@ -240,9 +250,9 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
     const g = document.createElement('div'); g.className = 'mk-ghost'; g.style.setProperty('--c', tone(u));
     g.innerHTML = asHtml(html`${picture(u, 40)}<b>${u.number}</b>`);
     g.style.left = `${drag.x}px`; g.style.top = `${drag.y}px`; document.body.appendChild(g); drag.ghost = g; unlight();
-    for (const st of box.querySelectorAll('.mk-stack')) { const h = by(st.dataset.stack); st.classList.add(fits(u, h) ? 'can' : 'cannot'); }
+    for (const st of box.querySelectorAll('.mk-machines .mk-stack')) { const h = by(st.dataset.stack); st.classList.add(fits(u, h) ? 'can' : 'cannot'); }
   };
-  const under = (e) => { const el = document.elementFromPoint(e.clientX, e.clientY); return el && (el.closest('.mk-stack') || el.closest('[data-drop="tray"]')); };
+  const under = (e) => { const el = document.elementFromPoint(e.clientX, e.clientY); return el && (el.closest('.mk-machines .mk-stack') || el.closest('[data-drop="tray"]')); };
   const move = (e) => {
     if (!drag || e.pointerId !== drag.pointer) return;
     const far = Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > 8;
@@ -287,16 +297,21 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
     const id = await choose(`${hostNow(g.id) ? 'Flytta' : 'Koppla'} ${g.number} till`, list, (h) => stateLabel(h.availability || { state: 'ledig' }), self);
     if (id) await connect(g.id, id);
   };
+  const shut = () => box.querySelectorAll('.mk-stack.open').forEach((x) => x.classList.remove('open'));
+  // an open "Val" closes on a press anywhere else (the listener leaves with the page)
+  const outside = (e) => { if (!box.isConnected) return removeEventListener('click', outside, true); if (!(e.target.closest && e.target.closest('.mk-menu'))) shut(); };
+  addEventListener('click', outside, true);
   const acts = {
     bring: (el) => bring(el),
     off: (el) => disconnect(el.dataset.unit),
     undo: (el) => { draft = unstage(machines, draft, el.dataset.unit); draw(); },
     undoall: () => { draft = {}; draw(); },
     review: () => review(),
-    more: (el) => { el.closest('.mk-stack').classList.toggle('open'); },
+    more: (el) => { const st = el.closest('.mk-stack'); const was = st.classList.contains('open'); shut(); st.classList.toggle('open', !was); },
+    lock: (el) => toast(lockText(by(el.dataset.unit)), { ms: 7000 }),
     pick: async (el) => {
       const host = by(el.dataset.unit);
-      const list = machines.filter((g) => isGear(g) && !g.archived_at && hostNow(g.id) !== host.id && fits(g, host));
+      const list = machines.filter((g) => isGear(g) && !g.archived_at && !locked(g) && hostNow(g.id) !== host.id && fits(g, host));
       const id = await choose(`Koppla till ${host.number}`, list, (g) => (hostNow(g.id) ? `sitter på ${by(hostNow(g.id)).number}` : 'ledig att koppla'));
       if (id) await connect(id, host.id);
     },
@@ -311,7 +326,7 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
     if (e.target.closest('a, button, .mk-tile')) return;                                    // a near miss on a mark is not a press on the card
     const card = e.target.closest('[data-card]'); if (card) ctx.go(`#/m/${encodeURIComponent(by(card.dataset.card).number)}`);
   });
-  box.addEventListener('keydown', (e) => { if (e.key === 'Escape') { end(); unlight(); } });
+  box.addEventListener('keydown', (e) => { if (e.key === 'Escape') { end(); unlight(); shut(); } });
 
   return { draw };
 }

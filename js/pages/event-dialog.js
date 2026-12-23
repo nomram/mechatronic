@@ -1,5 +1,6 @@
 // The booking dialog, shared by the calendar and the machine page: pick type, machine, date + exact time (or whole days).
 // Mechanics and admins both use it. "Ta bort bokningen" takes it out of the calendar; the row itself is kept (marked cancelled) so the log stays whole.
+import { locked } from '../../modules/equipment.js';
 import { html } from '../util.js';
 import { openDialog, toast, confirmDialog, icon } from '../ui.js';
 import { buildEventRange, formatRange, isoToStockholm, todayStockholm, stockholmToIso } from '../../modules/calendar-range.js';
@@ -37,6 +38,7 @@ export async function openEventDialog({ api, machines, event = null, machineId =
   let mode = !event && range && range.weeks ? 'weeks' : 'days';
   if (mode === 'weeks') { v.startDate = weekStart(v.startDate); v.endDate = weekEnd(v.endDate); v.allDay = true; }
   const readOnlyMachine = !event && !!machineId;               // an existing booking can be moved to another machine
+  machines = machines.filter((m) => !locked(m) || (event && event.machine_id === m.id));      // built on another machine: it goes with that one
   let machineEvents = [];
   let saved = false;
   // what is booked together with this machine: the model's choices ("Med vågcell"), pieces of equipment it can be booked with (DPV-H ...), and anything else you add

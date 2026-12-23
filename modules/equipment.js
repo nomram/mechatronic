@@ -6,12 +6,18 @@
 
 // What fits what (the same rule is in connect_equipment): the data logger goes on Häny machines only, the flow meter on Häny and AHLM machines but
 // not on the ST-5, the ST-5 VC weigh cell on the ST-5 OV only, the ID 800 rotary head and the MA 500/2 ID drifter on the MARINI MR C 30 only.
-const RULES = { 'DPV-H': { makers: ['HÄNY'] }, 'FM-H': { makers: ['HÄNY', 'AHLM'], not: ['ST5OV'] }, ST5VC: { models: ['ST5OV'] }, ID800: { models: ['MRC30'] }, MA5002ID: { models: ['MRC30'] } };
+const RULES = { 'DPV-H': { makers: ['HÄNY'] }, 'FM-H': { makers: ['HÄNY', 'AHLM'], not: ['ST5OV'] }, ST5VC: { models: ['ST5OV'] }, ID800: { models: ['MRC30'] }, MA5002ID: { models: ['MRC30'] }, TE1000: { models: ['HEMH-20'] } };
+// equipment that is built on one machine: it never moves, and it is rented together with that machine
+const LOCKED = { TE1000: 'HEMH' };
+export const locked = (gear) => !!(gear && LOCKED[gear.model_code]);
+export const lockText = (gear) => { const on = gear && LOCKED[gear.model_code]; return on ? `Kopplad till ${on} - hyrs ut ihop med ${on}. Kontakta oss om du vill använda egen utrustning.` : ''; };
+/** locked equipment is free or out exactly when its machine is */
+export const followHost = (rows) => rows.map((m) => { const h = locked(m) && m.host_id && rows.find((x) => x.id === m.host_id); return h ? { ...m, availability: h.availability } : m; });
 // the rotary head and the drifter sit in the same place on the mast: only one of them can be mounted at a time
 const SLOT = { ID800: 'drill', MA5002ID: 'drill' };
 /** two pieces of equipment with the same slot can not be on one machine together */
 export const slot = (code) => SLOT[code] || code;
-const WHY = { 'DPV-H': 'DPV-H dataloggern passar bara på Häny-maskiner.', 'FM-H': 'Flödesmätaren passar bara på Häny- och AHLM-maskiner, inte på ST-5.', ST5VC: 'ST-5 VC vågcell passar bara på ST-5-maskiner.', ID800: 'Rotatorn ID 800 passar bara på MARINI MR C 30.', MA5002ID: 'Borrhammaren MA 500/2 ID passar bara på MARINI MR C 30.' };
+const WHY = { 'DPV-H': 'DPV-H dataloggern passar bara på Häny-maskiner.', 'FM-H': 'Flödesmätaren passar bara på Häny- och AHLM-maskiner, inte på ST-5.', ST5VC: 'ST-5 VC vågcell passar bara på ST-5-maskiner.', ID800: 'Rotatorn ID 800 passar bara på MARINI MR C 30.', MA5002ID: 'Borrhammaren MA 500/2 ID passar bara på MARINI MR C 30.', TE1000: 'TE1000 sitter fast på HEMH och kan inte flyttas.' };
 /** does this piece of equipment fit that machine? (equipment without a rule fits anywhere) */
 export const fits = (equipment, host) => {
   const rule = RULES[equipment && equipment.model_code]; if (!rule) return true;
@@ -22,7 +28,7 @@ export const fits = (equipment, host) => {
 /** why it does not fit (a sentence) */
 export const whyNot = (equipment) => WHY[equipment && equipment.model_code] || 'Utrustningen passar inte på den maskinen.';
 /** can ANY piece of equipment be connected to this machine? (a Marini rig or the HEMH drill: no - the plus button is not shown) */
-export const takesEquipment = (machines, host) => (machines || []).some((x) => live(x) && isGear(x) && fits(x, host));
+export const takesEquipment = (machines, host) => (machines || []).some((x) => live(x) && isGear(x) && !locked(x) && fits(x, host));
 
 const isGear = (m) => m && m.model_category === 'utrustning';
 const live = (m) => m && !m.archived_at;
@@ -57,7 +63,7 @@ export function gearManuals(gear, models, docLists) {
 export const connectLabel = (gear, host) => `Koppla ${gear.number} (${gear.model_name || gear.model_code}) till ${host.number}`;
 export function connectNotes(machines, hostId) {
   const host = (machines || []).find((x) => x.id === hostId && live(x)); if (!host || isGear(host)) return [];
-  return equipmentOn(machines, hostId).slice().sort((a, b) => String(a.number).localeCompare(String(b.number))).map((g) => connectLabel(g, host));
+  return equipmentOn(machines, hostId).filter((g) => !locked(g)).sort((a, b) => String(a.number).localeCompare(String(b.number))).map((g) => connectLabel(g, host));
 }
 
 export const disconnectLabel = (gear, host) => `Koppla loss ${gear.number} (${gear.model_name || gear.model_code}) från ${host.number}`;

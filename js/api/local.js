@@ -21,7 +21,7 @@ import { searchProducts } from '../../modules/search.js';
 import { SERVICE_TEMPLATES, SEED_MODELS } from '../../modules/seed-service.js';
 import { DEMO_MANUAL_KEY, DEMO_MANUAL_PATH } from '../../modules/demo-manual.js';
 import * as pics from '../../modules/machine-images.js';
-import { planConnect, connectNotes, noteChange } from '../../modules/equipment.js';
+import { planConnect, connectNotes, noteChange, locked, lockText, followHost } from '../../modules/equipment.js';
 import { decide } from '../../supabase/functions/_shared/lockout.js';
 import { createCustomerApi, ensureDemoCustomers } from './local-customer.js';
 import { looksHuman } from '../../supabase/functions/_shared/drag-verify.js';
@@ -60,6 +60,7 @@ function seed() {
     mk('IC650712', 1, 'Demo-pump D', 'DEMO-0004'),
     ...EXTRA_MODELS.flatMap((x) => Array.from({ length: x.units }, (_, i) => mk(x.code, i + 1, '', ''))),
   ];
+  for (const x of EXTRA_MODELS.filter((y) => y.host)) machines.find((m) => m.model_code === x.code).host_id = machines.find((m) => m.model_code === x.host).id;
   const ev = (m, kind, fromD, toD, title) => ({ id: uid(), machine_id: m.id, kind, title, note: '', starts_at: iso(t + fromD * day), ends_at: iso(t + toD * day), all_day: false, created_by: users[1].id, created_at: iso(t), cancelled_at: null });
   const msgs = [
     { id: 1, sender_id: users[0].id, recipient_id: null, machine_id: null, body: 'Välkommen till Maskinpark! Skriv här när något gäller en maskin, så ser alla det.', created_at: iso(t - 2 * day) },
@@ -278,9 +279,9 @@ export function createLocalApi(opts = {}) {
     machines: {
       async list({ includeArchived = false } = {}) {
         needStaff();
-        return db.machines.filter((m) => includeArchived || !m.archived_at).map((m) => ({ ...clone(m), availability: avail(m.id), model_manufacturer: (db.models.find((x) => x.code === m.model_code) || {}).manufacturer || '', model_name: (db.models.find((x) => x.code === m.model_code) || {}).name || m.model_code,
+        return followHost(db.machines.filter((m) => includeArchived || !m.archived_at).map((m) => ({ ...clone(m), availability: avail(m.id), model_manufacturer: (db.models.find((x) => x.code === m.model_code) || {}).manufacturer || '', model_name: (db.models.find((x) => x.code === m.model_code) || {}).name || m.model_code,
           model_category: (db.models.find((x) => x.code === m.model_code) || {}).category || 'maskin', model_options: clone((db.models.find((x) => x.code === m.model_code) || {}).options || []),
-          workshop_name: (db.workshops.find((w) => w.id === m.workshop_id) || {}).name || '' }));
+          workshop_name: (db.workshops.find((w) => w.id === m.workshop_id) || {}).name || '' })));
       },
       async get(number) {
         needStaff();
@@ -378,6 +379,7 @@ export function createLocalApi(opts = {}) {
       async disconnectEquipment(id) {
         needStaff();
         const m = db.machines.find((x) => x.id === id); if (!m || !m.host_id) return;
+        if (locked(m)) throw new ApiError('invalid', lockText(m));
         const from = m.host_id;
         await audit('update', 'machines', id, { changes: { host_id: { from, to: null } } }); m.host_id = null; connectNote(id, from, false); save();
       },

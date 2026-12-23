@@ -2,6 +2,15 @@
 // what only an administrator gets - administrator improvements are one general line). Plain Swedish, short, no technical words.
 // To release: put a new entry FIRST with a new `id` (the date, with -2, -3 for another release the same day) - people who have not seen that id get the notice once.
 export const CHANGELOG = [
+  { id: '2026-12-23-3', title: 'Tydligare förstasida och tillbehör för sig', items: [
+    'Allt som väntar står i en lista, Att göra. Sök och filter ligger direkt ovanför maskinerna.',
+    'Sökrutan högst upp hittar maskiner och tillbehör på nummer, modell och tillverkare, och sedan delar.',
+    'Lediga tillbehör är egna kort under maskinerna. Valen under ett kort öppnas med knappen Val.',
+    'TE1000 sitter fast på HEMH och hyrs ut ihop med den.',
+    'Mer fakta om MR C 30 och ST-5. Knappen Koppla utrustning på maskinens sida ser rätt ut igen.',
+    'Utseende ligger i kontomenyn.',
+    'Förbättringar i administrationen.',
+  ] },
   { id: '2026-12-23-2', title: 'Rotator och borrhammare till MR C 30', items: [
     'Två nya tillbehör till MARINI MR C 30: rotator ID 800 och borrhammare MA 500/2 ID.',
     'När man hyr MR C 30 väljer man rotator, borrhammare, båda eller egen. Tar man båda sitter en monterad och den andra följer med.',

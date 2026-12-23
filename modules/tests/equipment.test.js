@@ -89,3 +89,15 @@ test('the note for the mechanic: connect each unit on the machine, in number ord
   assert.deepEqual(connectNotes(all, 'nope'), []);
   assert.equal(connectLabel({ number: 'ST5VC-1', model_code: 'ST5VC' }, { number: 'ST5OV-1' }), 'Koppla ST5VC-1 (ST5VC) till ST5OV-1');
 });
+
+test('TE1000 is built on the HEMH: never moved, no point on the mechanic list, and as free or out as the mast', async () => {
+  const { planConnect, takesEquipment, connectNotes, followHost, locked, lockText } = await import('../equipment.js');
+  const hemh = { id: 'h', number: 'HEMH-20-1', model_code: 'HEMH-20', model_category: 'maskin', availability: { state: 'uthyrd' } };
+  const te = { id: 't', number: 'TE1000-1', model_code: 'TE1000', model_category: 'utrustning', host_id: 'h', availability: { state: 'ledig' } };
+  const pump = { id: 'p', number: 'IC325-1', model_code: 'IC325', model_category: 'maskin', model_manufacturer: 'HÄNY' };
+  assert.ok(locked(te) && !locked(hemh)); assert.match(lockText(te), /hyrs ut ihop med HEMH/);
+  assert.equal(planConnect([hemh, te, pump], 't', 'p', true).ok, false);
+  assert.equal(takesEquipment([hemh, te, pump], hemh), false, 'no "Koppla utrustning" button for it');
+  assert.deepEqual(connectNotes([hemh, te, pump], 'h'), []);
+  assert.equal(followHost([hemh, te, pump])[1].availability.state, 'uthyrd');
+});
