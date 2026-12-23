@@ -49,3 +49,14 @@ test('the database: anon can run nothing but the customer\'s own functions', () 
   assert.match(s, /revoke execute on function public\.search_products\(text, int\) from public, anon;/);
   assert.match(s, /grant execute on function public\.public_machine\(text\), public\.public_contact\(\), public\.audit_head\(\),\s*\n\s*public\.keepalive_ping\(\), public\.get_manual_key\(text\) to anon, authenticated;/);
 });
+
+test('signing out starts the app afresh, so nothing held in the tab reaches the next person', () => {
+  const main = read('js/main.js');
+  assert.match(main, /function startOver\(\) \{[^}]*location\.reload\(\)/);
+  assert.match(main, /api\.auth\.onChange\([\s\S]{0,300}?startOver\(\)/);
+  assert.match(main, /mp:session-expired[^\n]*startOver\(\)/);
+});
+
+test('a screen that cannot hover still gets the choices under the cards', () => {
+  assert.match(read('css/app.css'), /@media \(hover: none\), \(pointer: coarse\) \{ \.mk-menu \{ visibility: visible/);
+});

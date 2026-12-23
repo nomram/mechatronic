@@ -283,7 +283,7 @@ async function showUserMenu() {
       exportcsv: async (el, e, c) => { c.close(); try { await (await import('./fleet-export.js')).exportFleet(api); } catch (err) { toast(err.message || 'Det gick inte att exportera.', { error: true }); } },
       myphone: (el, e, c) => { c.close(); myPhone(); },
       changepw: (el, e, c) => { c.close(); changePassword(); },
-      logout: async (el, e, c) => { c.close(); forgetView(); await api.auth.logout(); user = null; toast('Utloggad'); go('#/'); },
+      logout: async (el, e, c) => { c.close(); forgetView(); await api.auth.logout(); user = null; go('#/'); },
     },
   });
 }
@@ -311,7 +311,7 @@ async function showCustomerMenu() {
       looks: (el, e, c) => { c.close(); openLookPicker(); },
       size: (el) => { const v = toggleSize(); el.innerHTML = asHtml(html`${icon('edit', 18)} Stor text: ${v === 'large' ? 'på' : 'av'}`); },
       changepw: (el, e, c) => { c.close(); changePassword(); },
-      logout: async (el, e, c) => { c.close(); forgetView(); await api.auth.logout(); user = null; toast('Utloggad'); go('#/'); },
+      logout: async (el, e, c) => { c.close(); forgetView(); await api.auth.logout(); user = null; go('#/'); },
     },
   });
 }
@@ -404,7 +404,7 @@ function wireGlobals() {
     call: async () => { if (!isStaff()) return; const { openCallWindow } = await import('./call.js'); openCallWindow({ api, user }); },
     'leave-emergency': () => { sessionStorage.removeItem('mp_emergency'); location.hash = '#/login'; location.reload(); },
     'view-exit': () => setViewAs(''),
-    'reset-demo': async () => { forgetView(); await api.resetDemo(); toast('Demodata återställd'); user = null; go('#/'); },
+    'reset-demo': async () => { forgetView(); await api.resetDemo(); sayAfterRestart('Demodata återställd'); toast('Demodata återställd'); user = null; go('#/'); },
   });
   document.addEventListener('click', (e) => { if (!e.target.closest('.search')) { const b = document.getElementById('gsuggest'); if (b) b.classList.add('hidden'); } });
 }
@@ -440,11 +440,23 @@ function wireShell() {
   box.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) { close(); input.value = ''; } });
 }
 
+// Signing out starts the app afresh. What the last person had in this tab's memory (the assistant conversation, manual texts, lists read a moment
+// ago, the log console) goes with the page, so the next one on a shared phone or tablet finds nothing of theirs. The note is said after the restart.
+const BYE_KEY = 'mp_bye';
+const sayAfterRestart = (text) => { try { sessionStorage.setItem(BYE_KEY, text); } catch { /* then it starts without a word */ } };
+function startOver() { setTimeout(() => location.reload(), 200); }      // a moment, so that whoever signed out can first go where it goes
+
 // ---------------------------------------------------------------------------------------------------------------------
 async function boot() {
   logger.info(`Startar (${api.mode === 'local' ? 'demoläge' : 'Supabase'})`);
   try { user = await api.auth.init(); } catch (e) { logger.error('Kunde inte läsa inloggningen:', e); user = null; }
-  api.auth.onChange((u) => { user = u; });
+  let whose = user ? user.id : '';
+  api.auth.onChange((u) => {
+    user = u;
+    const left = !!whose && whose !== (u ? u.id : '');
+    whose = u ? u.id : '';
+    if (left) { sayAfterRestart('Utloggad'); startOver(); }
+  });
   const geo = await api.checkCountry();
   if (!geo.allowed) {
     app.innerHTML = '<div class="landing"><div class="box"><h1 style="font-size:28px">Ej tillgänglig</h1><p class="muted">Tjänsten är inte tillgänglig från den här platsen.</p></div></div>';
@@ -470,7 +482,7 @@ async function boot() {
   window.addEventListener('offline', () => { syncOnline(); logger.warn('Offline'); });
   new MutationObserver(syncOnline).observe(app, { childList: true });
   // an expired login: say so and go to the login page instead of leaving a half-working screen
-  window.addEventListener('mp:session-expired', () => { if (!user) return; user = null; toast('Din inloggning har gått ut. Logga in igen.', { error: true }); sessionStorage.setItem('mp_return', location.hash); go('#/login'); });
+  window.addEventListener('mp:session-expired', () => { if (!user) return; user = null; sayAfterRestart('Din inloggning har gått ut. Logga in igen.'); sessionStorage.setItem('mp_return', location.hash); go('#/login'); startOver(); });
   // anything unexpected: one friendly toast (rate limited), the details go to the log console
   let lastErrToast = 0;
   const oops = () => { if (Date.now() - lastErrToast > 8000) { lastErrToast = Date.now(); toast('Något gick fel. Försök igen - detaljer finns i loggen.', { error: true }); } };
@@ -494,6 +506,7 @@ async function boot() {
   });
   document.addEventListener('keydown', (e) => { if (e.ctrlKey && e.altKey && e.key.toLowerCase() === 'l') showLog(); });
   await route();
+  try { const bye = sessionStorage.getItem(BYE_KEY); if (bye) { sessionStorage.removeItem(BYE_KEY); toast(bye); } } catch { /* nothing to say */ }
   startCallWatch().catch((e) => logger.warn('Samtalsbevakningen startade inte:', e && e.message));
   if (isStaff() && !tourDone()) setTimeout(() => { if (!document.querySelector('dialog[open]')) openTour(); }, 800);
   if (isStaff()) setTimeout(() => maybeShowWhatsNew({ tourDone: tourDone() }), 1600);          // an updated version: say so, and what is new

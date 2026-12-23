@@ -276,7 +276,7 @@ async function account(ctx) {
               <form class="stack" style="gap:12px"><label class="field"><span>Lösenord</span><input type="password" name="pw" autocomplete="current-password" required autofocus></label>
               <div class="actions"><button type="button" class="btn text" data-act="close">Avbryt</button><button class="btn danger" type="submit">Ta bort kontot</button></div></form>`,
             onSubmit: async (form, c) => {
-              try { await api.customer.deleteAccount(form.elements.pw.value); c.close(); toast('Ditt konto är borttaget'); ctx.go('#/'); }
+              try { await api.customer.deleteAccount(form.elements.pw.value); c.close(); try { sessionStorage.setItem('mp_bye', 'Ditt konto är borttaget'); } catch { /* the app restarts without a word */ } ctx.go('#/'); }
               catch (err) { form.elements.pw.value = ''; toast(err.message || 'Kontot kunde inte tas bort.', { error: true }); }
             },
           });

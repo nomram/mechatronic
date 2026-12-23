@@ -1652,6 +1652,7 @@ form > .form-h:first-child { margin-top: 0; }
 .mk-menu { position: absolute; top: 100%; left: -9px; right: -9px; z-index: 9; display: flex; justify-content: center; padding-top: 5px; visibility: hidden; opacity: 0; transform: translateY(-3px); transition: opacity .15s, transform .15s, visibility .15s; }
 .mk-stack:has(:focus-visible) .mk-menu { visibility: visible; opacity: 1; transform: none; }
 @media (hover: hover) { .mk-stack:hover .mk-menu { visibility: visible; opacity: 1; transform: none; } }
+@media (hover: none), (pointer: coarse) { .mk-menu { visibility: visible; opacity: 1; transform: none; } }   /* a finger cannot hover: there the choices are always out */
 .mk-stack.moving .mk-menu, .mk-stack.can .mk-menu, .mk-stack.cannot .mk-menu { display: none; }
 .mk-choices { display: flex; gap: 3px; padding: 3px; white-space: nowrap; background: var(--bg); border: 1px solid var(--border); border-radius: 999px; box-shadow: var(--shadow-lg); }
 .mk-choices .btn { height: 34px; min-height: 34px; min-width: 0; padding: 0 10px; border-radius: 999px; font-size: 12.5px; font-weight: 600; }
