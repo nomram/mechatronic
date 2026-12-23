@@ -12,6 +12,7 @@ import { openTour, tourDone } from './tour.js';
 import { openWhatsNew, maybeShowWhatsNew } from './whats-new.js';
 import { themeToggleHtml, flipTheme } from './theme-toggle.js';
 import * as logger from './logger.js';
+import { VIEWS, canPreview, validView, viewedUser, viewedApi } from '../modules/view-as.js';
 import { createApi } from './api/index.js';
 import { config } from './config.js';
 import * as navHistory from './nav-history.js';
@@ -44,10 +45,24 @@ function parseHash() {
   return { parts: path.split('/').filter(Boolean).map((s) => { try { return decodeURIComponent(s); } catch { return s; } }), query: Object.fromEntries(new URLSearchParams(qs)) };
 }
 
-const isStaff = () => !!user && user.active && ['mechanic', 'admin'].includes(user.role);
-const isAdmin = () => !!user && user.active && user.role === 'admin';
+// "Visa sidan som" (modules/view-as.js): an administrator's choice for this tab. It only changes what is drawn, and only ever lowers.
+const VIEW_KEY = 'mp_view_as';
+const viewAs = () => { try { const v = JSON.parse(sessionStorage.getItem(VIEW_KEY) || 'null'); return v && user && v.id === user.id ? validView(user, v.as) : ''; } catch { return ''; } };
+const seen = () => viewedUser(user, viewAs());
+const seenApi = () => viewedApi(api, user, viewAs());
+const forgetView = () => { try { sessionStorage.removeItem(VIEW_KEY); } catch { /* no storage */ } };
+function setViewAs(as) {
+  if (!canPreview(user)) return;
+  const next = validView(user, as);
+  if (next === viewAs()) return;
+  try { if (next) sessionStorage.setItem(VIEW_KEY, JSON.stringify({ id: user.id, as: next })); else sessionStorage.removeItem(VIEW_KEY); } catch { toast('Webbläsaren tillåter inte förhandsvisning.', { error: true }); return; }
+  api.audit.clientEvent('view.as', { as: next || 'admin' }).catch(() => {});
+  go('#/');
+}
+const isStaff = () => { const u = seen(); return !!u && u.active && ['mechanic', 'admin'].includes(u.role); };
+const isAdmin = () => { const u = seen(); return !!u && u.active && u.role === 'admin'; };
 // användare / partner: they see the park, a calendar of what is rented or reserved, their own bookings - and nothing of the staff app (the database says no as well)
-const isCustomer = () => !!user && user.active && user.role === 'user';
+const isCustomer = () => { const u = seen(); return !!u && u.active && u.role === 'user'; };
 
 /** A tab opened before an update holds old code in memory; one automatic reload (at most one a minute) brings it up to date. */
 function reloadOnceIfStale(e, looksStale) {
@@ -74,7 +89,7 @@ async function routeInner() {
   const arrival = navHistory.arrive();
   const { parts, query } = parseHash();
   const first = parts[0] || '';
-  const ctx = { api, user, parts, query, go, refresh, toast, isStaff: isStaff(), isAdmin: isAdmin(), isCustomer: isCustomer(), isPartner: isCustomer() && !!user.partner, config, mem: navHistory.memory(), cameBack: arrival.back };
+  const ctx = { api: seenApi(), user: seen(), parts, query, go, refresh, toast, isStaff: isStaff(), isAdmin: isAdmin(), isCustomer: isCustomer(), isPartner: isCustomer() && !!seen().partner, config, mem: navHistory.memory(), cameBack: arrival.back };
 
   let page; let shell = 'staff';
   try {
@@ -131,7 +146,7 @@ async function routeInner() {
   const body = out && out.html !== undefined ? out.html : out;
   // Between two pages of the staff app only the page itself is replaced: the top bar, the menu, the search box and their listeners stay (the
   // phone no longer rebuilds and re-wires the whole screen on every tap). Anything else (login, the public pages, another user) builds it all.
-  const shellKey = shell === 'staff' ? `${user && user.id}|${user && user.role}|${api.mode}` : '';
+  const shellKey = shell === 'staff' ? `${user && user.id}|${user && seen().role}|${viewAs()}|${api.mode}` : '';
   const keep = shell === 'staff' && shownShell === shellKey && !!app.querySelector('.topbar') && !!app.querySelector('.nav') && !!document.getElementById('page') && !sessionStorage.getItem('mp_welcome');
   let root;
   if (keep) {
@@ -183,6 +198,16 @@ function demoBanner() {
     ? html`<div class="banner demo"><span>${api.label}</span> <button class="btn text" data-act="reset-demo">Återställ demodata</button></div>` : '';
 }
 
+function viewBanner() {
+  const as = viewAs();
+  return as ? html`<div class="banner demo" role="status"><span>Förhandsvisning: så här ser sidan ut för <b>${VIEWS[as].label}</b>. ${as === 'mechanic' ? 'Det du sparar här sparas på riktigt, i ditt namn.' : 'Inget skickas eller sparas.'}</span> <button class="btn text" data-act="view-exit">Tillbaka till min vy</button></div>` : '';
+}
+
+// only drawn for an administrator, also while looking at the app as somebody else
+function viewRow() {
+  return canPreview(user) ? html`<div class="row wrap" style="gap:10px"><span class="muted">${icon('search', 18)} Visa sidan som</span><div class="seg" role="group" aria-label="Visa sidan som">${[['', 'Jag själv'], ...Object.entries(VIEWS).map(([k, v]) => [k, v.label])].map(([k, l]) => html`<button type="button" data-act="viewas" data-k="${k}" aria-pressed="${viewAs() === k}">${l}</button>`)}</div></div>` : '';
+}
+
 function topbar() {
   return html`<header class="topbar" role="banner">
     <a class="brand" href="#/">${logoMark(32)}<span class="name">${config.appName}</span></a>
@@ -199,11 +224,11 @@ function topbar() {
 
 function shellHtml(shell, body, first, wide) {
   if (shell === 'public') {
-    return `${asHtml(topbar())}<div id="offline" class="offline hidden" role="status">Du är offline - det går inte att spara just nu.</div>${asHtml(demoBanner())}<main class="public-main${wide ? ' wide' : ''}" id="page">${body}<footer class="site-foot"><a href="#/villkor">Villkor och personuppgifter</a></footer></main>`;
+    return `${asHtml(topbar())}<div id="offline" class="offline hidden" role="status">Du är offline - det går inte att spara just nu.</div>${asHtml(demoBanner())}${asHtml(viewBanner())}<main class="public-main${wide ? ' wide' : ''}" id="page">${body}<footer class="site-foot"><a href="#/villkor">Villkor och personuppgifter</a></footer></main>`;
   }
   const items = navItems().map(([href, label, ic, on, cls]) => html`<a class="${cls || ''}" href="${href || '#/'}" aria-current="${on(first) ? 'page' : 'false'}">${icon(ic)}<span>${label}</span></a>`);
   const adminLink = isAdmin() ? html`<div class="sep"></div><a href="#/admin" aria-current="${first === 'admin' ? 'page' : 'false'}">${icon('people')}<span>Admin</span></a>` : '';
-  return `${asHtml(topbar())}<div id="offline" class="offline hidden" role="status">Du är offline - det går inte att spara just nu.</div><div class="layout"><nav class="nav" aria-label="Huvudmeny">${asHtml(items)}${asHtml(adminLink)}</nav><main class="main" id="page-wrap">${asHtml(demoBanner())}<div id="page">${body}</div></main></div>`;
+  return `${asHtml(topbar())}<div id="offline" class="offline hidden" role="status">Du är offline - det går inte att spara just nu.</div><div class="layout"><nav class="nav" aria-label="Huvudmeny">${asHtml(items)}${asHtml(adminLink)}</nav><main class="main" id="page-wrap">${asHtml(demoBanner())}${asHtml(viewBanner())}<div id="page">${body}</div></main></div>`;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -226,10 +251,11 @@ async function showLog() {
 async function showUserMenu() {
   if (isCustomer()) return showCustomerMenu();
   await openDialog({
-    body: html`<div class="row"><div class="grow"><h2>${user.display_name || user.email}</h2><div class="muted">${user.email} · ${user.role === 'admin' ? 'Administratör' : user.role === 'mechanic' ? 'Mekaniker' : 'Väntar på godkännande'}</div></div>
+    body: html`<div class="row"><div class="grow"><h2>${user.display_name || user.email}</h2><div class="muted">${user.email} · ${seen().role === 'admin' ? 'Administratör' : seen().role === 'mechanic' ? 'Mekaniker' : 'Väntar på godkännande'}</div></div>
       <button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div>
       <div class="stack" style="gap:8px">
         <div class="row wrap" style="gap:10px"><span class="muted">${icon('theme', 18)} Tema</span><div class="seg" role="group" aria-label="Tema">${[['system', 'Systemet'], ['light', 'Ljust'], ['dark', 'Mörkt']].map(([k, l]) => html`<button type="button" data-act="themeset" data-k="${k}" aria-pressed="${getTheme() === k}">${l}</button>`)}</div></div>
+        ${viewRow()}
         <a class="btn block" href="#/anteckningar" data-act="notes">${icon('note', 18)} Mina anteckningar</a>
         <a class="btn block" href="#/villkor" data-act="terms">${icon('shield', 18)} Villkor och personuppgifter</a>
         <button class="btn block" data-act="looks">${icon('theme', 18)} Utseende</button>
@@ -245,6 +271,7 @@ async function showUserMenu() {
       </div>`,
     on: {
       themeset: (el, e, c) => { document.documentElement.classList.add('theme-fade'); setTimeout(() => document.documentElement.classList.remove('theme-fade'), 500); setTheme(el.dataset.k); c.dlg.querySelectorAll('[data-act="themeset"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === getTheme()))); },
+      viewas: (el, e, c) => { c.close(); setViewAs(el.dataset.k); },
       log: (el, e, c) => { c.close(); showLog(); },
       logpage: (el, e, c) => { c.close(); go('#/loggar'); },
       notes: (el, e, c) => { c.close(); go('#/anteckningar'); },
@@ -256,7 +283,7 @@ async function showUserMenu() {
       exportcsv: async (el, e, c) => { c.close(); try { await (await import('./fleet-export.js')).exportFleet(api); } catch (err) { toast(err.message || 'Det gick inte att exportera.', { error: true }); } },
       myphone: (el, e, c) => { c.close(); myPhone(); },
       changepw: (el, e, c) => { c.close(); changePassword(); },
-      logout: async (el, e, c) => { c.close(); await api.auth.logout(); user = null; toast('Utloggad'); go('#/'); },
+      logout: async (el, e, c) => { c.close(); forgetView(); await api.auth.logout(); user = null; toast('Utloggad'); go('#/'); },
     },
   });
 }
@@ -264,25 +291,27 @@ async function showUserMenu() {
 // the customer's menu: account, theme, terms, password, sign out (no staff tools)
 async function showCustomerMenu() {
   await openDialog({
-    body: html`<div class="row"><div class="grow"><h2>${user.display_name || user.email}</h2><div class="muted">${user.email} · ${user.partner ? 'Partner' : 'Kund'}</div></div>
+    body: html`<div class="row"><div class="grow"><h2>${user.display_name || user.email}</h2><div class="muted">${user.email} · ${seen().partner ? 'Partner' : 'Kund'}</div></div>
       <button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div>
       <div class="stack" style="gap:8px">
         <div class="row wrap" style="gap:10px"><span class="muted">${icon('theme', 18)} Tema</span><div class="seg" role="group" aria-label="Tema">${[['system', 'Systemet'], ['light', 'Ljust'], ['dark', 'Mörkt']].map(([k, l]) => html`<button type="button" data-act="themeset" data-k="${k}" aria-pressed="${getTheme() === k}">${l}</button>`)}</div></div>
+        ${viewRow()}
         <a class="btn block" href="#/konto" data-act="account">${icon('user', 18)} Konto och kontaktuppgifter</a>
         <a class="btn block" href="#/villkor" data-act="terms">${icon('shield', 18)} Villkor och personuppgifter</a>
         <button class="btn block" data-act="looks">${icon('theme', 18)} Utseende</button>
         <button class="btn block" data-act="size">${icon('edit', 18)} Stor text: ${getSize() === 'large' ? 'på' : 'av'}</button>
-        <button class="btn block" data-act="changepw">${icon('user', 18)} Byt lösenord</button>
+        ${viewAs() ? '' : html`<button class="btn block" data-act="changepw">${icon('user', 18)} Byt lösenord</button>`}
         <button class="btn block danger" data-act="logout">${icon('logout', 18)} Logga ut</button>
       </div>`,
     on: {
       themeset: (el, e, c) => { document.documentElement.classList.add('theme-fade'); setTimeout(() => document.documentElement.classList.remove('theme-fade'), 500); setTheme(el.dataset.k); c.dlg.querySelectorAll('[data-act="themeset"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === getTheme()))); },
+      viewas: (el, e, c) => { c.close(); setViewAs(el.dataset.k); },
       account: (el, e, c) => { c.close(); go('#/konto'); },
       terms: (el, e, c) => { c.close(); go('#/villkor'); },
       looks: (el, e, c) => { c.close(); openLookPicker(); },
       size: (el) => { const v = toggleSize(); el.innerHTML = asHtml(html`${icon('edit', 18)} Stor text: ${v === 'large' ? 'på' : 'av'}`); },
       changepw: (el, e, c) => { c.close(); changePassword(); },
-      logout: async (el, e, c) => { c.close(); await api.auth.logout(); user = null; toast('Utloggad'); go('#/'); },
+      logout: async (el, e, c) => { c.close(); forgetView(); await api.auth.logout(); user = null; toast('Utloggad'); go('#/'); },
     },
   });
 }
@@ -343,7 +372,7 @@ async function refreshMsgBadge(force = false) {
   showUnread();
   if (!force && Date.now() - unreadAt < 30000) return;
   unreadAt = Date.now();
-  try { unreadMsgs = isCustomer() ? (await api.customer.notices()).filter((n) => !n.read).length : await api.messages.unread(); showUnread(); } catch { /* the number stays as it was */ }
+  try { unreadMsgs = isCustomer() ? (await seenApi().customer.notices()).filter((n) => !n.read).length : await api.messages.unread(); showUnread(); } catch { /* the number stays as it was */ }
 }
 window.addEventListener('mp:messages-changed', () => refreshMsgBadge(true));
 window.addEventListener('mp:notices-changed', () => refreshMsgBadge(true));
@@ -374,7 +403,8 @@ function wireGlobals() {
     usermenu: () => showUserMenu(),
     call: async () => { if (!isStaff()) return; const { openCallWindow } = await import('./call.js'); openCallWindow({ api, user }); },
     'leave-emergency': () => { sessionStorage.removeItem('mp_emergency'); location.hash = '#/login'; location.reload(); },
-    'reset-demo': async () => { await api.resetDemo(); toast('Demodata återställd'); user = null; go('#/'); },
+    'view-exit': () => setViewAs(''),
+    'reset-demo': async () => { forgetView(); await api.resetDemo(); toast('Demodata återställd'); user = null; go('#/'); },
   });
   document.addEventListener('click', (e) => { if (!e.target.closest('.search')) { const b = document.getElementById('gsuggest'); if (b) b.classList.add('hidden'); } });
 }
@@ -465,8 +495,8 @@ async function boot() {
   document.addEventListener('keydown', (e) => { if (e.ctrlKey && e.altKey && e.key.toLowerCase() === 'l') showLog(); });
   await route();
   startCallWatch().catch((e) => logger.warn('Samtalsbevakningen startade inte:', e && e.message));
-  if (user && user.role !== 'pending' && user.role !== 'user' && !tourDone()) setTimeout(() => { if (!document.querySelector('dialog[open]')) openTour(); }, 800);
-  if (user && user.role !== 'pending' && user.role !== 'user') setTimeout(() => maybeShowWhatsNew({ tourDone: tourDone() }), 1600);          // an updated version: say so, and what is new
+  if (isStaff() && !tourDone()) setTimeout(() => { if (!document.querySelector('dialog[open]')) openTour(); }, 800);
+  if (isStaff()) setTimeout(() => maybeShowWhatsNew({ tourDone: tourDone() }), 1600);          // an updated version: say so, and what is new
 }
 window.__mp.showLog = showLog;
 boot();
