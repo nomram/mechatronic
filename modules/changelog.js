@@ -2,6 +2,13 @@
 // what only an administrator gets - administrator improvements are one general line). Plain Swedish, short, no technical words.
 // To release: put a new entry FIRST with a new `id` (the date, with -2, -3 for another release the same day) - people who have not seen that id get the notice once.
 export const CHANGELOG = [
+  { id: '2026-12-23-4', title: 'Snyggare maskinkort', items: [
+    'Valen under ett kort kommer fram när du pekar på det, och kortet lyfter lite.',
+    'Ringen runt ett kopplat tillbehör har samma färg som dess kort, och bilden sitter mitt i ringen.',
+    'Ny bild på TE1000. Maskinbilderna på korten är kvadratiska.',
+    'Bytet mellan korten i en hög går utan att bild och text försvinner på vägen.',
+    'Vid uthyrning står helgdagarna (Obs) bredvid dagräkningen, ovanför datumen.',
+  ] },
   { id: '2026-12-23-3', title: 'Tydligare förstasida och tillbehör för sig', items: [
     'Allt som väntar står i en lista, Att göra. Sök och filter ligger direkt ovanför maskinerna.',
     'Sökrutan högst upp hittar maskiner och tillbehör på nummer, modell och tillverkare, och sedan delar.',

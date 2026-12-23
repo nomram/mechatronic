@@ -76,19 +76,18 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
   };
   const choices = (m, f) => {
     const u = by(f); const href = `#/m/${encodeURIComponent(u.number)}`;
-    const open = html`<a class="btn sm primary" href="${href}" data-native="1">Öppna profil</a>`;
-    if (isGear(u) && locked(u)) return html`${open}<button type="button" class="btn sm" data-act="lock" data-unit="${f}">${icon('lock', 14)} Sitter fast</button>`;
-    if (isGear(u)) return html`${open}<button type="button" class="btn sm" data-act="move" data-unit="${f}">${hostNow(f) ? 'Flytta' : 'Koppla till maskin'}</button>${hostNow(f) ? html`<button type="button" class="btn sm danger" data-act="off" data-unit="${f}">Koppla loss</button>` : html`<a class="btn sm" href="${href}/tillganglighet" data-native="1">Boka</a>`}`;
-    return html`${open}${takesEquipment(machines, u) ? html`<button type="button" class="btn sm" data-act="pick" data-unit="${f}">Koppla tillbehör</button>` : ''}
-      <a class="btn sm" href="${href}/tillganglighet" data-native="1">Boka</a><a class="btn sm" href="${href}/besiktning" data-native="1">Besiktning</a>
-      ${equipmentOn(now(), m.id).filter((g) => !locked(g)).map((g) => html`<button type="button" class="btn sm danger mk-wide" data-act="off" data-unit="${g.id}">Koppla loss ${g.number}</button>`)}`;
+    if (isGear(u) && locked(u)) return html`<button type="button" class="btn sm" data-act="lock" data-unit="${f}">${icon('lock', 14)} Sitter fast</button>`;
+    if (isGear(u)) return html`<button type="button" class="btn sm" data-act="move" data-unit="${f}">${hostNow(f) ? 'Flytta' : 'Koppla till maskin'}</button>${hostNow(f) ? html`<button type="button" class="btn sm danger" data-act="off" data-unit="${f}">Koppla loss</button>` : html`<a class="btn sm" href="${href}/tillganglighet" data-native="1">Boka</a>`}`;
+    return html`${takesEquipment(machines, u) ? html`<button type="button" class="btn sm" data-act="pick" data-unit="${f}">Koppla</button>` : ''}
+      ${equipmentOn(now(), m.id).some((g) => !locked(g)) ? html`<button type="button" class="btn sm danger" data-act="offany" data-unit="${f}">Koppla loss</button>` : ''}
+      <a class="btn sm" href="${href}/tillganglighet" data-native="1">Boka</a><a class="btn sm" href="${href}/besiktning" data-native="1">Besiktning</a>`;
   };
   const stack = (m) => {
     const f = frontOf(m); const behind = [m.id, ...onPile(m)].filter((x) => x !== f);
     return html`<div class="mk-stack" data-stack="${m.id}" style="--n:${Math.min(behind.length, 3)}"><div class="mk-holder">
       ${behind.map((x, i) => html`<button type="button" class="mk-under ${x === m.id ? 'ok' : mode(x, m.id)}" data-i="${Math.min(i + 1, 3)}" data-act="bring" data-unit="${x}" data-drag="${x === m.id || locked(by(x)) ? '' : x}" style="--c:${tone(by(x))}" aria-label="Lägg ${by(x).number} överst"><b>${by(x).number}</b><small>${x === m.id ? 'Maskinen' : locked(by(x)) ? 'Sitter fast' : word(x, m.id)}</small></button>`)}
       <div class="mk-card" data-card="${f}" data-drag="${isGear(by(f)) && !locked(by(f)) ? f : ''}" style="--c:${tone(by(f))}">${face(m, f)}</div>
-      </div><div class="mk-menu"><button type="button" class="btn sm mk-more" data-act="more" aria-label="Val för ${by(f).number}">${icon('more', 16)} Val</button><div class="mk-choices">${choices(m, f)}</div></div>
+      </div><div class="mk-menu"><div class="mk-choices">${choices(m, f)}</div></div>
     </div>`;
   };
 
@@ -213,15 +212,17 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
       const before = inert(old.querySelector('.mk-card:not(.mk-flyer)'));
       st = swap(); st.classList.add('moving');
       const next = st.querySelector('.mk-holder'); const real = next.querySelector('.mk-card'); const slot = next.querySelector(`.mk-under[data-unit="${was}"]`);
-      real.style.visibility = 'hidden'; fly.style.transform = out; first.cancel(); fly.style.zIndex = 20; next.appendChild(fly);
+      real.style.visibility = 'hidden'; next.querySelectorAll('img').forEach((i) => { i.loading = 'eager'; }); fly.style.transform = out; first.cancel(); fly.style.zIndex = 20; next.appendChild(fly);
       let back = Promise.resolve();
       if (slot) {
-        const to = getComputedStyle(slot); before.style.zIndex = to.zIndex; slot.style.visibility = 'hidden'; next.appendChild(before);
-        back = play(before, [{ transform: 'none' }, { transform: to.transform }], { duration: 340 }).then(() => { before.remove(); slot.style.visibility = ''; });
+        const to = getComputedStyle(slot); before.style.zIndex = to.zIndex; before.style.transformOrigin = 'top center';   // as the tab it turns into, so nothing jumps
+        slot.style.visibility = 'hidden'; next.appendChild(before);
+        back = play(before, [{ transform: 'none' }, { transform: to.transform }], { duration: 340 });   // it keeps its picture and words until the new one lies over it
       }
       await Promise.all([back, play(fly, [{ transform: out }, { transform: `perspective(1200px) translate(${dir * 70}px,-44px) rotateY(${-7 * dir}deg) rotate(${3 * dir}deg) scale(1.07)`, offset: 0.55 }, { transform: 'none' }], { duration: 460 })]);
       // 3. landed: the real card takes over, with a faint light passing over it
       real.style.visibility = ''; fly.remove();
+      if (slot) { before.remove(); slot.style.visibility = ''; }
       const shine = document.createElement('i'); shine.className = 'mk-shine'; real.appendChild(shine);
       await play(shine, [{ transform: 'translateX(-160%) skewX(-18deg)' }, { transform: 'translateX(360%) skewX(-18deg)' }], { duration: 650, easing: 'ease-out' });
       shine.remove();
@@ -297,17 +298,18 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
     const id = await choose(`${hostNow(g.id) ? 'Flytta' : 'Koppla'} ${g.number} till`, list, (h) => stateLabel(h.availability || { state: 'ledig' }), self);
     if (id) await connect(g.id, id);
   };
-  const shut = () => box.querySelectorAll('.mk-stack.open').forEach((x) => x.classList.remove('open'));
-  // an open "Val" closes on a press anywhere else (the listener leaves with the page)
-  const outside = (e) => { if (!box.isConnected) return removeEventListener('click', outside, true); if (!(e.target.closest && e.target.closest('.mk-menu'))) shut(); };
-  addEventListener('click', outside, true);
   const acts = {
     bring: (el) => bring(el),
     off: (el) => disconnect(el.dataset.unit),
     undo: (el) => { draft = unstage(machines, draft, el.dataset.unit); draw(); },
     undoall: () => { draft = {}; draw(); },
     review: () => review(),
-    more: (el) => { const st = el.closest('.mk-stack'); const was = st.classList.contains('open'); shut(); st.classList.toggle('open', !was); },
+    offany: async (el) => {                                   // one fitted unit: that one; several: ask which
+      const host = by(el.dataset.unit);
+      const list = equipmentOn(now(), host.id).filter((g) => !locked(g));
+      const id = list.length === 1 ? list[0].id : await choose(`Koppla loss från ${host.number}`, list, (g) => g.model_name || g.model_code);
+      if (id) await disconnect(id);
+    },
     lock: (el) => toast(lockText(by(el.dataset.unit)), { ms: 7000 }),
     pick: async (el) => {
       const host = by(el.dataset.unit);
@@ -326,7 +328,7 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
     if (e.target.closest('a, button, .mk-tile')) return;                                    // a near miss on a mark is not a press on the card
     const card = e.target.closest('[data-card]'); if (card) ctx.go(`#/m/${encodeURIComponent(by(card.dataset.card).number)}`);
   });
-  box.addEventListener('keydown', (e) => { if (e.key === 'Escape') { end(); unlight(); shut(); } });
+  box.addEventListener('keydown', (e) => { if (e.key === 'Escape') { end(); unlight(); document.activeElement?.blur?.(); } });
 
   return { draw };
 }

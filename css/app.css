@@ -1052,6 +1052,7 @@ h2 > svg { margin-right: 4px; color: var(--primary); }
 .days-sum i { font-style: italic; color: var(--muted); }
 .days-sum:hover { border-bottom-color: var(--primary); }
 .days-row .check { margin-left: auto; }
+.days-hint { flex: 1 1 180px; font-size: 13px; } .days-hint:empty { display: none; }          /* red days: beside the count, above the dates */
 .calc { padding: 10px 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); font-size: 14px; }
 .calc > * + * { margin-top: 3px; }
 .calc .chip { margin-top: 6px; }
@@ -1617,7 +1618,6 @@ form > .form-h:first-child { margin-top: 0; }
 .mk-no { display: block; font-family: var(--font-display); font-size: 19px; font-weight: 750; color: var(--text); }
 .mk-top small { display: block; color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mk-art { position: relative; flex: 0 1 170px; min-height: 110px; margin: 6px 10px; border-radius: 12px; background: #fff; display: grid; place-items: center; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
-.mk-art:has(> .model-still) { background: var(--surface); }
 .mk-art > .mk-pic, .mk-art > .mk-nopic { grid-area: 1 / 1; }
 .mk-art > .mk-pic { width: 100% !important; height: 100% !important; max-height: 170px; object-fit: contain; border: 0; background: none; transition: transform .2s; }
 .mk-art > .model-still img { width: 100%; height: 100%; object-fit: contain; }
@@ -1632,27 +1632,32 @@ form > .form-h:first-child { margin-top: 0; }
 .mk-tiles { position: absolute; right: 7px; bottom: 6px; display: flex; flex-direction: column; gap: 6px; }
 .mk-tile { position: relative; --t: var(--ok); } .mk-tile.add { --t: var(--warn); } .mk-tile.drop { --t: var(--danger); } .mk-tile.home { --t: var(--muted); }
 .mk-tile::before { content: ''; position: absolute; inset: -3px -14px; }                  /* "close to it" counts as on it */
-.mk-badge { position: relative; width: 48px; height: 48px; border-radius: 50%; border: 3px solid var(--t); background: #fff; padding: 5px; display: grid; place-items: center; overflow: hidden; cursor: pointer; box-shadow: 0 3px 9px rgba(0, 0, 0, .25); transition: transform .2s, box-shadow .2s; }
-.mk-badge:has(.model-still) { background: var(--surface); }
+.mk-badge { position: relative; width: 48px; height: 48px; border-radius: 50%; border: 3px solid var(--c); background: #fff; padding: 5px; display: grid; place-items: center; overflow: hidden; cursor: pointer; box-shadow: 0 0 9px rgba(0, 0, 0, .28); transition: transform .2s, box-shadow .2s; }
 .mk-badge > .mk-pic, .mk-badge > .mk-pic img { width: 100% !important; height: 100% !important; object-fit: contain; border: 0; background: none; }
 .mk-badge > .mk-nopic svg { width: 26px; height: 26px; }
-.mk-tile.add .mk-badge { border-style: dashed; } .mk-tile.drop .mk-badge { border-style: dashed; opacity: .55; }
+.mk-tile.add .mk-badge { border-style: dashed; border-color: var(--warn); } .mk-tile.drop .mk-badge { border-style: dashed; border-color: var(--danger); opacity: .55; }   /* not sent yet */
 .mk-tile.lit { z-index: 2; } .mk-tile.lit .mk-badge { box-shadow: 0 0 0 3px var(--c), 0 0 16px var(--c); transform: scale(1.1); }
 .mk-tile em { display: none; position: absolute; right: calc(100% + 8px); top: 50%; transform: translateY(-50%); padding: 3px 10px; border-radius: 999px; background: var(--t); color: var(--bg); font: 700 11.5px var(--font); white-space: nowrap; pointer-events: none; }
 .mk-tile.lit em { display: block; }
-.mk-x { position: absolute; top: -6px; right: -6px; z-index: 1; width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 2px solid var(--bg); background: #6d7587; color: #fff; display: grid; place-items: center; opacity: 0; pointer-events: none; cursor: pointer; transition: opacity .15s; }
+.mk-x { position: absolute; top: -3px; right: -3px; z-index: 1; width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 2px solid var(--bg); background: #6d7587; color: #fff; display: grid; place-items: center; opacity: 0; pointer-events: none; cursor: pointer; transition: opacity .15s; }
 .mk-x:not(.back)::before, .mk-x:not(.back)::after { content: ''; position: absolute; left: 50%; top: 50%; width: 10px; height: 2px; border-radius: 1px; background: currentColor; transform: translate(-50%, -50%) rotate(45deg); }   /* drawn, so it sits dead centre in every font */
 .mk-x:not(.back)::after { transform: translate(-50%, -50%) rotate(-45deg); }
 .mk-x svg { display: block; }
 .mk-x:hover { background: #9a524d; }
 .mk-tile.near .mk-x, .mk-tile:focus-within .mk-x { opacity: 1; pointer-events: auto; }
 @media (hover: hover) { .mk-tile:hover .mk-x { opacity: 1; pointer-events: auto; } }
-/* the buttons under a card open with "Val": nothing pops up by itself over the card below */
-.mk-menu { position: absolute; top: 100%; left: 0; right: 0; z-index: 9; padding-top: 6px; text-align: center; }
-.mk-choices { display: none; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; padding: 8px; text-align: left; background: var(--bg); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-lg); }
-.mk-stack.open .mk-choices { display: grid; }
-.mk-choices .btn { min-width: 0; } .mk-choices .mk-wide { grid-column: 1 / -1; }
-.mk-more { min-width: 120px; }
+/* the choices under a card come when it is pointed at (or reached with Tab). One row, so it fits in the space between the rows and never covers the next card */
+.mk-menu { position: absolute; top: 100%; left: -9px; right: -9px; z-index: 9; display: flex; justify-content: center; padding-top: 5px; visibility: hidden; opacity: 0; transform: translateY(-3px); transition: opacity .15s, transform .15s, visibility .15s; }
+.mk-stack:has(:focus-visible) .mk-menu { visibility: visible; opacity: 1; transform: none; }
+@media (hover: hover) { .mk-stack:hover .mk-menu { visibility: visible; opacity: 1; transform: none; } }
+.mk-stack.moving .mk-menu, .mk-stack.can .mk-menu, .mk-stack.cannot .mk-menu { display: none; }
+.mk-choices { display: flex; gap: 4px; padding: 4px; background: var(--bg); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-lg); }
+.mk-choices .btn { min-width: 0; min-height: 34px; padding: 0 9px; font-size: 12.5px; white-space: nowrap; }
+/* the card on top lifts a little when pointed at, like the other cards on the site */
+.mk-card:not(.mk-flyer) { transition: transform .18s var(--ease), box-shadow .18s var(--ease), border-color .18s; }   /* the copies that fly in a swap are moved by the script */
+@media (hover: hover) {
+  .mk-stack:not(.moving) .mk-holder:hover:not(:has(.mk-under:hover)) .mk-card, .mk-stack:not(.moving):has(.mk-menu:hover) .mk-card { transform: translateY(-2px); border-right-color: var(--border-strong); border-bottom-color: var(--border-strong); border-left-color: var(--border-strong); box-shadow: 0 12px 28px -12px rgba(0, 0, 0, .45); }
+}
 .mk-flyer, .mk-flyer * { pointer-events: none !important; }
 .mk-flyer { backface-visibility: hidden; box-shadow: 0 26px 44px rgba(0, 0, 0, .34); }
 .mk-shine { position: absolute; top: 0; bottom: 0; left: 0; width: 30%; z-index: 6; pointer-events: none; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .22), transparent); }
@@ -1660,7 +1665,7 @@ form > .form-h:first-child { margin-top: 0; }
 .mk-stack.can .mk-card { outline: 3px dashed var(--ok); outline-offset: 3px; } .mk-stack.can.over .mk-card { outline-style: solid; }
 .mk-stack.cannot { opacity: .45; }
 /* equipment that is built on its machine: a lock instead of the cross, and the words when you point at it */
-.mk-lock { position: absolute; top: -6px; right: -6px; z-index: 3; width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 2px solid var(--bg); background: #6d7587; color: #fff; display: grid; place-items: center; cursor: help; }
+.mk-lock { position: absolute; top: -3px; right: -3px; z-index: 3; width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 2px solid var(--bg); background: #6d7587; color: #fff; display: grid; place-items: center; cursor: help; }
 .mk-lock::after { content: attr(data-tip); position: absolute; right: 52px; bottom: -28px; width: 188px; padding: 8px 10px; border-radius: 10px; background: var(--text); color: var(--bg); font: 600 12px/1.35 var(--font); text-align: left; box-shadow: var(--shadow-lg); opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .15s; }
 .mk-lock:hover::after, .mk-lock:focus-visible::after, .mk-tile.locked:hover .mk-lock::after { opacity: 1; visibility: visible; }
 /* the accessories: their own part of the page under the machines */
@@ -1683,7 +1688,7 @@ body:has(.mk-bar) .fab { display: none; }                  /* the bar takes thei
 .mk-bar .grow { flex: 1 1 260px; } .mk-bar ul, .mk-sum { margin: 2px 0 0; padding-left: 18px; }
 @media (min-width: 861px) { .mk-bar { left: 252px; } }
 @media (max-width: 860px) { .mk-bar { bottom: calc(76px + env(safe-area-inset-bottom)); } }
-@media (prefers-reduced-motion: reduce) { .mk-under, .mk-menu, .mk-badge, .mk-art > .mk-pic { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .mk-under, .mk-card, .mk-menu, .mk-badge, .mk-art > .mk-pic { transition: none; } }
 .look-sw.list[data-k="kort"] { grid-template-columns: 1fr 1fr 1fr; grid-template-rows: 1fr; } .look-sw.list[data-k="kort"] i { border-top: 3px solid var(--primary); }
 
 /* rotary head or drifter for the MR C 30 (js/drill-fields.js) */

@@ -61,6 +61,7 @@ export async function openEventDialog({ api, machines, event = null, machineId =
         <div class="row wrap" style="gap:10px"><span class="muted">${icon('calendar', 16)} Boka</span><div class="seg" role="group" aria-label="Period"><button type="button" data-act="mode" data-m="days" aria-pressed="${mode === 'days'}">Dagar</button><button type="button" data-act="mode" data-m="weeks" aria-pressed="${mode === 'weeks'}">Veckor</button></div><span class="muted" id="modehint"></span></div>
         <div id="rpbox"></div>
         <div class="days-row"><button type="button" class="days-sum" data-act="calc" aria-expanded="false" aria-controls="calc" title="Visa hur det räknas"><b id="days-main"></b><i id="days-rest"></i></button>
+          <span id="hint" class="muted days-hint"></span>
           <label class="check"><input type="checkbox" name="allDay" ${v.allDay ? 'checked' : ''}> Hela dagar</label></div>
         <div id="calc" class="calc hidden" role="region" aria-label="Så räknas dagarna"></div>
         <div class="dt-grid">
@@ -68,7 +69,6 @@ export async function openEventDialog({ api, machines, event = null, machineId =
           <label class="field" data-time><span>Starttid</span><input type="time" name="startTime" value="${v.startTime}"></label>
           <label class="field"><span>Slutdatum</span><input type="date" name="endDate" value="${v.endDate}" required></label>
           <label class="field" data-time><span>Sluttid</span><input type="time" name="endTime" value="${v.endTime}"></label></div>
-        <div id="hint" class="muted"></div>
         ${event ? html`<div id="diff" class="banner hidden" role="status" aria-live="polite"></div>` : ''}
         ${event ? html`<div id="grp" class="stack hidden" style="gap:8px"></div>` : html`<div class="stack" style="gap:8px"><div id="extras" class="stack" style="gap:8px"></div><div><button type="button" class="btn" data-act="addextra">${icon('add', 18)} Lägg till maskin eller utrustning</button></div></div>`}
         <label class="field"><span>Rubrik (valfritt)</span><input type="text" name="title" maxlength="120" value="${v.title}"></label>
