@@ -19,7 +19,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2.117.3';
 import { corsHeaders, json } from '../_shared/cors.js';
 import { projectKeys } from '../_shared/keys.js';
 import { decide, POLICY } from '../_shared/lockout.js';
-import { looksHuman, makeChallenge, checkChallenge } from '../_shared/drag-verify.js';
+import { looksHuman, makeChallenge, checkChallenge, zoneFor } from '../_shared/drag-verify.js';
 import { countryFrom, clientIp, hashIp, isCountryAllowed, normalizeCountries, DEFAULT_ALLOWED } from '../_shared/geo.js';
 import { sendMail, isPlainEmail } from '../_shared/mail.js';
 
@@ -119,7 +119,7 @@ Deno.serve(async (req) => {
   }
   if (d.needsSlider) {
     const c = await checkChallenge(challengeSecret, String(body.challenge ?? ''));
-    const human = looksHuman(body.trace as { w: number; pts: [number, number][] });
+    const human = looksHuman(body.trace as { w: number; pts: [number, number][] }, zoneFor(String(body.challenge ?? '')));
     let fresh = false;
     if (c.ok && human.ok) {                                  // single use: a recorded trace cannot be replayed
       const { error } = await admin.from('used_nonces').insert({ nonce: c.nonce });

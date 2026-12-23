@@ -24,7 +24,7 @@ import * as pics from '../../modules/machine-images.js';
 import { planConnect, connectNotes, noteChange, locked, lockText, followHost } from '../../modules/equipment.js';
 import { decide } from '../../supabase/functions/_shared/lockout.js';
 import { createCustomerApi, ensureDemoCustomers } from './local-customer.js';
-import { looksHuman } from '../../supabase/functions/_shared/drag-verify.js';
+import { looksHuman, zoneFor } from '../../supabase/functions/_shared/drag-verify.js';
 
 const KEY = 'mp_local_v1';
 const SESSION_KEY = 'mp_local_session';
@@ -216,11 +216,11 @@ export function createLocalApi(opts = {}) {
         const d = decide(db.attempts.filter((a) => a.key === key).map((a) => ({ at: a.at, ok: a.ok })));
         return { needsSlider: d.needsSlider, locked: d.locked, retryAfterSec: Math.ceil(d.retryAfterMs / 1000), challenge: d.needsSlider ? uid() : null };
       },
-      async login({ email, password, remember, trace }) {
+      async login({ email, password, remember, challenge, trace }) {
         const key = 'e:' + String(email || '').trim().toLowerCase();
         const d = decide(db.attempts.filter((a) => a.key === key).map((a) => ({ at: a.at, ok: a.ok })));
         if (d.locked) throw new ApiError('locked', 'För många försök. Vänta en stund och försök igen.', { retryAfterSec: Math.ceil(d.retryAfterMs / 1000) });
-        if (d.needsSlider && !looksHuman(trace).ok) throw new ApiError('slider', 'Dra reglaget för att visa att du är människa.', { challenge: uid() });
+        if (d.needsSlider && !looksHuman(trace, zoneFor(challenge)).ok) throw new ApiError('slider', 'Dra reglaget för att visa att du är människa.', { challenge: uid() });
         await sleep(d.delayMs);
         const u = db.users.find((x) => x.email.toLowerCase() === String(email || '').trim().toLowerCase());
         if (!u || u.password !== password) {

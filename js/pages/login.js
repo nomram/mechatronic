@@ -59,7 +59,7 @@ export async function render(ctx) {
       const slider = mountSlider($('#slider', root));
       let challenge = null;
       const show = (t, kind = 'err') => { msg.className = `banner ${kind}`; msg.textContent = t; };
-      const needSlider = (c) => { box.classList.remove('hidden'); challenge = c || challenge; slider.reset(); };
+      const needSlider = (c) => { box.classList.remove('hidden'); challenge = c || challenge; slider.reset(challenge); };
       const emailInput = form.elements.email;
       emailInput.addEventListener('change', async () => {            // ask the server whether this account already needs the slider
         const s = await api.auth.status(emailInput.value.trim()).catch(() => null);
@@ -92,7 +92,7 @@ export async function render(ctx) {
         } catch (err) {
           wait.stop();
           form.elements.password.value = '';
-          if (err.code === 'slider') { needSlider(err.challenge); show(err.message, 'warn'); }
+          if (err.code === 'slider') { const solved = slider.done(); needSlider(err.challenge); show(solved ? 'Det tog lite för lång tid. Dra reglaget en gång till och logga in.' : err.message, 'warn'); }
           else if (err.code === 'invalid') { show(err.message); if (err.needsSlider) needSlider(err.challenge); }
           else if (err.code === 'locked') show(`${err.message}${err.retryAfterSec ? ` (${Math.ceil(err.retryAfterSec / 60)} min)` : ''}`);
           else show(err.message || 'Inloggningen misslyckades.');

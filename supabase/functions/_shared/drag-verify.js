@@ -8,9 +8,11 @@
 // How it works:
 //   1. The server hands out a challenge = timestamp + random + HMAC(secret). It expires after 2 minutes and is
 //      single-use (the function remembers used nonces for the window), so a recorded trace cannot be replayed.
-//   2. The browser sends back the challenge and the drag trace: { w, pts: [[ms, x], ...] }.
-//   3. The trace must look like a hand: enough samples, a plausible duration, left-to-right, reaching the end,
-//      with uneven speed (a perfectly constant speed is a script).
+//   2. The person drags the button into a green box. Where the box is and how roomy it is follow from the challenge
+//      (zoneFor), so they are new every time and the page and the server agree without sending them.
+//   3. The browser sends back the challenge and the drag trace: { w, pts: [[ms, x], ...] }.
+//   4. The trace must look like a hand: enough samples, a plausible duration, starting at the left, let go inside the
+//      box, with uneven speed (a perfectly constant speed is a script). The page runs the same check before it says yes.
 
 const enc = new TextEncoder();
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -21,6 +23,19 @@ async function hmac(secret, text) {
 }
 
 export const CHALLENGE_TTL_MS = 2 * 60 * 1000;
+const SLACK = 0.02;                                     // a hair outside the box still counts
+
+/** The green box of a challenge: the left edge of the button must end between lo and hi (fractions of the way it can travel). */
+export function zoneFor(challenge) {
+  let h = 0x811c9dc5;
+  for (const c of String(challenge || '')) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193) >>> 0;
+  const half = 0.07 + ((h & 0xffff) / 0x10000) * 0.07;             // 14 to 28 percent of the way is right
+  const mid = 0.45 + ((h >>> 16) / 0x10000) * (0.55 - half);       // never close to the start, never past the end
+  return { lo: mid - half, hi: mid + half };
+}
+
+/** @returns {'short'|'long'|'ok'} where letting go at this fraction of the way ends up */
+export const placed = (p, zone) => (p < zone.lo - SLACK ? 'short' : p > zone.hi + SLACK ? 'long' : 'ok');
 
 export async function makeChallenge(secret, now = Date.now()) {
   const nonce = hex(crypto.getRandomValues(new Uint8Array(12)));
@@ -48,10 +63,11 @@ function timingSafeEqual(a, b) {
 }
 
 /**
- * Does this drag trace look like a person dragging a handle across the track?
+ * Does this drag trace look like a person dragging the button into the green box?
  * @param {{w:number, pts:[number, number][]}} trace  pts = [milliseconds since the drag began, x in px]
+ * @param {{lo:number, hi:number}} zone  from zoneFor(challenge)
  */
-export function looksHuman(trace) {
+export function looksHuman(trace, zone) {
   const w = Number(trace?.w);
   const pts = trace?.pts;
   if (!Number.isFinite(w) || w < 100 || w > 2000) return { ok: false, reason: 'bad width' };
@@ -78,12 +94,14 @@ export function looksHuman(trace) {
   }
   if (maxJump > w * 0.6) return { ok: false, reason: 'teleport' };
   if (pts[0][1] > w * 0.15) return { ok: false, reason: 'did not start at the left' };
-  if (pts[pts.length - 1][1] < w * 0.93) return { ok: false, reason: 'did not reach the end' };
+  const where = zone ? placed(pts[pts.length - 1][1] / w, zone) : 'no box';
+  if (where !== 'ok') return { ok: false, reason: where };
 
   // uneven speed: standard deviation relative to the mean - a script that interpolates linearly has ~0
-  const mean = speeds.reduce((a, b) => a + b, 0) / speeds.length;
-  const variance = speeds.reduce((a, b) => a + (b - mean) ** 2, 0) / speeds.length;
-  if (mean <= 0) return { ok: false, reason: 'wrong direction' };
+  const fast = speeds.map(Math.abs);                      // going back to correct an overshoot is as human as it gets
+  const mean = fast.reduce((a, b) => a + b, 0) / fast.length;
+  const variance = fast.reduce((a, b) => a + (b - mean) ** 2, 0) / fast.length;
+  if (mean <= 0) return { ok: false, reason: 'did not move' };
   if (Math.sqrt(variance) / mean < 0.08) return { ok: false, reason: 'too regular' };
   return { ok: true };
 }

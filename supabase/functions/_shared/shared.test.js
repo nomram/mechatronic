@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { decide, delayFor, POLICY } from './lockout.js';
-import { looksHuman, makeChallenge, checkChallenge, CHALLENGE_TTL_MS } from './drag-verify.js';
+import { looksHuman, makeChallenge, checkChallenge, CHALLENGE_TTL_MS, zoneFor, placed } from './drag-verify.js';
 import { countryOfIp, parseV6 } from './ipcountry.js';
 import { countryFrom, isCountryAllowed, normalizeCountries, clientIp, hashIp } from './geo.js';
 import { gatewayAddress, smsText, toParts } from './sms-gateway.js';
@@ -36,23 +36,38 @@ test('a success resets the count; old failures expire; a lock ends', () => {
   assert.equal(decide(ten, NOW).locked, false);
 });
 
-function humanTrace(w = 300) {
+const ZONE = { lo: 0.6, hi: 0.8 };
+// an uneven drag from the start that is let go at the fraction `to` of the way
+function humanTrace(to = 0.7, w = 300) {
   const pts = []; let x = 0; let t = 0;
-  for (let i = 0; i < 30; i++) { t += 20 + (i % 5) * 9; x = Math.min(w, x + 5 + ((i * 7) % 11)); pts.push([t, x]); }
-  pts.push([t + 40, w]);
-  return { w, pts };
+  for (let i = 0; i < 30; i++) { t += 20 + (i % 5) * 9; x += 5 + ((i * 7) % 11); pts.push([t, x]); }
+  return { w, pts: pts.map(([at, v]) => [at, (v / x) * to * w]) };
 }
-test('a hand-like drag passes', () => assert.equal(looksHuman(humanTrace()).ok, true));
+test('a hand-like drag into the green box passes, also one that overshoots and comes back', () => {
+  assert.equal(looksHuman(humanTrace(), ZONE).ok, true);
+  const back = humanTrace(0.95); const [t] = back.pts.at(-1);
+  back.pts.push([t + 200, 255], [t + 230, 232], [t + 300, 210]);
+  assert.equal(looksHuman(back, ZONE).ok, true);
+});
 test('scripted or broken drags fail', () => {
-  const linear = { w: 300, pts: Array.from({ length: 30 }, (_, i) => [i * 20, (i / 29) * 300]) };
-  assert.equal(looksHuman(linear).reason, 'too regular');
-  assert.equal(looksHuman({ w: 300, pts: [[0, 0], [10, 300]] }).ok, false);
+  const linear = { w: 300, pts: Array.from({ length: 30 }, (_, i) => [i * 20, (i / 29) * 210]) };
+  assert.equal(looksHuman(linear, ZONE).reason, 'too regular');
+  assert.equal(looksHuman({ w: 300, pts: [[0, 0], [10, 210]] }, ZONE).ok, false);
   const instant = humanTrace(); instant.pts = instant.pts.map(([t, x]) => [t / 20, x]);
-  assert.equal(looksHuman(instant).reason, 'too fast');
-  const short = humanTrace(); short.pts[short.pts.length - 1][1] = 100;
-  assert.equal(looksHuman(short).ok, false);
-  assert.equal(looksHuman(null).ok, false);
-  assert.equal(looksHuman({ w: 300, pts: 'x' }).ok, false);
+  assert.equal(looksHuman(instant, ZONE).reason, 'too fast');
+  assert.equal(looksHuman(humanTrace(0.4), ZONE).reason, 'short');
+  assert.equal(looksHuman(humanTrace(1), ZONE).reason, 'long');            // dragging to the end, as before, no longer does it
+  assert.equal(looksHuman(humanTrace()).ok, false);                        // no box, no yes
+  assert.equal(looksHuman(null, ZONE).ok, false);
+  assert.equal(looksHuman({ w: 300, pts: 'x' }, ZONE).ok, false);
+});
+test('the green box follows from the challenge: new each time, roomy enough, never at the start or past the end', async () => {
+  const boxes = [];
+  for (let i = 0; i < 300; i++) boxes.push(zoneFor(await makeChallenge('secret', NOW + i)));
+  for (const z of boxes) { const width = z.hi - z.lo; assert.ok(z.lo >= 0.3 && z.hi <= 1 && width >= 0.14 && width <= 0.281, JSON.stringify(z)); }
+  assert.ok(new Set(boxes.map((z) => z.lo.toFixed(2))).size > 25);
+  assert.deepEqual(zoneFor('abc'), zoneFor('abc'));
+  assert.equal(placed(0.59, ZONE), 'ok'); assert.equal(placed(0.57, ZONE), 'short'); assert.equal(placed(0.83, ZONE), 'long');
 });
 test('challenges are signed and expire', async () => {
   const c = await makeChallenge('secret', NOW);
