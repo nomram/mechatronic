@@ -42,17 +42,17 @@ test('only equipment goes on a machine; unknown or archived things are refused',
 test('the ST-5 VC weigh cell only fits ST-5 machines; the rest goes on any machine', async () => {
   const { fits } = await import('../equipment.js');
   const st5 = mk('s', 'ST5OV-1', 'ST5OV', 'maskin', { model_manufacturer: 'AHLM' }), vc = mk('v', 'ST5VC-1', 'ST5VC', 'utrustning');
-  assert.equal(fits(vc, st5), true); assert.equal(fits(vc, ic1), false); assert.equal(fits(dpv, ic1), true); assert.equal(fits(dpv, st5), false, 'no data logger on the ST-5'); assert.equal(fits(fm, st5), true);
+  assert.equal(fits(vc, st5), true); assert.equal(fits(vc, ic1), false); assert.equal(fits(dpv, ic1), true); assert.equal(fits(dpv, st5), false, 'no data logger on the ST-5'); assert.equal(fits(fm, st5), false, 'nor the flow meter');
   assert.equal(planConnect([st5, vc], 'v', 's').ok, true);
   const no = planConnect([ic1, vc], 'v', 'a'); assert.deepEqual([no.ok, no.conflict], [false, 'invalid']); assert.match(no.message, /ST-5/);
 });
 
-test('Marini rigs and the TEI drill take no connected equipment; Häny and AHLM machines do (the data logger Häny only)', async () => {
+test('the pumps\' equipment does not go on a Marini rig or the TEI drill; Häny and AHLM machines do (the data logger Häny only)', async () => {
   const { fits, takesEquipment, gearManuals } = await import('../equipment.js');
   const gear = [{ id: 'g1', number: 'DPV-H-1', model_code: 'DPV-H', model_category: 'utrustning' }, { id: 'g2', number: 'FM-H-1', model_code: 'FM-H', model_category: 'utrustning' }, { id: 'g3', number: 'ST5VC-1', model_code: 'ST5VC', model_category: 'utrustning' }];
   const hany = { id: 'h', model_code: 'IC310', model_manufacturer: 'HÄNY' }, ahlm = { id: 'a', model_code: 'ST5OV', model_manufacturer: 'AHLM' };
   const marini = { id: 'm', model_code: 'MRC30', model_manufacturer: 'MARINI' }, tei = { id: 't', model_code: 'HEMH-20', model_manufacturer: 'TEI ROCK DRILLS' };
-  assert.ok(fits(gear[0], hany) && fits(gear[1], hany) && !fits(gear[0], ahlm) && fits(gear[1], ahlm));
+  assert.ok(fits(gear[0], hany) && fits(gear[1], hany) && !fits(gear[0], ahlm) && !fits(gear[1], ahlm));
   assert.ok(!fits(gear[0], marini) && !fits(gear[1], marini) && !fits(gear[0], tei) && !fits(gear[2], hany) && fits(gear[2], ahlm));
   assert.ok(takesEquipment(gear, hany) && takesEquipment(gear, ahlm) && !takesEquipment(gear, marini) && !takesEquipment(gear, tei));
   assert.equal(planConnect([...gear, marini], 'g1', 'm').ok, false);

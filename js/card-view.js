@@ -7,10 +7,11 @@ import { fits, takesEquipment, equipmentOn } from '../modules/equipment.js';
 import { effective, check, stage, unstage, stale, describe, applyOrder } from '../modules/card-draft.js';
 import { stateLabel, daysRemainingLabel } from '../modules/availability.js';
 import { specItems } from '../modules/spec-list.js';
+import { DRILL_UNITS } from '../modules/drill-units.js';
 
 const MAKER = { 'HÄNY': '#e8b500', AHLM: '#a8a05a', MARINI: '#e0632c', 'JEAN LUTZ': '#2ba3b8', 'TEI ROCK DRILLS': '#b8433a' };
 const tone = (u) => MAKER[String(u.model_manufacturer || '').toUpperCase()] || 'var(--primary)';
-const KIND = { 'DPV-H': 'en DPV-H', 'FM-H': 'en flödesmätare', ST5VC: 'en vågcell' };
+const KIND = { 'DPV-H': 'en DPV-H', 'FM-H': 'en flödesmätare', ST5VC: 'en vågcell', ID800: 'en rotator eller borrhammare', MA5002ID: 'en rotator eller borrhammare' };
 const isGear = (u) => u.model_category === 'utrustning';
 
 // the planned changes stay while you look around in the app (they are gone on a reload, and belong to the one who made them)
@@ -109,7 +110,7 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
     if (v.conflict !== 'host_has') return toast(v.message, { error: true });
     let off = false;
     await openDialog({
-      body: html`<div class="stack"><h2>Det sitter redan ${KIND[g.model_code] || 'en sådan'} där</h2><p><b>${v.unit}</b> är kopplad till <b>${v.host}</b>. En maskin kan bara ha en av varje sort.</p>
+      body: html`<div class="stack"><h2>Det sitter redan ${KIND[g.model_code] || 'en sådan'} där</h2><p><b>${v.unit}</b> är kopplad till <b>${v.host}</b>. ${DRILL_UNITS.some((d) => d.model === g.model_code) ? 'Bara en kan sitta monterad åt gången.' : 'En maskin kan bara ha en av varje sort.'}</p>
         <p>Koppla loss ${v.unit} först om du vill sätta dit ${g.number}.</p><div class="actions"><button type="button" class="btn" data-act="off">Koppla loss ${v.unit}</button><button type="button" class="btn primary" data-act="close">Okej</button></div></div>`,
       on: { off: (el, e, c) => { off = true; c.close(); } },
     });

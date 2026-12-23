@@ -57,7 +57,7 @@ const A = await mk('admin@test.se'), M = await mk('mech@test.se'), M2 = await mk
 await db.exec(`select public.bootstrap_first_admin('admin@test.se')`);
 await ok('the seed created models, 120 service tasks, 2 templates and a workshop', async () => {
   const c = async (s) => Number((await db.query(s)).rows[0].n);
-  assert.equal(await c('select count(*) n from public.machine_models'), 11); assert.equal(await c('select count(*) n from public.service_tasks'), 120);
+  assert.equal(await c('select count(*) n from public.machine_models'), 13); assert.equal(await c('select count(*) n from public.service_tasks'), 120);
   assert.equal(await c('select count(*) n from public.service_tasks where verified'), 0); assert.equal(await c('select count(*) n from public.inspection_templates'), 2);
   assert.equal(await c('select count(*) n from public.workshops'), 1);
 });
@@ -948,38 +948,43 @@ await ok('connect_equipment: staff only; equipment goes on a machine; asks befor
   const tp = (await db.query(`insert into public.inspection_templates (kind, name, items, created_by) values ('predelivery', 'Före (koppling)', '["Provkörning"]'::jsonb, $1) returning id`, [A])).rows[0].id;
   const ti = (await db.query(`insert into public.inspection_templates (kind, name, items, created_by) values ('incoming', 'In (koppling)', '["Kontroll"]'::jsonb, $1) returning id`, [A])).rows[0].id;
   const labels = async (iid) => (await db.query(`select label from public.inspection_items where inspection_id = $1 order by position`, [iid])).rows.map((x) => x.label);
-  const pre = (await as('authenticated', M, `select public.start_inspection($1, $2) i`, [st5, tp])).rows[0].i;
+  // a pump of its own: earlier tests have run inspections on the others
+  await db.query(`insert into public.machines (workshop_id, model_code, seq, number) select workshop_id, model_code, 93, 'IC325-93' from public.machines where id = $1`, [ic1]);
+  const pump = await id('IC325-93');
+  assert.equal((await call(M, fm, pump, true)).ok, true);
+  const pre = (await as('authenticated', M, `select public.start_inspection($1, $2) i`, [pump, tp])).rows[0].i;
   let ls = await labels(pre);
-  assert.equal(ls.length, 2); assert.match(ls[0], /^Koppla ST5VC-1 \(.+\) till ST5OV-1$/); assert.equal(ls[1], 'Provkörning');
+  assert.equal(ls.length, 2); assert.match(ls[0], /^Koppla FM-H-1 \(.+\) till IC325-93$/); assert.equal(ls[1], 'Provkörning');
   await assert.rejects(() => call(M, dpv, st5, true), /bara på Häny-maskiner/);                                  // no data logger on the ST-5
-  assert.equal((await call(M, fm, st5, true)).ok, true);
-  await call(M, fm, st5);
+  await assert.rejects(() => call(M, fm, st5, true), /inte på ST-5/);                                              // nor the flow meter
+  assert.equal((await call(M, dpv, pump, true)).ok, true);
+  await call(M, dpv, pump);
   ls = await labels(pre);
-  assert.equal(ls.length, 3); assert.match(ls[2], /^Koppla FM-H-1 \(.+\) till ST5OV-1$/);
+  assert.equal(ls.length, 3); assert.match(ls[2], /^Koppla DPV-H-1 \(.+\) till IC325-93$/);
   const items = async () => (await db.query(`select id, label, done, result, note, done_by from public.inspection_items where inspection_id = $1 order by position`, [pre])).rows;
   // taken off before the mechanic did it: the point is signed "ej aktuell", not deleted
-  await as('authenticated', M, `select public.disconnect_equipment($1)`, [fm]);
+  await as('authenticated', M, `select public.disconnect_equipment($1)`, [dpv]);
   let its = await items();
   assert.deepEqual([its.length, its[2].done, its[2].result, its[2].note, its[2].done_by], [3, true, 'na', 'Utgår: kopplingen togs bort', M]);
   // connected again: a new point; done by the mechanic and then taken off: "Koppla loss"
-  await call(M, fm, st5);
-  its = await items(); assert.equal(its.length, 4); assert.match(its[3].label, /^Koppla FM-H-1 /);
+  await call(M, dpv, pump);
+  its = await items(); assert.equal(its.length, 4); assert.match(its[3].label, /^Koppla DPV-H-1 /);
   await as('authenticated', M, `update public.inspection_items set done = true, result = 'ok' where id = $1`, [its[3].id]);
-  await as('authenticated', M, `select public.disconnect_equipment($1)`, [fm]);
-  its = await items(); assert.equal(its.length, 5); assert.match(its[4].label, /^Koppla loss FM-H-1 \(.+\) från ST5OV-1$/); assert.equal(its[4].done, false);
-  await call(M, fm, st5);                                                                                         // it never came off
+  await as('authenticated', M, `select public.disconnect_equipment($1)`, [dpv]);
+  its = await items(); assert.equal(its.length, 5); assert.match(its[4].label, /^Koppla loss DPV-H-1 \(.+\) från IC325-93$/); assert.equal(its[4].done, false);
+  await call(M, dpv, pump);                                                                                         // it never came off
   its = await items(); assert.deepEqual([its.length, its[4].result, its[3].result], [5, 'na', 'ok']);
-  await assert.rejects(() => as('authenticated', M, `select public.connect_note($1, $2, true)`, [fm, st5]), /permission denied/);
+  await assert.rejects(() => as('authenticated', M, `select public.connect_note($1, $2, true)`, [dpv, pump]), /permission denied/);
   // one of each kind per machine: a second one is refused, also when asked to replace; moving onto a machine that has one is refused
   await db.query(`insert into public.machines (workshop_id, model_code, seq, number) select workshop_id, model_code, 92, 'FM-H-92' from public.machines where id = $1`, [fm]);
   const fm2 = await id('FM-H-92');
   for (const rep of [false, true]) {
-    const t = await call(M, fm2, st5, rep);
-    assert.deepEqual([t.ok, t.conflict, t.unit, t.host], [false, 'host_has', 'FM-H-1', 'ST5OV-1']);
+    const t = await call(M, fm2, pump, rep);
+    assert.deepEqual([t.ok, t.conflict, t.unit, t.host], [false, 'host_has', 'FM-H-1', 'IC325-93']);
   }
-  assert.equal((await db.query(`select host_id from public.machines where id = $1`, [fm])).rows[0].host_id, st5);
-  assert.equal((await call(M, fm2, ic1)).ok, true);
-  assert.equal((await call(M, fm2, st5, true)).conflict, 'host_has');
+  assert.equal((await db.query(`select host_id from public.machines where id = $1`, [fm])).rows[0].host_id, pump);
+  assert.equal((await call(M, fm2, ic2)).ok, true);
+  assert.equal((await call(M, fm2, pump, true)).conflict, 'host_has');
   await as('authenticated', M, `select public.disconnect_equipment($1)`, [fm2]);
   await as('authenticated', M, `select public.disconnect_equipment($1)`, [fm]);
   const inc = (await as('authenticated', M, `select public.start_inspection($1, $2) i`, [st5, ti])).rows[0].i;
@@ -1115,6 +1120,34 @@ await ok('connect_equipment: staff only; equipment goes on a machine; asks befor
     assert.equal((await as('authenticated', C2, `select public.my_notices() as n`)).rows[0].n.length, 0, 'c2 notices');
     assert.equal((await as('authenticated', C1, `select public.my_notices() as n`)).rows[0].n.length, 0);
   });
+  await ok('MR C 30: rotary head or drifter mounted one at a time, on that rig only; approving a request reserves the chosen units, cancelling frees them', async () => {
+    const [rig, rot, ham, st5] = [await mid('MRC30-1'), await mid('ID800-1'), await mid('MA5002ID-1'), await mid('ST5OV-1')];
+    const con = async (e, h) => (await as('authenticated', MECH, `select public.connect_equipment($1, $2, true) r`, [e, h])).rows[0].r;
+    await assert.rejects(() => con(rot, st5), /bara på MARINI MR C 30/);
+    assert.equal((await con(rot, rig)).ok, true);
+    const t = await con(ham, rig); assert.deepEqual([t.ok, t.conflict, t.unit], [false, 'host_has', 'ID800-1']);
+    await as('authenticated', MECH, `select public.disconnect_equipment($1)`, [rot]);
+    const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+    const file = async (from, details) => (await as('authenticated', C2, `select public.create_booking_request($1,'book','vecka',$2,$3,'',$4,'Kund Två','', '', 'kund2@test.se','email', true) as id`, [rig, day(from), day(from + 3), details])).rows[0].id;
+    const live = async () => (await db.query(`select m.number, c.group_id, c.kind from public.calendar_events c join public.machines m on m.id = c.machine_id where c.machine_id = any($1) and c.cancelled_at is null order by m.number`, [[rig, rot, ham]])).rows;
+    const one = await file(100, 'Borraggregat: Borrhammare MA 500/2 ID monterad. Rotator ID 800 följer med omonterad.\n\nVi borrar i berg');
+    await as('authenticated', MECH, `select public.set_booking_stage($1, 'godkand', $2, null)`, [one, rig]);
+    let ev = await live();
+    assert.deepEqual(ev.map((e) => e.number), ['ID800-1', 'MA5002ID-1', 'MRC30-1']); assert.equal(new Set(ev.map((e) => e.group_id)).size, 1); assert.ok(ev[0].group_id);
+    const note = (await db.query(`select note from public.calendar_events where machine_id = $1 and cancelled_at is null`, [rig])).rows[0].note;
+    assert.match(note, /^Förfrågan .+\nBorraggregat: Borrhammare MA 500\/2 ID monterad\. Rotator ID 800 följer med omonterad\.$/);
+    await as('authenticated', C2, `select public.cancel_my_request($1)`, [one]);
+    assert.equal((await live()).length, 0, 'everything is freed');
+    // a unit that is out: the request can not be approved; one that brings its own drill can
+    await db.query(`insert into public.calendar_events (machine_id, kind, starts_at, ends_at, created_by) values ($1, 'rental', now() + interval '200 days', now() + interval '210 days', $2)`, [rot, A]);
+    const two = await file(201, 'Borraggregat: Rotator ID 800 monterad.');
+    await assert.rejects(() => as('authenticated', MECH, `select public.set_booking_stage($1, 'godkand', $2, null)`, [two, rig]), /ID800-1 är redan upptagen/);
+    const own = await file(201, 'Borraggregat: använder egen rotator eller borrhammare.\n\nhar ni ID 800?');
+    await as('authenticated', MECH, `select public.set_booking_stage($1, 'godkand', $2, null)`, [own, rig]);
+    assert.deepEqual((await live()).map((e) => e.number), ['ID800-1', 'MRC30-1'], 'only the rig is added');
+    await as('authenticated', MECH, `select public.set_booking_stage($1, 'avbruten', null, null)`, [own]);
+  });
+
 
   await ok('your own details: a number with country code, opt-in for texts only with a number', async () => {
     await as('authenticated', C1, `select public.save_my_customer_info('Kalle', '+46701234567', 'Kund AB', true, true)`);

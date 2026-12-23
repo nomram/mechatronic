@@ -2002,10 +2002,14 @@ begin
   if h.category = 'utrustning' then raise exception 'Utrustning kan inte kopplas till annan utrustning.' using errcode = '22023'; end if;
   if e.model_code = 'ST5VC' and h.model_code <> 'ST5OV' then raise exception 'ST-5 VC vågcell passar bara på ST-5-maskiner.' using errcode = '22023'; end if;
   if e.model_code = 'DPV-H' and upper(h.manufacturer) <> 'HÄNY' then raise exception 'DPV-H dataloggern passar bara på Häny-maskiner.' using errcode = '22023'; end if;
+  if e.model_code in ('ID800', 'MA5002ID') and h.model_code <> 'MRC30' then raise exception 'Rotatorn och borrhammaren passar bara på MARINI MR C 30.' using errcode = '22023'; end if;
+  if e.model_code = 'FM-H' and h.model_code = 'ST5OV' then raise exception 'Flödesmätaren passar inte på ST-5.' using errcode = '22023'; end if;
   if e.model_code = 'FM-H' and upper(h.manufacturer) not in ('HÄNY', 'AHLM') then raise exception 'Flödesmätaren passar bara på Häny- och AHLM-maskiner.' using errcode = '22023'; end if;
   if e.host_id = h.id then return jsonb_build_object('ok', true, 'unchanged', true, 'equipment', e.number, 'host', h.number); end if;
   -- one of each kind per machine: the one that is there has to be taken off first, nothing is swapped by itself
-  select id, number into other from public.machines where host_id = h.id and model_code = e.model_code and id <> e.id and archived_at is null limit 1;
+  -- (the rotary head ID800 and the drifter MA5002ID share one place on the mast, so they count as the same kind)
+  select id, number into other from public.machines where host_id = h.id and id <> e.id and archived_at is null
+     and (model_code = e.model_code or (model_code in ('ID800', 'MA5002ID') and e.model_code in ('ID800', 'MA5002ID'))) limit 1;
   if other.id is not null then
     return jsonb_build_object('ok', false, 'conflict', 'host_has', 'equipment', e.number, 'host', h.number, 'unit_id', other.id, 'unit', other.number);
   end if;
@@ -2368,7 +2372,7 @@ begin
   if not found then raise exception 'Förfrågan finns inte.' using errcode = 'P0002'; end if;
   if r.status not in ('ny', 'godkand') then raise exception 'Den här bokningen går inte att avboka själv - ring oss.' using errcode = 'P0001'; end if;
   update public.booking_requests set status = 'avbruten', updated_at = now() where id = p_id;
-  if r.event_id is not null then update public.calendar_events set cancelled_at = now() where id = r.event_id and cancelled_at is null; end if;
+  if r.event_id is not null then update public.calendar_events set cancelled_at = now() where (id = r.event_id or group_id = r.event_id) and cancelled_at is null; end if;
   insert into public.customer_outbox (to_admins, subject, body, sms)
   values (true, 'Förfrågan avbruten av kunden', 'En kund har avbrutit sin förfrågan (' || p_id || '). Se Förfrågningar i appen.', 'Kund avbröt en förfrågan');
   perform public.audit_append('request.cancelled', 'booking_requests', p_id::text, '{}'::jsonb);
@@ -2481,6 +2485,7 @@ revoke all on function public.notice_for(uuid, text, text, text, text, text, boo
 create or replace function public.set_booking_stage(p_id uuid, p_stage text, p_machine uuid default null, p_note text default null) returns void
 language plpgsql security definer set search_path = public, pg_temp as $$
 declare r public.booking_requests; m public.machines; ev uuid; s timestamptz; e timestamptz; ok boolean; is_open boolean;
+        u record; unit uuid; code text; words text; line text; extra uuid[] := '{}';
 begin
   if not public.is_staff() then raise exception 'inte behörig' using errcode = '42501'; end if;
   select * into r from public.booking_requests where id = p_id for update;
@@ -2500,8 +2505,29 @@ begin
     if exists (select 1 from public.calendar_events c where c.machine_id = m.id and c.cancelled_at is null and c.kind in ('rental', 'service', 'reserved') and c.starts_at < e and c.ends_at > s) then
       raise exception 'Maskinen är redan upptagen under den tiden.' using errcode = 'P0001';
     end if;
+    -- the MR C 30: the rotary head / drifter named on the first line of the request (modules/drill-units.js) is reserved for the same days
+    line := split_part(r.details, E'\n', 1);
+    if m.model_code = 'MRC30' and line like 'Borraggregat: %' then
+      for code, words in select * from (values ('ID800', 'id 800'), ('MA5002ID', 'ma 500/2 id')) as v(c, w) loop
+        continue when position(words in lower(line)) = 0;
+        continue when not exists (select 1 from public.machines where model_code = code and archived_at is null);
+        select x.id into unit from public.machines x where x.model_code = code and x.archived_at is null
+           and not exists (select 1 from public.calendar_events c where c.machine_id = x.id and c.cancelled_at is null and c.kind in ('rental', 'service', 'reserved') and c.starts_at < e and c.ends_at > s)
+         order by x.seq limit 1;
+        if unit is null then
+          select number into u from public.machines where model_code = code and archived_at is null order by seq limit 1;
+          raise exception '% är redan upptagen under den tiden.', u.number using errcode = 'P0001';
+        end if;
+        extra := extra || unit;
+      end loop;
+    end if;
     insert into public.calendar_events (machine_id, kind, title, note, starts_at, ends_at, all_day, open_ended)
-    values (m.id, 'reserved', 'Bokning', 'Förfrågan ' || p_id, s, e, true, is_open) returning id into ev;
+    values (m.id, 'reserved', 'Bokning', 'Förfrågan ' || p_id || case when m.model_code = 'MRC30' and line like 'Borraggregat: %' then E'\n' || left(line, 200) else '' end, s, e, true, is_open) returning id into ev;
+    if cardinality(extra) > 0 then
+      update public.calendar_events set group_id = ev where id = ev;
+      insert into public.calendar_events (machine_id, kind, title, note, starts_at, ends_at, all_day, open_ended, group_id)
+      select x, 'reserved', 'Bokning', 'Förfrågan ' || p_id || ' (till ' || m.number || ')', s, e, true, is_open, ev from unnest(extra) as x;
+    end if;
     update public.booking_requests set machine_id = m.id, model_code = m.model_code, event_id = ev where id = p_id;
     perform public.notice_for(r.user_id, 'approved', 'Vi har godkänt din bokning', format('%s är bokad åt dig från %s. En mekaniker kontrollerar utrustningen innan den skickas ut. Du får en notis när den har skickats. Manualer finns nu på maskinens sida.', m.number, r.start_date), '#/m/' || m.number, 'approved:' || p_id);
   elsif p_stage = 'avvisad' then
@@ -2509,14 +2535,15 @@ begin
   elsif p_stage = 'skickad' then
     perform public.notice_for(r.user_id, 'sent', 'Din maskin är skickad', format('%s har lämnat verkstaden.', coalesce(m.number, 'Maskinen')), case when m.number is not null then '#/m/' || m.number else '' end, 'sent:' || p_id);
   elsif p_stage = 'uthyrd' then
-    if r.event_id is not null then update public.calendar_events set kind = 'rental', starts_at = least(starts_at, now() - interval '1 minute'), all_day = false where id = r.event_id and cancelled_at is null; end if;       -- the machine is out now, whatever day was booked
+    if r.event_id is not null then update public.calendar_events set kind = 'rental', starts_at = least(starts_at, now() - interval '1 minute'), all_day = false where (id = r.event_id or group_id = r.event_id) and cancelled_at is null; end if;       -- the machine is out now, whatever day was booked
   elsif p_stage = 'aterlamnad' then
-    if r.event_id is not null then update public.calendar_events set starts_at = least(starts_at, now() - interval '1 minute'), ends_at = now(), open_ended = false, all_day = false where id = r.event_id and cancelled_at is null; end if;
+    if r.event_id is not null then update public.calendar_events set starts_at = least(starts_at, now() - interval '1 minute'), ends_at = now(), open_ended = false, all_day = false where (id = r.event_id or group_id = r.event_id) and cancelled_at is null; end if;
   elsif p_stage = 'avslutad' then
     if r.machine_id is not null then update public.machines set released_at = now() where id = r.machine_id; end if;
+    update public.machines set released_at = now() where id in (select machine_id from public.calendar_events where group_id = r.event_id and cancelled_at is null);
     perform public.notice_for(r.user_id, 'closed', 'Tack för hyran', 'Maskinen har kontrollerats. Din tillgång till manualer och position har avslutats.', '', 'closed:' || p_id, false);
   elsif p_stage = 'avbruten' then
-    if r.event_id is not null then update public.calendar_events set cancelled_at = now() where id = r.event_id and cancelled_at is null; end if;
+    if r.event_id is not null then update public.calendar_events set cancelled_at = now() where (id = r.event_id or group_id = r.event_id) and cancelled_at is null; end if;
   end if;
   update public.booking_requests set status = p_stage, staff_note = left(coalesce(nullif(trim(p_note), ''), staff_note), 1000), updated_at = now() where id = p_id;
   perform public.audit_append('request.stage', 'booking_requests', p_id::text, jsonb_build_object('from', r.status, 'to', p_stage));

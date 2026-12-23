@@ -6,7 +6,7 @@ test('the changelog is the same for every role: no word about who gets what, adm
   assert.ok(CHANGELOG.length >= 1); assert.equal(APP_VERSION, CHANGELOG[0].id);
   const ids = CHANGELOG.map((e) => e.id); assert.equal(new Set(ids).size, ids.length); assert.deepEqual([...ids].sort().reverse(), ids, 'newest first');
   for (const e of CHANGELOG) {
-    assert.match(e.id, /^\d{4}-\d{2}-\d{2}$/); assert.ok(e.title && e.items.length);
+    assert.match(e.id, /^\d{4}-\d{2}-\d{2}(-\d)?$/); assert.ok(e.title && e.items.length);
     for (const line of [e.title, ...e.items]) {
       assert.doesNotMatch(line, /mekaniker|kunder?\b|endast|bara administrat|bara för/i, line);
       if (/admin/i.test(line)) assert.equal(line, 'Förbättringar i administrationen.', 'administrator things are one general line');

@@ -1690,3 +1690,12 @@ body:has(.mk-bar) .look-pill, body:has(.mk-bar) .fab { display: none; }         
 @media (max-width: 860px) { .mk-bar { bottom: calc(76px + env(safe-area-inset-bottom)); } }
 @media (prefers-reduced-motion: reduce) { .mk-under, .mk-menu, .mk-badge, .mk-art > .mk-pic { transition: none; } }
 .look-sw.list[data-k="kort"] { grid-template-columns: 1fr 1fr 1fr; grid-template-rows: 1fr; } .look-sw.list[data-k="kort"] i { border-top: 3px solid var(--primary); }
+
+/* rotary head or drifter for the MR C 30 (js/drill-fields.js) */
+.drill { gap: 8px; }
+.drill-now { margin: 0; }
+.drill-row { gap: 10px; }
+.drill-row > span:last-child { display: block; min-width: 0; }
+.drill-row b, .drill-row .muted { display: block; }
+.drill-pic { flex: none; border-radius: 10px; background: #fff; object-fit: contain; }
+.drill-mount { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius); }

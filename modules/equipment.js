@@ -2,16 +2,21 @@
 // supabase/schema.sql); this is the same rule for the demo backend and the helpers the screens use. No DOM.
 //
 // A machine row carries `host_id`: for a piece of equipment, the machine it is on (null = free). A machine can have several pieces of
-// equipment, but never two of the same model: the one that is there has to be taken off first (nothing is swapped by itself). A piece of equipment is on one machine at a time.
+// equipment, but never two of the same kind: the one that is there has to be taken off first (nothing is swapped by itself). A piece of equipment is on one machine at a time.
 
-// What fits what (the same rule is in connect_equipment): the data logger goes on Häny machines only (not on the ST-5), the flow meter on Häny and
-// AHLM machines, the ST-5 VC weigh cell on the ST-5 OV only. Nothing of these goes on a Marini rig or the TEI drill: those take no connected equipment.
-const RULES = { 'DPV-H': { makers: ['HÄNY'] }, 'FM-H': { makers: ['HÄNY', 'AHLM'] }, ST5VC: { models: ['ST5OV'] } };
-const WHY = { 'DPV-H': 'DPV-H dataloggern passar bara på Häny-maskiner.', 'FM-H': 'Flödesmätaren passar bara på Häny- och AHLM-maskiner.', ST5VC: 'ST-5 VC vågcell passar bara på ST-5-maskiner.' };
+// What fits what (the same rule is in connect_equipment): the data logger goes on Häny machines only, the flow meter on Häny and AHLM machines but
+// not on the ST-5, the ST-5 VC weigh cell on the ST-5 OV only, the ID 800 rotary head and the MA 500/2 ID drifter on the MARINI MR C 30 only.
+const RULES = { 'DPV-H': { makers: ['HÄNY'] }, 'FM-H': { makers: ['HÄNY', 'AHLM'], not: ['ST5OV'] }, ST5VC: { models: ['ST5OV'] }, ID800: { models: ['MRC30'] }, MA5002ID: { models: ['MRC30'] } };
+// the rotary head and the drifter sit in the same place on the mast: only one of them can be mounted at a time
+const SLOT = { ID800: 'drill', MA5002ID: 'drill' };
+/** two pieces of equipment with the same slot can not be on one machine together */
+export const slot = (code) => SLOT[code] || code;
+const WHY = { 'DPV-H': 'DPV-H dataloggern passar bara på Häny-maskiner.', 'FM-H': 'Flödesmätaren passar bara på Häny- och AHLM-maskiner, inte på ST-5.', ST5VC: 'ST-5 VC vågcell passar bara på ST-5-maskiner.', ID800: 'Rotatorn ID 800 passar bara på MARINI MR C 30.', MA5002ID: 'Borrhammaren MA 500/2 ID passar bara på MARINI MR C 30.' };
 /** does this piece of equipment fit that machine? (equipment without a rule fits anywhere) */
 export const fits = (equipment, host) => {
   const rule = RULES[equipment && equipment.model_code]; if (!rule) return true;
   if (rule.models) return rule.models.includes(host && host.model_code);
+  if (rule.not && rule.not.includes(host && host.model_code)) return false;
   return rule.makers.includes(String((host && (host.model_manufacturer || (host.model && host.model.manufacturer))) || '').toUpperCase());
 };
 /** why it does not fit (a sentence) */
@@ -90,7 +95,7 @@ export function planConnect(machines, equipmentId, hostId, replace = false) {
   if (!fits(e, h)) return { ok: false, conflict: 'invalid', message: whyNot(e) };
   if (e.host_id === h.id) return { ok: true, unchanged: true, set: [], equipment: e.number, host: h.number };
   // one of each kind per machine: asked first, so nobody is asked to move something that cannot go there anyway
-  const twin = equipmentOn(machines, h.id).find((x) => x.model_code === e.model_code && x.id !== e.id);
+  const twin = equipmentOn(machines, h.id).find((x) => slot(x.model_code) === slot(e.model_code) && x.id !== e.id);
   if (twin) return { ok: false, conflict: 'host_has', equipment: e.number, host: h.number, unit_id: twin.id, unit: twin.number };
   const cur = hostOf(machines, e);
   if (cur && !replace) return { ok: false, conflict: 'elsewhere', equipment: e.number, host_id: cur.id, host: cur.number, new_host: h.number };

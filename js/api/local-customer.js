@@ -1,5 +1,6 @@
 // The customer side of the DEMO backend (användare / partner): the same rules as the database functions in supabase/schema.sql (customers section),
 // kept apart from local.js so that file does not grow without end. The real backend never uses this file.
+import { DRILL_HOST, DRILL_PREFIX, unitsInRequest } from '../../modules/drill-units.js';
 import { customerState, customerPeriods, addWorkingDays, DEFAULT_BUFFER_DAYS, NEXT_STAGES, ACCESS_STAGES, PHONE_RE } from '../../modules/customer-state.js';
 
 const OPEN = ['ny', 'godkand', 'kontroll_klar', 'skickad', 'uthyrd', 'aterlamnad', 'pa_kontroll'];
@@ -141,7 +142,7 @@ export function createCustomerApi({ db, me, save, audit, uid, ApiError, eventsOf
       if (!r) throw new ApiError('notfound', 'Förfrågan finns inte.');
       if (!['ny', 'godkand'].includes(r.status)) throw new ApiError('forbidden', 'Den här bokningen går inte att avboka själv - ring oss.');
       r.status = 'avbruten'; r.updated_at = new Date().toISOString();
-      if (r.event_id) { const ev = D().events.find((e) => e.id === r.event_id); if (ev) ev.cancelled_at = new Date().toISOString(); }
+      if (r.event_id) for (const ev of D().events.filter((e) => (e.id === r.event_id || e.group_id === r.event_id) && !e.cancelled_at)) ev.cancelled_at = new Date().toISOString();
       await audit('request.cancelled', 'booking_requests', id, {}); save();
     },
     async notices() {
@@ -199,19 +200,30 @@ export function createCustomerApi({ db, me, save, audit, uid, ApiError, eventsOf
       const ok = (NEXT_STAGES[r.status] || []).includes(stage);
       if (!ok) throw new ApiError('forbidden', `Det går inte att gå från ${r.status} till ${stage}.`);
       const m = d.machines.find((x) => x.id === (machineId || r.machine_id) && !x.archived_at);
+      // the booking itself and the drill units reserved with it
+      const booked = () => d.events.filter((e) => r.event_id && (e.id === r.event_id || e.group_id === r.event_id) && !e.cancelled_at);
       if (stage === 'godkand') {
         if (!m) throw new ApiError('invalid', 'Välj vilken maskin bokningen gäller.');
         const open = r.rent_type === 'tillsvidare'; const s = Date.parse(r.start_date); const e = open ? s + 799 * DAY : Date.parse(r.end_date) + DAY;
         if (d.events.some((c) => c.machine_id === m.id && !c.cancelled_at && ['rental', 'service', 'reserved'].includes(c.kind) && Date.parse(c.starts_at) < e && Date.parse(c.ends_at) > s)) throw new ApiError('conflict', 'Maskinen är redan upptagen under den tiden.');
-        const ev = { id: uid(), machine_id: m.id, kind: 'reserved', title: 'Bokning', note: `Förfrågan ${r.id}`, starts_at: new Date(s).toISOString(), ends_at: new Date(e).toISOString(), all_day: true, open_ended: open, created_by: me().id, created_at: new Date().toISOString(), cancelled_at: null };
+        const ev = { id: uid(), machine_id: m.id, kind: 'reserved', title: 'Bokning', note: `Förfrågan ${r.id}` + (m.model_code === DRILL_HOST && String(r.details || '').startsWith(DRILL_PREFIX) ? '\n' + String(r.details).split('\n')[0].slice(0, 200) : ''), starts_at: new Date(s).toISOString(), ends_at: new Date(e).toISOString(), all_day: true, open_ended: open, created_by: me().id, created_at: new Date().toISOString(), cancelled_at: null };
+        const extra = [];
+        if (m.model_code === DRILL_HOST) for (const code of unitsInRequest(r.details)) {
+          const units = d.machines.filter((x) => x.model_code === code && !x.archived_at);
+          if (!units.length) continue;
+          const free = units.find((u) => !d.events.some((c) => c.machine_id === u.id && !c.cancelled_at && Date.parse(c.starts_at) < e && Date.parse(c.ends_at) > s));
+          if (!free) throw new ApiError('conflict', `${units[0].number} är redan upptagen under den tiden.`);
+          extra.push(free);
+        }
         d.events.push(ev); r.event_id = ev.id; r.machine_id = m.id; r.model_code = m.model_code;
+        if (extra.length) { ev.group_id = ev.id; for (const u of extra) d.events.push({ ...ev, id: uid(), machine_id: u.id, note: `Förfrågan ${r.id} (till ${m.number})` }); }
         notice(r.user_id, 'approved', 'Vi har godkänt din bokning', `${m.number} är bokad åt dig från ${r.start_date}. En mekaniker kontrollerar utrustningen innan den skickas ut. Du får en notis när den har skickats. Manualer finns nu på maskinens sida.`, `#/m/${m.number}`, `approved:${r.id}`);
       } else if (stage === 'avvisad') notice(r.user_id, 'declined', 'Vi kan tyvärr inte erbjuda den här bokningen', 'Kontakta oss gärna så hittar vi en annan lösning.', '', `declined:${r.id}`);
       else if (stage === 'skickad') notice(r.user_id, 'sent', 'Din maskin är skickad', `${m ? m.number : 'Maskinen'} har lämnat verkstaden.`, m ? `#/m/${m.number}` : '', `sent:${r.id}`);
-      else if (stage === 'uthyrd') { const ev = d.events.find((e) => e.id === r.event_id && !e.cancelled_at); if (ev) { ev.kind = 'rental'; ev.starts_at = new Date(Math.min(Date.parse(ev.starts_at), Date.now() - 60000)).toISOString(); ev.all_day = false; } }
-      else if (stage === 'aterlamnad') { const ev = d.events.find((e) => e.id === r.event_id && !e.cancelled_at); if (ev) { ev.starts_at = new Date(Math.min(Date.parse(ev.starts_at), Date.now() - 60000)).toISOString(); ev.ends_at = new Date().toISOString(); ev.open_ended = false; ev.all_day = false; } }
-      else if (stage === 'avslutad') { if (m) m.released_at = new Date().toISOString(); notice(r.user_id, 'closed', 'Tack för hyran', 'Maskinen har kontrollerats. Din tillgång till manualer och position har avslutats.', '', `closed:${r.id}`, false); }
-      else if (stage === 'avbruten') { const ev = d.events.find((e) => e.id === r.event_id); if (ev) ev.cancelled_at = new Date().toISOString(); }
+      else if (stage === 'uthyrd') { for (const ev of booked()) { ev.kind = 'rental'; ev.starts_at = new Date(Math.min(Date.parse(ev.starts_at), Date.now() - 60000)).toISOString(); ev.all_day = false; } }
+      else if (stage === 'aterlamnad') { for (const ev of booked()) { ev.starts_at = new Date(Math.min(Date.parse(ev.starts_at), Date.now() - 60000)).toISOString(); ev.ends_at = new Date().toISOString(); ev.open_ended = false; ev.all_day = false; } }
+      else if (stage === 'avslutad') { if (m) m.released_at = new Date().toISOString(); for (const ev of booked()) { const u = d.machines.find((x) => x.id === ev.machine_id); if (u) u.released_at = new Date().toISOString(); } notice(r.user_id, 'closed', 'Tack för hyran', 'Maskinen har kontrollerats. Din tillgång till manualer och position har avslutats.', '', `closed:${r.id}`, false); }
+      else if (stage === 'avbruten') { for (const ev of booked()) ev.cancelled_at = new Date().toISOString(); }
       r.status = stage; r.updated_at = new Date().toISOString(); if (String(note || '').trim()) r.staff_note = String(note).trim().slice(0, 1000);
       await audit('request.stage', 'booking_requests', id, { to: stage }); tick(); save();
     },

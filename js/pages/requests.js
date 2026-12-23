@@ -53,7 +53,7 @@ export async function render(ctx) {
       delegate(root, {
         stage: async (el) => {
           const r = rows.find((x) => x.id === el.dataset.id); const stage = el.dataset.stage;
-          const machine = stage === 'godkand' ? el.closest('[data-id]').querySelector('[data-machine]').value : null;
+          const machine = stage === 'godkand' ? el.closest('.card').querySelector('[data-machine]').value : null;
           const text = {
             godkand: 'Maskinen reserveras åt kunden och kunden får besked om att bokningen är godkänd. Kunden får då också se manualerna.',
             skickad: 'Kunden får besked om att maskinen är skickad.', avvisad: 'Kunden får besked om att vi inte kan erbjuda bokningen.', avbruten: 'Bokningen avbryts och kalenderposten tas bort.',

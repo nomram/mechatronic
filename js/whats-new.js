@@ -9,7 +9,7 @@ const seen = () => { try { return localStorage.getItem(KEY) || ''; } catch { ret
 const mark = () => { try { localStorage.setItem(KEY, APP_VERSION); } catch { /* private mode: it may show again */ } };
 export const hasNews = () => seen() !== APP_VERSION;
 
-const dayText = (id) => { const d = new Date(`${id}T12:00:00`); return Number.isNaN(d.getTime()) ? id : d.toLocaleDateString('sv-SE', { day: 'numeric', month: 'long', year: 'numeric' }); };
+const dayText = (id) => { const d = new Date(`${id.slice(0, 10)}T12:00:00`); return Number.isNaN(d.getTime()) ? id : d.toLocaleDateString('sv-SE', { day: 'numeric', month: 'long', year: 'numeric' }); };
 
 /** the dialog; `all` = the whole list (from the menu), else only what this person has not seen */
 export async function openWhatsNew({ all = false } = {}) {

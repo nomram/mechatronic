@@ -1,7 +1,12 @@
 // What is new, newest first. Written for everybody who uses the app: the same text for every role (a mechanic is not told about
 // what only an administrator gets - administrator improvements are one general line). Plain Swedish, short, no technical words.
-// To release: put a new entry FIRST with a new `id` (the date) - people who have not seen that id get the notice once.
+// To release: put a new entry FIRST with a new `id` (the date, with -2, -3 for another release the same day) - people who have not seen that id get the notice once.
 export const CHANGELOG = [
+  { id: '2026-12-23-2', title: 'Rotator och borrhammare till MR C 30', items: [
+    'Två nya tillbehör till MARINI MR C 30: rotator ID 800 och borrhammare MA 500/2 ID.',
+    'När man hyr MR C 30 väljer man rotator, borrhammare, båda eller egen. Tar man båda sitter en monterad och den andra följer med.',
+    'Flödesmätaren går inte längre att koppla till ST-5.',
+  ] },
   { id: '2026-12-23', title: 'Maskinerna visas nu som kort', items: [
     'Första sidan visar maskinerna som kort. Vill du ha rutorna igen väljer du Rutor under Utseende, Maskinlistan.',
     'Tillbehören ligger bakom maskinens kort och syns som runda märken på bilden. Tryck på ett märke så dras det kortet ur leken.',

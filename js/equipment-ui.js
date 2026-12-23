@@ -3,6 +3,7 @@
 //   - on a piece of equipment: "Koppla till maskin" -> pick a machine
 // A piece of equipment is on one machine at a time. When the one you pick is already on another machine you are told which (with a link)
 // and asked whether to break that pair and make the new one. A machine takes one of each kind: if it already has one, you are told so. All the rules are in the database (connect_equipment) and modules/equipment.js.
+import { DRILL_UNITS } from '../modules/drill-units.js';
 import { html, modelPic } from './util.js';
 import { icon, openDialog, toast } from './ui.js';
 import { gearList, hostOf, fits } from '../modules/equipment.js';
@@ -31,8 +32,8 @@ export async function openConnectDialog({ api, machines, machine }) {
     // the machine already has one of that kind: say so (nothing is swapped)
     if (r.conflict === 'host_has') {
       await openDialog({
-        body: html`<div class="stack"><h2>Det sitter redan en sådan där</h2>
-          <p><a href="#/m/${encodeURIComponent(r.unit)}" target="_blank" rel="noopener">${r.unit}</a> är redan kopplad till <b>${r.host}</b>. En maskin kan bara ha en av varje sort.</p>
+        body: html`<div class="stack"><h2>Det sitter redan ${DRILL_UNITS.some((d) => d.model === equipment.model_code) ? 'en rotator eller borrhammare' : 'en sådan'} där</h2>
+          <p><a href="#/m/${encodeURIComponent(r.unit)}" target="_blank" rel="noopener">${r.unit}</a> är redan kopplad till <b>${r.host}</b>. ${DRILL_UNITS.some((d) => d.model === equipment.model_code) ? 'Bara en kan sitta monterad åt gången.' : 'En maskin kan bara ha en av varje sort.'}</p>
           <p>Koppla loss ${r.unit} först om du vill sätta dit ${r.equipment}.</p>
           <div class="row" style="justify-content:flex-end"><button class="btn primary" data-act="no">Okej</button></div></div>`,
         on: { no: (el, e, c) => c.close() },

@@ -1,6 +1,6 @@
 // The card view's "not sent yet" changes: connections are only planned here until somebody confirms them. No DOM, no backend.
 // A draft is { [equipmentId]: { base: hostId | null, host: hostId | null } } - where it sat when the change was made, and where it should go.
-import { planConnect, hostOf } from './equipment.js';
+import { planConnect, hostOf, slot } from './equipment.js';
 
 const unit = (machines, id) => (machines || []).find((m) => m.id === id) || null;
 /** where a piece of equipment sits today (null when it is free, or its machine is archived) */
@@ -27,7 +27,7 @@ export function unstage(machines, draft, gearId) {
   if (entry.base && g) {
     for (const [id, d] of Object.entries(next)) {
       const other = unit(machines, id);
-      if (next[id] && d.host === entry.base && other && other.model_code === g.model_code) next = unstage(machines, next, id);
+      if (next[id] && d.host === entry.base && other && slot(other.model_code) === slot(g.model_code)) next = unstage(machines, next, id);
     }
   }
   return next;
@@ -50,7 +50,7 @@ export function describe(machines, draft) {
  */
 export function applyOrder(machines, draft) {
   const at = new Map((machines || []).map((m) => [m.id, savedHost(machines, m.id)]));
-  const kind = (id) => (unit(machines, id) || {}).model_code;
+  const kind = (id) => slot((unit(machines, id) || {}).model_code);
   const taken = (hostId, gearId) => [...at].some(([id, host]) => id !== gearId && host === hostId && kind(id) === kind(gearId));
   const ops = []; let todo = [];
   for (const [id, d] of Object.entries(draft)) {

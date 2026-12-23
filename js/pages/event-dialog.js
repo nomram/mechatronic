@@ -9,6 +9,8 @@ import { weekEnd, weekStart } from '../../modules/range-pick.js';
 import { describeHistory, changeLines } from '../../modules/event-history.js';
 import { describeRange, rentalDays, freeDayList } from '../../modules/range-pick.js';
 import { optionsOf, takenBy, freeUnit, bookingPlan, groupMates } from '../../modules/booking-extras.js';
+import { DRILL_HOST, DRILL_UNITS, DRILL_PREFIX, drillChoice } from '../../modules/drill-units.js';
+import { drillFields, wireDrill } from '../drill-fields.js';
 
 const KINDS = [['rental', 'Uthyrning'], ['service', 'Service / besiktning'], ['reserved', 'Reserverad']];
 const KIND_ICON = { rental: 'key', service: 'wrench', reserved: 'bookmark' };
@@ -38,7 +40,11 @@ export async function openEventDialog({ api, machines, event = null, machineId =
   let machineEvents = [];
   let saved = false;
   // what is booked together with this machine: the model's choices ("Med vågcell"), pieces of equipment it can be booked with (DPV-H ...), and anything else you add
-  const pick = { choice: {}, items: new Set(), extras: [] };
+  const pick = { choice: {}, items: new Set(), extras: [], drill: null };
+  // a new rental or reservation of the MR C 30 asks which rotary head or drifter goes with it
+  const isDrill = (code) => DRILL_UNITS.some((d) => d.model === code);
+  const asksDrill = (m) => !event && !!m && m.model_code === DRILL_HOST && v.kind !== 'service' && machines.some((x) => isDrill(x.model_code) && !x.archived_at);
+  const mountedOn = (m) => (machines.find((x) => x.host_id === m.id && isDrill(x.model_code) && !x.archived_at) || {}).model_code || '';
   if (!event) for (const c of withItems) pick.items.add(String(c).toUpperCase());          // started from a piece of equipment: it is ticked from the start
   const machineOf = (id) => machines.find((m) => m.id === id) || null;
 
@@ -71,7 +77,7 @@ export async function openEventDialog({ api, machines, event = null, machineId =
       ${event ? html`<div class="art-sec apart"><h3>Ändringshistorik</h3><div id="hist" class="stack" style="gap:10px"><div class="muted">Läser…</div></div><div class="muted small">Varje ändring sparas med namn och tid och går inte att ta bort.</div></div>` : ''}`,
     on: {
       mode: (el, e, c) => { mode = el.dataset.m; c.dlg.querySelectorAll('[data-act="mode"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.m === mode))); c.dlg.__setMode(mode); },
-      kind: (el, e, c) => { v.kind = el.dataset.k; c.dlg.querySelectorAll('[data-act="kind"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === v.kind))); },
+      kind: (el, e, c) => { v.kind = el.dataset.k; c.dlg.querySelectorAll('[data-act="kind"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === v.kind))); c.dlg.__renderOpts(); },
       calc: (el, e, c) => { const box = c.dlg.querySelector('#calc'); const open = box.classList.toggle('hidden') === false; el.setAttribute('aria-expanded', String(open)); },
       holi: (el, e, c) => { try { localStorage.setItem('mp_count_holidays', countHolidaysPref() ? '0' : '1'); } catch { /* not remembered */ } c.dlg.__days(); },
       addextra: (el, e, c) => { const main = (c.dlg.querySelector('#ef').elements.machine_id.value) || machineId; const used = new Set([main, ...pick.extras]);
@@ -103,7 +109,7 @@ export async function openEventDialog({ api, machines, event = null, machineId =
       const ISO = /^\d{4}-\d{2}-\d{2}$/;
       const fromInputs = () => { const s = f.elements.startDate.value; const e2 = f.elements.endDate.value; if (ISO.test(s) && ISO.test(e2) && e2 >= s) picker.setRange(s, e2); };
       f.elements.startDate.addEventListener('change', fromInputs); f.elements.endDate.addEventListener('change', fromInputs);
-      f.elements.machine_id.addEventListener('change', () => { pick.choice = {}; pick.items = new Set(); renderOpts(); renderExtras(); picker.refresh(); });
+      f.elements.machine_id.addEventListener('change', () => { pick.choice = {}; pick.items = new Set(); pick.drill = null; renderOpts(); renderExtras(); picker.refresh(); });
       const rangeNow = () => { try { return buildEventRange({ startDate: f.elements.startDate.value, startTime: f.elements.startTime.value, endDate: f.elements.endDate.value, endTime: f.elements.endTime.value, allDay: f.elements.allDay.checked }); } catch { return null; } };
       const stateOf = (m) => { const r = rangeNow(); if (!r) return ''; const t = takenBy(machineEvents, m.id, r.starts_at, r.ends_at, event ? [event.id] : []); return t.length ? 'bokad' : 'ledig'; };
       // choices and equipment that belong to the chosen machine's model
@@ -117,8 +123,10 @@ export async function openEventDialog({ api, machines, event = null, machineId =
           const exists = machines.some((x) => x.model_code === it.model);
           return html`<label class="check"><input type="checkbox" data-item="${it.model}" ${pick.items.has(it.model) ? 'checked' : ''} ${exists ? '' : 'disabled'}> Med ${it.label} <span class="muted small">${!exists ? '(finns inte inlagd)' : unit ? `(${unit.number} är ledig)` : '(ingen ledig de dagarna)'}</span></label>`;
         };
-        box.innerHTML = html`${o.choices.map((c, i) => html`<label class="field"><span>${c.label}</span><select data-choice="${c.label}">${c.choices.map((x) => html`<option value="${x}" ${pick.choice[c.label] === x ? 'selected' : ''}>${x}</option>`)}</select></label>`)}${!event && o.items.length ? html`<div class="stack" style="gap:6px">${o.items.map(itemRow)}</div>` : ''}`;
-        box.classList.toggle('hidden', !o.choices.length && (event || !o.items.length));
+        const rig = asksDrill(m); const items = o.items.filter((it) => !(rig && isDrill(it.model)));
+        if (rig && !pick.drill) { const on = mountedOn(m); const want = DRILL_UNITS.map((d) => d.model).filter((c) => pick.items.has(c)); const chosen = want.length ? want : on ? [on] : []; pick.drill = { chosen, mount: chosen.includes(on) ? on : '', own: false }; }
+        box.innerHTML = html`${rig ? drillFields(pick.drill, mountedOn(m)) : ''}${o.choices.map((c, i) => html`<label class="field"><span>${c.label}</span><select data-choice="${c.label}">${c.choices.map((x) => html`<option value="${x}" ${pick.choice[c.label] === x ? 'selected' : ''}>${x}</option>`)}</select></label>`)}${!event && items.length ? html`<div class="stack" style="gap:6px">${items.map(itemRow)}</div>` : ''}`;
+        box.classList.toggle('hidden', !rig && !o.choices.length && (event || !items.length));
       };
       dlg.querySelector('#mopts').addEventListener('change', (e) => {
         const t = e.target; if (t.dataset.choice) pick.choice[t.dataset.choice] = t.value; if (t.dataset.item) { if (t.checked) pick.items.add(t.dataset.item); else pick.items.delete(t.dataset.item); }
@@ -142,7 +150,8 @@ export async function openEventDialog({ api, machines, event = null, machineId =
           <label class="check"><input type="checkbox" name="syncgrp" checked> Ändra datum och typ även för de andra i samma bokning</label>
           ${event.cancelled_at ? '' : html`<div><button type="button" class="btn danger" data-act="cancelall">${icon('trash', 18)} Ta bort hela bokningen (${mates.length + 1})</button></div>`}`;
       };
-      renderOpts(); renderExtras();
+      renderOpts(); renderExtras(); dlg.__renderOpts = renderOpts;
+      wireDrill(dlg.querySelector('#mopts'), () => pick.drill);
       // switching to weeks: whole weeks, Monday to Sunday, always whole days - Saturday and Sunday come with them
       dlg.__setMode = (m) => { picker.setMode(m); sync(); };
       // the machine's other bookings (shown in the picker so you can see what is taken); a failure here only means no markings
@@ -241,10 +250,19 @@ export async function openEventDialog({ api, machines, event = null, machineId =
       const choices = Object.values(pick.choice);
       // everything this save books: the machine, the pieces of equipment ticked under it and the extra machines
       let plan = [{ machine: main, options: [], role: 'main' }];
+      let drillLine = '';                                  // written first in the rig's note: which unit the mechanic mounts
       if (!event) {
         const o = optionsOf({ options: main.model_options });
         const itemUnits = []; const itemLabels = [];
-        for (const it of o.items.filter((x) => pick.items.has(x.model))) {
+        let wanted = o.items.filter((x) => pick.items.has(x.model));
+        if (asksDrill(main)) {
+          const d = drillChoice(pick.drill || {});
+          if (!d.ok) throw new Error(d.error);
+          wanted = [...wanted.filter((x) => !isDrill(x.model)), ...DRILL_UNITS.filter((u) => d.units.includes(u.model))];
+          drillLine = DRILL_PREFIX + d.text;
+          if (d.own) itemLabels.push('Egen borrutrustning'); else itemLabels.push('Monterad: ' + DRILL_UNITS.find((u) => u.model === d.mounted).label);
+        }
+        for (const it of wanted) {
           const unit = freeUnit(machines, machineEvents, it.model, r.starts_at, r.ends_at, [main.id, ...pick.extras]) || machines.find((x) => x.model_code === it.model && !x.archived_at);
           if (!unit) throw new Error(`Det finns ingen ${it.label} inlagd.`);
           itemUnits.push(unit); itemLabels.push('Med ' + it.label);
@@ -279,7 +297,7 @@ export async function openEventDialog({ api, machines, event = null, machineId =
         const group = plan.length > 1 ? (crypto.randomUUID ? crypto.randomUUID() : null) : null;
         const made = [];
         try {
-          for (const p of plan) made.push(await api.events.create({ machine_id: p.machine.id, kind: v.kind, title: el.title.value, note: el.note.value, ...r, group_id: group, options: p.options }));
+          for (const p of plan) made.push(await api.events.create({ machine_id: p.machine.id, kind: v.kind, title: el.title.value, note: p.role === 'main' && drillLine ? [drillLine, el.note.value].filter(Boolean).join('\n') : el.note.value, ...r, group_id: group, options: p.options }));
         } catch (err) {                                   // all or nothing: what was already made is taken back
           for (const x of made) { try { await api.events.cancel(x.id); } catch { /* the log keeps it either way */ } }
           throw err;

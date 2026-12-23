@@ -11,6 +11,8 @@ import { icon, openDialog, confirmDialog, toast } from '../ui.js';
 import { TERMS, STAGES, STAGE_LABEL, STAGE_TEXT, ACCESS_STAGES, RENT_TYPES } from '../../modules/customer-state.js';
 import { monthGrid, monthName, eventOnDay, todayStockholm, prettyDate } from '../../modules/calendar-range.js';
 import { addDays, dayInfo } from '../../modules/holidays-se.js';
+import { DRILL_HOST, DRILL_PREFIX, drillChoice } from '../../modules/drill-units.js';
+import { drillFields, wireDrill } from '../drill-fields.js';
 
 const WHY = { bokad: 'Bokad', transport: 'Transport', kontroll: 'Kontroll', service: 'Service' };
 const ORDER = { ledig: 0, reserverad: 1, uthyrd: 2 };
@@ -118,6 +120,10 @@ async function machine(ctx) {
 // the form for a quote or a booking
 async function openRequest(ctx, m, kind, info, periods) {
   const { api, user } = ctx; const today = todayStockholm(); const needPhone = !info.phone;
+  // the MR C 30: which rotary head or drifter (what is on it today is ticked from the start)
+  const rig = m.model_code === DRILL_HOST; const on = rig ? ((m.equipped || []).find((e) => e.model_code === 'ID800' || e.model_code === 'MA5002ID') || {}).model_code || '' : '';
+  const drill = { chosen: on ? [on] : [], mount: on, own: false };
+  const n = (i) => (rig && i > 1 ? i + 1 : i);
   await openDialog({
     body: html`<h2>${kind === 'book' ? 'Boka' : 'Begär offert'}: ${m.number}</h2>
       <p class="muted">${kind === 'book' ? 'Din bokning är preliminär tills vi har godkänt den.' : 'Vi återkommer med pris och villkor.'} ${m.state.state === 'ledig' ? '' : 'Maskinen är inte ledig just nu - välj gärna ett datum när den är det.'}</p>
@@ -126,10 +132,11 @@ async function openRequest(ctx, m, kind, info, periods) {
         <div class="row wrap" style="gap:12px"><label class="field grow"><span>Typ av hyra</span><select name="rent_type">${Object.entries(RENT_TYPES).map(([k, l]) => html`<option value="${k}">${l}</option>`)}</select></label>
           <label class="field grow"><span>Från och med</span><input type="date" name="start_date" value="${today}" min="${today}" required></label>
           <label class="field grow" id="endf"><span>Till och med</span><input type="date" name="end_date" value="${addDays(today, 6)}" min="${today}"></label></div>
-        <h3 class="form-h">2. Var och till vad?</h3>
+        ${rig ? html`<h3 class="form-h">2. Rotator eller borrhammare</h3><div id="drillbox">${drillFields(drill, on)}</div>` : ''}
+        <h3 class="form-h">${n(2)}. Var och till vad?</h3>
         <label class="field"><span>Plats (adress eller ort där maskinen ska användas)</span><input type="text" name="location" maxlength="200" autocomplete="street-address"></label>
-        <label class="field"><span>Meddelande (vad ska maskinen användas till?)</span><textarea name="details" rows="3" maxlength="2000"></textarea></label>
-        <h3 class="form-h">3. Dina uppgifter</h3>
+        <label class="field"><span>Meddelande (vad ska maskinen användas till?)</span><textarea name="details" rows="3" maxlength="${rig ? 1800 : 2000}"></textarea></label>
+        <h3 class="form-h">${n(3)}. Dina uppgifter</h3>
         <div class="row wrap" style="gap:12px"><label class="field grow"><span>Namn</span><input type="text" name="name" maxlength="80" value="${info.name || ''}" autocomplete="name" required></label>
           <label class="field grow"><span>Företag (valfritt)</span><input type="text" name="company" maxlength="80" value="${info.company || ''}" autocomplete="organization"></label></div>
         <div class="row wrap" style="gap:12px"><label class="field grow"><span>E-post</span><input type="email" name="email" maxlength="254" value="${user.email || ''}" autocomplete="email" required></label>
@@ -142,10 +149,17 @@ async function openRequest(ctx, m, kind, info, periods) {
       const sel = dlg.querySelector('[name="rent_type"]'); const end = dlg.querySelector('#endf'); const start = dlg.querySelector('[name="start_date"]'); const endIn = dlg.querySelector('[name="end_date"]');
       const sync = () => { const open = sel.value === 'tillsvidare'; end.classList.toggle('hidden', open); endIn.required = !open; if (!open && sel.value === 'dag') endIn.value = start.value; else if (!open && sel.value === 'vecka') endIn.value = addDays(start.value, 6); };
       sel.addEventListener('change', sync); start.addEventListener('change', () => { endIn.min = start.value; sync(); }); sync();
+      if (rig) wireDrill(dlg.querySelector('#drillbox'), drill);
     },
     onSubmit: async (form, c) => {
       const f = { ...formField(form), preferred: form.elements.preferred.value };           // formField would give the last radio button, not the chosen one
       if (f.preferred === 'phone' && !String(f.phone).trim()) { toast('Ange ett mobilnummer om vi ska ringa dig.', { error: true }); return; }
+      let details = f.details;
+      if (rig) {
+        const d = drillChoice(drill);
+        if (!d.ok) { toast(d.error, { error: true }); form.querySelector('#drillbox').scrollIntoView({ block: 'center' }); return; }
+        details = `${DRILL_PREFIX}${d.text}${details.trim() ? `\n\n${details}` : ''}`;       // the first line is what we read
+      }
       // a start on a Sunday, a public holiday or a Saturday: say so and ask - a warning, not a block
       const di = dayInfo(f.start_date);
       if (di.red || di.weekend) {
@@ -154,7 +168,7 @@ async function openRequest(ctx, m, kind, info, periods) {
       }
       if (needPhone && !String(f.phone).trim() && !(await confirmDialog({ title: 'Inget nummer angivet', text: 'Utan nummer kan vi bara svara via e-post. Skicka ändå?', ok: 'Skicka ändå', cancel: 'Ange nummer' }))) return;
       try {
-        await api.customer.request({ machine_id: m.id, kind, rent_type: f.rent_type, start_date: f.start_date, end_date: f.end_date, location: f.location, details: f.details, name: f.name, company: f.company, phone: f.phone, email: f.email, preferred: f.preferred, consent: f.consent });
+        await api.customer.request({ machine_id: m.id, kind, rent_type: f.rent_type, start_date: f.start_date, end_date: f.end_date, location: f.location, details, name: f.name, company: f.company, phone: f.phone, email: f.email, preferred: f.preferred, consent: f.consent });
         c.close(); toast(kind === 'book' ? 'Tack! Vi har tagit emot din bokning och återkommer.' : 'Tack! Vi har tagit emot din förfrågan och återkommer.'); ctx.go('#/bokningar');
       } catch (e) { toast(e.message, { error: true }); }
     },
