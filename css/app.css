@@ -1606,6 +1606,8 @@ form > .form-h:first-child { margin-top: 0; }
 .mk-under[data-i="1"] { z-index: 4; --y: -36px; --s: .95; }
 .mk-under[data-i="2"] { z-index: 3; --y: -70px; --s: .9; }
 .mk-under[data-i="3"] { z-index: 2; --y: -104px; --s: .85; }
+.mk-tab { position: absolute; left: 0; right: 0; top: 0; z-index: 9; display: flex; align-items: flex-start; gap: 8px; height: 40px; padding: 7px 12px; background: var(--bg); text-align: left; }   /* the tab's heading, on a card that is on its way back */
+.mk-tab b { font-size: 14px; } .mk-tab small { margin-left: auto; font-size: 11.5px; font-weight: 700; color: var(--ok); white-space: nowrap; } .mk-tab.add small { color: var(--warn); } .mk-tab.drop small { color: var(--danger); }
 .mk-under b { font-size: 14px; } .mk-under small { margin-left: auto; font-size: 11.5px; font-weight: 700; color: var(--ok); white-space: nowrap; }
 .mk-under.add { border-style: dashed; } .mk-under.add small { color: var(--warn); }
 .mk-under.drop { border-style: dashed; opacity: .6; } .mk-under.drop small { color: var(--danger); }
@@ -1651,8 +1653,12 @@ form > .form-h:first-child { margin-top: 0; }
 .mk-stack:has(:focus-visible) .mk-menu { visibility: visible; opacity: 1; transform: none; }
 @media (hover: hover) { .mk-stack:hover .mk-menu { visibility: visible; opacity: 1; transform: none; } }
 .mk-stack.moving .mk-menu, .mk-stack.can .mk-menu, .mk-stack.cannot .mk-menu { display: none; }
-.mk-choices { display: flex; gap: 4px; padding: 4px; background: var(--bg); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-lg); }
-.mk-choices .btn { min-width: 0; min-height: 34px; padding: 0 9px; font-size: 12.5px; white-space: nowrap; }
+.mk-choices { display: flex; gap: 4px; padding: 4px; background: var(--bg); border: 1px solid var(--border); border-radius: 999px; box-shadow: var(--shadow-lg); }
+.mk-choices .btn { height: 34px; min-height: 34px; min-width: 0; padding: 0 12px; border-radius: 999px; font-size: 13px; font-weight: 600; }
+.mk-choices .btn.tonal { background: var(--primary-soft); color: var(--primary); border-color: transparent; }
+.mk-choices .btn.danger { background: var(--danger-soft); border-color: transparent; }
+.mk-choices .btn.orange { background: var(--service); color: var(--primary-ink); border-color: transparent; }
+.mk-choices .btn.tonal:hover, .mk-choices .btn.danger:hover, .mk-choices .btn.orange:hover { filter: brightness(.95); }
 /* the card on top lifts a little when pointed at, like the other cards on the site */
 .mk-card:not(.mk-flyer) { transition: transform .18s var(--ease), box-shadow .18s var(--ease), border-color .18s; }   /* the copies that fly in a swap are moved by the script */
 @media (hover: hover) {

@@ -76,11 +76,17 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
   };
   const choices = (m, f) => {
     const u = by(f); const href = `#/m/${encodeURIComponent(u.number)}`;
-    if (isGear(u) && locked(u)) return html`<button type="button" class="btn sm" data-act="lock" data-unit="${f}">${icon('lock', 14)} Sitter fast</button>`;
-    if (isGear(u)) return html`<button type="button" class="btn sm" data-act="move" data-unit="${f}">${hostNow(f) ? 'Flytta' : 'Koppla till maskin'}</button>${hostNow(f) ? html`<button type="button" class="btn sm danger" data-act="off" data-unit="${f}">Koppla loss</button>` : html`<a class="btn sm" href="${href}/tillganglighet" data-native="1">Boka</a>`}`;
-    return html`${takesEquipment(machines, u) ? html`<button type="button" class="btn sm" data-act="pick" data-unit="${f}">Koppla</button>` : ''}
-      ${equipmentOn(now(), m.id).some((g) => !locked(g)) ? html`<button type="button" class="btn sm danger" data-act="offany" data-unit="${f}">Koppla loss</button>` : ''}
-      <a class="btn sm" href="${href}/tillganglighet" data-native="1">Boka</a><a class="btn sm" href="${href}/besiktning" data-native="1">Besiktning</a>`;
+    // the app's own buttons: filled blue for the main thing, orange for the inspection, soft blue and red for attach and remove
+    const button = (cls, act, word, title) => html`<button type="button" class="btn sm ${cls}" data-act="${act}" data-unit="${f}" title="${title}">${word}</button>`;
+    const link = (cls, path, word, title) => html`<a class="btn sm ${cls}" href="${href}/${path}" data-native="1" title="${title}">${word}</a>`;
+    const book = link('primary', 'tillganglighet', 'Boka', `Se lediga dagar och boka ${u.number}`);
+    if (isGear(u) && locked(u)) return button('', 'lock', html`${icon('lock', 14)} Sitter fast`, lockText(u));
+    if (isGear(u)) return hostNow(f)
+      ? html`${button('tonal', 'move', 'Flytta', `Flytta ${u.number} till en annan maskin`)}${button('danger', 'off', 'Ta loss', `Koppla loss ${u.number}`)}`
+      : html`${button('tonal', 'move', 'Montera', `Koppla ${u.number} till en maskin`)}${book}`;
+    return html`${takesEquipment(machines, u) ? button('tonal', 'pick', 'Tillbehör', `Lägg till ett tillbehör på ${u.number}`) : ''}
+      ${equipmentOn(now(), m.id).some((g) => !locked(g)) ? button('danger', 'offany', 'Ta loss', `Koppla loss ett tillbehör från ${u.number}`) : ''}
+      ${book}${link('orange', 'besiktning', 'Besikta', `Besiktning av ${u.number}`)}`;
   };
   const stack = (m) => {
     const f = frontOf(m); const behind = [m.id, ...onPile(m)].filter((x) => x !== f);
@@ -195,7 +201,7 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
     const swap = () => { front[m.id] = id === m.id ? null : id; draw(); return box.querySelector(`[data-stack="${m.id}"]`); };
     const under = old.querySelector(`.mk-under[data-unit="${id}"]`);
     if (!under || still() || !under.animate) return void swap();
-    busy = true;
+    busy = true; quiet = true;
     let st = old;
     try {
       // 1. a full copy of the card stands in for it, still behind the others, and is pulled out to the side
@@ -215,11 +221,13 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
       real.style.visibility = 'hidden'; next.querySelectorAll('img').forEach((i) => { i.loading = 'eager'; }); fly.style.transform = out; first.cancel(); fly.style.zIndex = 20; next.appendChild(fly);
       let back = Promise.resolve();
       if (slot) {
-        const to = getComputedStyle(slot); before.style.zIndex = to.zIndex; before.style.transformOrigin = 'top center';   // as the tab it turns into, so nothing jumps
+        const to = getComputedStyle(slot); before.style.zIndex = to.zIndex;
+        const label = document.createElement('div'); label.className = slot.className.replace('mk-under', 'mk-tab'); label.innerHTML = slot.innerHTML; before.appendChild(label);   // its heading turns into the tab's on the way, so nothing snaps at the end
+        play(label, [{ opacity: 0 }, { opacity: 1 }], { duration: 340 }); before.style.transformOrigin = 'top center';   // as the tab it turns into, so nothing jumps
         slot.style.visibility = 'hidden'; next.appendChild(before);
-        back = play(before, [{ transform: 'none' }, { transform: to.transform }], { duration: 340 });   // it keeps its picture and words until the new one lies over it
+        back = play(before, [{ transform: 'none' }, { transform: to.transform, boxShadow: to.boxShadow }], { duration: 340 });   // it keeps its picture and words until the new one lies over it
       }
-      await Promise.all([back, play(fly, [{ transform: out }, { transform: `perspective(1200px) translate(${dir * 70}px,-44px) rotateY(${-7 * dir}deg) rotate(${3 * dir}deg) scale(1.07)`, offset: 0.55 }, { transform: 'none' }], { duration: 460 })]);
+      await Promise.all([back, play(fly, [{ transform: out }, { transform: `perspective(1200px) translate(${dir * 70}px,-44px) rotateY(${-7 * dir}deg) rotate(${3 * dir}deg) scale(1.07)`, offset: 0.55 }, { transform: 'none', boxShadow: getComputedStyle(real).boxShadow }], { duration: 460 })]);
       // 3. landed: the real card takes over, with a faint light passing over it
       real.style.visibility = ''; fly.remove();
       if (slot) { before.remove(); slot.style.visibility = ''; }
@@ -238,8 +246,9 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
     st.querySelectorAll(`.mk-under[data-unit="${el.dataset.unit}"]`).forEach((x) => x.classList.add('lit'));
     st.querySelectorAll(`.mk-badge[data-unit="${el.dataset.unit}"]`).forEach((x) => { x.parentElement.classList.add('lit'); if (held) x.parentElement.classList.add('near'); });
   }
+  let quiet = false;
   const pointed = (e) => { const t = e.target.closest('.mk-tile, .mk-under'); return t && (t.classList.contains('mk-under') ? t : t.querySelector('.mk-badge')); };
-  box.addEventListener('pointerover', (e) => { if (e.pointerType !== 'mouse' || (drag && drag.ghost) || e.target.closest('.mk-tile.lit')) return; const t = pointed(e); if (t) light(t); else unlight(); });
+  box.addEventListener('pointerover', (e) => { if (e.pointerType !== 'mouse' || (drag && drag.ghost) || e.target.closest('.mk-tile.lit')) return; const t = pointed(e); if (quiet) { if (t) return; quiet = false; } if (t) light(t); else unlight(); });
   box.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') unlight(); });
   box.addEventListener('focusin', (e) => { const t = pointed(e); if (t && t.matches(':focus-visible')) light(t); });
 
