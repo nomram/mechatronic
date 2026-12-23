@@ -1653,8 +1653,8 @@ form > .form-h:first-child { margin-top: 0; }
 .mk-stack:has(:focus-visible) .mk-menu { visibility: visible; opacity: 1; transform: none; }
 @media (hover: hover) { .mk-stack:hover .mk-menu { visibility: visible; opacity: 1; transform: none; } }
 .mk-stack.moving .mk-menu, .mk-stack.can .mk-menu, .mk-stack.cannot .mk-menu { display: none; }
-.mk-choices { display: flex; gap: 4px; padding: 4px; background: var(--bg); border: 1px solid var(--border); border-radius: 999px; box-shadow: var(--shadow-lg); }
-.mk-choices .btn { height: 34px; min-height: 34px; min-width: 0; padding: 0 12px; border-radius: 999px; font-size: 13px; font-weight: 600; }
+.mk-choices { display: flex; gap: 3px; padding: 3px; white-space: nowrap; background: var(--bg); border: 1px solid var(--border); border-radius: 999px; box-shadow: var(--shadow-lg); }
+.mk-choices .btn { height: 34px; min-height: 34px; min-width: 0; padding: 0 10px; border-radius: 999px; font-size: 12.5px; font-weight: 600; }
 .mk-choices .btn.tonal { background: var(--primary-soft); color: var(--primary); border-color: transparent; }
 .mk-choices .btn.danger { background: var(--danger-soft); border-color: transparent; }
 .mk-choices .btn.orange { background: var(--service); color: var(--primary-ink); border-color: transparent; }

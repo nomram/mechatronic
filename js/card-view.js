@@ -8,6 +8,7 @@ import { effective, check, stage, unstage, stale, describe, applyOrder } from '.
 import { stateLabel, daysRemainingLabel } from '../modules/availability.js';
 import { specItems } from '../modules/spec-list.js';
 import { DRILL_UNITS } from '../modules/drill-units.js';
+import { openEventDialog } from './pages/event-dialog.js';
 
 const MAKER = { 'HÄNY': '#e8b500', AHLM: '#a8a05a', MARINI: '#e0632c', 'JEAN LUTZ': '#2ba3b8', 'TEI ROCK DRILLS': '#b8433a' };
 // the edge takes the maker's colour; the DPV-H is made by Jean Lutz but is Häny's data logger and goes with their things
@@ -79,14 +80,14 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
     // the app's own buttons: filled blue for the main thing, orange for the inspection, soft blue and red for attach and remove
     const button = (cls, act, word, title) => html`<button type="button" class="btn sm ${cls}" data-act="${act}" data-unit="${f}" title="${title}">${word}</button>`;
     const link = (cls, path, word, title) => html`<a class="btn sm ${cls}" href="${href}/${path}" data-native="1" title="${title}">${word}</a>`;
-    const book = link('primary', 'tillganglighet', 'Boka', `Se lediga dagar och boka ${u.number}`);
+    const book = button('primary', 'book', 'Boka', `Boka ${u.number}`);
     if (isGear(u) && locked(u)) return button('', 'lock', html`${icon('lock', 14)} Sitter fast`, lockText(u));
     if (isGear(u)) return hostNow(f)
       ? html`${button('tonal', 'move', 'Flytta', `Flytta ${u.number} till en annan maskin`)}${button('danger', 'off', 'Ta loss', `Koppla loss ${u.number}`)}`
-      : html`${button('tonal', 'move', 'Montera', `Koppla ${u.number} till en maskin`)}${book}`;
-    return html`${takesEquipment(machines, u) ? button('tonal', 'pick', 'Tillbehör', `Lägg till ett tillbehör på ${u.number}`) : ''}
-      ${equipmentOn(now(), m.id).some((g) => !locked(g)) ? button('danger', 'offany', 'Ta loss', `Koppla loss ett tillbehör från ${u.number}`) : ''}
-      ${book}${link('orange', 'besiktning', 'Besikta', `Besiktning av ${u.number}`)}`;
+      : html`${book}${button('tonal', 'move', 'Montera', `Koppla ${u.number} till en maskin`)}`;
+    return html`${book}${takesEquipment(machines, u) ? button('tonal', 'pick', '+ Tillbehör', `Lägg till ett tillbehör på ${u.number}`) : ''}
+      ${equipmentOn(now(), m.id).some((g) => !locked(g)) ? button('danger', 'offany', '− Tillbehör', `Koppla loss ett tillbehör från ${u.number}`) : ''}
+      ${link('orange', 'besiktning', 'Besikta', `Besiktning av ${u.number}`)}`;
   };
   const stack = (m) => {
     const f = frontOf(m); const behind = [m.id, ...onPile(m)].filter((x) => x !== f);
@@ -309,6 +310,8 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
   };
   const acts = {
     bring: (el) => bring(el),
+    // straight to the booking form, without a stop on the machine's page
+    book: async (el) => { if (await openEventDialog({ api, machines: await api.machines.list(), machineId: el.dataset.unit })) ctx.refresh(); },
     off: (el) => disconnect(el.dataset.unit),
     undo: (el) => { draft = unstage(machines, draft, el.dataset.unit); draw(); },
     undoall: () => { draft = {}; draw(); },
