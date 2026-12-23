@@ -124,7 +124,7 @@ async function overview(ctx, m, fleet = []) {
         <div class="card grow" style="min-width:280px">
           <h2 style="margin-bottom:12px">Uppgifter</h2>
           <form id="mf" class="stack" style="gap:12px" data-warn>
-            <label class="field"><span>Namn</span><input type="text" name="name" value="${f('name')}" maxlength="80"></label>
+            <label class="field"><span>Namn</span><input type="text" name="name" value="${f('name')}" maxlength="80"><span class="muted small">Syns på QR-sidan. Skriv inte kundnamn här.</span></label>
             <div class="row wrap"><label class="field grow"><span>Serienummer</span><input type="text" name="serial" value="${f('serial')}" maxlength="80"></label>
               <label class="field grow"><span>Ordernummer</span><input type="text" name="order_number" value="${f('order_number')}" maxlength="80"></label></div>
             <label class="field"><span>Ansvarig mekaniker</span><select name="assigned_to" ${ctx.isAdmin ? '' : 'disabled'}><option value="">Alla mekaniker (standard)</option>

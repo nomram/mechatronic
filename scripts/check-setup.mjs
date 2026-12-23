@@ -25,7 +25,8 @@ export async function checkSetup({ url, key, site, fetchImpl = fetch }) {
   const call = (p, init = {}) => fetchImpl(base + p, { ...init, signal: AbortSignal.timeout(20000), headers: { ...publicKeyHeaders(key), ...(init.headers || {}) } });
 
   await check('Database is set up', 'Run private/setup/1-database.sql in the SQL Editor', async () => {
-    const r = await call('/rest/v1/rpc/public_contact', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    // what a visitor's scanned label calls, with a label that does not exist: answers without telling anything
+    const r = await call('/rest/v1/rpc/public_machine', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ p_token: '0'.repeat(24) }) });
     return r.ok || `HTTP ${r.status}`;
   });
   for (const table of ['machines', 'profiles', 'audit_log']) {

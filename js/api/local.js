@@ -128,6 +128,13 @@ const mfHidden = (m) => (Array.isArray(db.settings.hidden_manufacturers) ? db.se
 const liveProducts = () => db.products.filter((p) => !p.archived_at && !mfHidden(p.manufacturer));
 const noLink = (p) => (me && me.role === 'admin' ? p : { ...p, link: '' });
 const seeLoc = () => !!me && (me.role === 'admin' || db.settings.mechanics_see_location !== false);   // shelf locations: administrators always, mechanics unless switched off
+// an entry that ended over a day ago, or a move back into the past, is the administrator's (calendar_events_past_guard)
+const pastGuard = (e, next = {}) => {
+  if (me && me.role === 'admin') return;
+  const edge = Date.now() - 864e5; const starts = 'starts_at' in next ? next.starts_at : e.starts_at; const ends = 'ends_at' in next ? next.ends_at : e.ends_at;
+  if (Date.parse(e.ends_at) < edge) throw new ApiError('forbidden', 'Bara en administratör kan ändra en bokning som redan har avslutats.');
+  if ((Date.parse(starts) < edge && Math.abs(Date.parse(starts) - Date.parse(e.starts_at)) > 864e5) || (Date.parse(ends) < edge && ends !== e.ends_at)) throw new ApiError('forbidden', 'Bara en administratör kan flytta en bokning bakåt i tiden.');
+};
 const needAdmin = () => { if (!me || !me.active || me.role !== 'admin') throw new ApiError('forbidden', 'Det här kräver administratörsrättigheter.'); };
 const REACTIONS = ['👍', '❤️', '😂', '😊', '🎉', '🙏', '👏'];
 // can the signed-in person read this message (their own chats, the announcements, the groups they are in)? Never true for other people's chats.
@@ -352,6 +359,7 @@ export function createLocalApi(opts = {}) {
       async update(id, patch) {
         needStaff();
         const m = db.machines.find((x) => x.id === id); if (!m) throw new ApiError('notfound', 'Maskinen finns inte.');
+        if ('assigned_to' in patch && (patch.assigned_to || null) !== (m.assigned_to || null)) needAdmin();
         const allowed = { name: 80, serial: 80, order_number: 80, notes: 4000, location_text: 200 };
         const changes = {};
         for (const [k, max] of Object.entries(allowed)) if (k in patch) { const v = cleanText(patch[k], { max, multiline: k === 'notes' }); if (v !== m[k]) { changes[k] = { from: m[k], to: v }; m[k] = v; } }
@@ -494,6 +502,7 @@ export function createLocalApi(opts = {}) {
       async update(id, p) {
         needStaff();
         const e = db.events.find((x) => x.id === id); if (!e) throw new ApiError('notfound', 'Händelsen finns inte.');
+        pastGuard(e, p);
         const changes = {};
         if ('machine_id' in p && p.machine_id !== e.machine_id) { if (!db.machines.some((m) => m.id === p.machine_id)) throw new ApiError('notfound', 'Välj en maskin.'); changes.machine_id = { from: e.machine_id, to: p.machine_id }; e.machine_id = p.machine_id; }
         for (const k of ['kind', 'title', 'note', 'starts_at', 'ends_at', 'all_day']) if (k in p && p[k] !== e[k]) { changes[k] = { from: e[k], to: p[k] }; e[k] = k === 'title' ? cleanText(p[k], { max: 120 }) : k === 'note' ? cleanText(p[k], { max: 2000, multiline: true }) : p[k]; }
@@ -509,7 +518,7 @@ export function createLocalApi(opts = {}) {
           return { id: a.id, ts: a.ts, actor_name: nameOf(a.actor) || 'okänd användare', action: a.action, details: d };
         }));
       },
-      async cancel(id) { needStaff(); const e = db.events.find((x) => x.id === id); if (!e) return; e.cancelled_at = new Date().toISOString(); await audit('update', 'calendar_events', id, { changes: { cancelled_at: { to: e.cancelled_at } } }); },
+      async cancel(id) { needStaff(); const e = db.events.find((x) => x.id === id); if (!e) return; pastGuard(e); e.cancelled_at = new Date().toISOString(); await audit('update', 'calendar_events', id, { changes: { cancelled_at: { to: e.cancelled_at } } }); },
     },
 
     service: {

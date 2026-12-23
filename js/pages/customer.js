@@ -1,11 +1,12 @@
 // The customer app (användare / partner): the park with what is available, one machine, the calendar, my bookings, my notices and my account.
 // A customer sees dates and states only - never who has a machine, never a name. What they may do (ask for a quote or a booking, follow it, open the
 // manual of a machine they have booked, watch a machine, delete their account) is decided by the database functions, not by the buttons here.
-import { lockText } from '../../modules/equipment.js';
+import { locked, lockText } from '../../modules/equipment.js';
 import { html, raw, asHtml, delegate, formField, modelPic, fmtDateTime } from '../util.js';
 import { modelStrip } from '../model-strip.js';
 import { specCard } from '../spec-card.js';
 import { sharedRagStore } from '../rag-store.js';
+import { itemsIn, family } from '../../modules/manual-relations.js';
 import { renderChat } from '../../modules/assistant.js';
 import { buildPassages } from '../../modules/rag.js';
 import { icon, openDialog, confirmDialog, toast } from '../ui.js';
@@ -90,7 +91,7 @@ async function machine(ctx) {
         <div class="grow"><h1>${m.number}</h1><div class="muted">${m.model_name}${m.manufacturer ? ` · ${m.manufacturer}` : ''}</div></div>${stateBadge(m.state)}</div>
         <div>${explain(m.state)}</div>
         ${m.equipped.length ? html`<div class="small equip-note">Utrustad med ${m.equipped.map((e) => e.name).join(' + ')}</div>` : ''}
-        ${(m.equipped.some((e) => e.name === 'TE1000') ? [{ model_code: 'TE1000' }] : []).map((e) => html`<div class="lock-note">${icon('lock', 15)}<span><b>TE1000</b>: ${lockText(e)}</span></div>`)}
+        ${m.equipped.filter(locked).map((e) => html`<div class="lock-note">${icon('lock', 15)}<span><b>${e.name}</b>: ${lockText(e)}</span></div>`)}
         <div class="cta-row"><button class="btn primary big" data-act="ask" data-kind="quote">${icon('mail', 18)} Begär offert</button>
           <button class="btn big" data-act="ask" data-kind="book">${icon('calendar', 18)} Boka</button></div>
         <div class="cta-more">
@@ -314,10 +315,15 @@ async function assistant(ctx) {
           // passages from the manuals of the machines this person has booked (the database only gives their keys to them)
           let passages = ''; let manuals = [];
           if (booked.length) {
-            const codes = new Set();
-            for (const n of booked) { const m = await api.customer.machine(n); if (m && m.manual) codes.add(m.manual); for (const d of (m ? m.documents : [])) codes.add(d.code); for (const x of (m ? m.equipment_manuals : [])) codes.add(x.model_code); }
+            // each booked machine with its own manuals (machine, equipment, documents)
+            const groups = [];
+            for (const n of booked) { const m = await api.customer.machine(n); if (m) groups.push({ model: m.model_code, gear: (m.equipped || []).map((x) => x.model_code), codes: [m.manual, ...(m.documents || []).map((d) => d.code), ...(m.equipment_manuals || []).map((x) => x.model_code)].filter(Boolean) }); }
+            // a question about one of them (or what is on it) reads that one's manuals only; one that names nothing reads all booked
+            const items = itemsIn(text, groups.flatMap((g) => [g.model, ...g.gear]).map((code) => ({ code })));
+            const about = items.length ? groups.filter((g) => family(items).some((c) => c === g.model || g.codes.includes(c) || g.gear.includes(c))) : groups;
+            const codes = new Set(about.flatMap((g) => g.codes));
             const rag = sharedRagStore(api); await rag.load([...codes]);
-            const hits = rag.search(text, { k: 8 }); manuals = [...new Set(hits.map((h) => h.model))];
+            const hits = rag.search(text, { model: [...codes], k: 8 }); manuals = [...new Set(hits.map((h) => h.model))];
             passages = buildPassages(hits, { budget: 4200, perPage: 1 }).map((p) => `[${p.model} s.${p.page}] ${p.text}`).join('\n\n');
           }
           const history = chat.slice(-8).map((m) => ({ role: m.role, content: m.content }));

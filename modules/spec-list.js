@@ -47,11 +47,11 @@ export const SITE_BASE = 'https://www.betongakuten.se/produkter/';
 /** model code -> the model's page on the company website (path below /produkter/) */
 export const MODEL_SITE = {
   IC310: 'haeny/manuella-pumpar/ic-310-ic-311',
-  IC311: 'haeny/manuella-pumpar/ic-311',
+  IC311: 'haeny/manuella-pumpar/ic-310-ic-311',
   IC325: 'haeny/manuella-pumpar/ic-325-ic325-ccp',
-  IC650712: 'haeny/manuella-pumpar/ic-650-712v',
+  IC650712: 'haeny/automatiska-pumpar',
   'DPV-H': 'haeny/manuella-pumpar/dataloggare-dpv',
-  MRC30: 'marini/crawlers/mr-c-30',
+  MRC30: 'marini/crawlers',
   MR6PN: 'marini/sl%C3%A4ntstabilisering/mr-6',
   ST5OV: 'ahlm/st-5',
   ST5VC: 'ahlm/st-5',

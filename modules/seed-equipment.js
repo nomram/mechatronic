@@ -21,6 +21,9 @@ export const EXTRA_MODELS = [
   // the hammer that is built on the HEMH mast: locked to it (host), never booked by itself
   { code: 'TE1000', name: 'TE1000', manufacturer: 'TEI ROCK DRILLS', category: 'utrustning', units: 1, host: 'HEMH-20',
     notes: 'Borrhammare (topphammare) som sitter fast på borrmasten TEI HEMH1000-20. Flöde 269 l/min. Arbetstryck 207 bar. Nacke T76 för stag T52, T73 och T103. Hyrs ut ihop med HEMH.', options: [] },
+  // the drifter that is built on the MR-6 PN: locked to it, never booked by itself
+  { code: 'MA100S3R', name: 'MA 100 S 3R', manufacturer: 'MARINI', category: 'utrustning', units: 1, host: 'MR6PN',
+    notes: 'Tryckluftsdriven borrhammare (topphammare) som sitter fast på borrvagnen MARINI MR-6 PN, för konsolidering med självborrande stag och bergbultning. Spolning med luft och vatten samt injektering genom svivel. Luftflöde slag 4 500 l/min. Luftflöde rotation 2 500 l/min. Slagfrekvens 2 800 slag/min. Slagenergi 180 Nm. Slageffekt 8 kW. Hyrs ut ihop med MR-6 PN.', options: [] },
   { code: 'ID800', name: 'ID 800', manufacturer: 'MARINI', category: 'utrustning', units: 1,
     notes: 'Rotator (rotationshuvud) till MARINI MR C 30, för roterande borrning, till exempel djupgrundläggning. Två motorer och två växlar. Motor 400 / 630 cm³. Max vridmoment 330/660 eller 500/1000 daNm. Max varvtal 140/70 eller 90/45 varv/min. Arbetstryck 200 bar. Oljeflöde 150 l/min. Utgående axel API 3 1/2". Genomgång 1 1/2". Vikt 300 kg.', options: [] },
   { code: 'MA5002ID', name: 'MA 500/2 ID', manufacturer: 'MARINI', category: 'utrustning', units: 1,

@@ -47,7 +47,8 @@ test('the Edge Functions: outward mail and free-form SMS are administrator only,
 test('the database: anon can run nothing but the customer\'s own functions', () => {
   const s = read('supabase/schema.sql');
   assert.match(s, /revoke execute on function public\.search_products\(text, int\) from public, anon;/);
-  assert.match(s, /grant execute on function public\.public_machine\(text\), public\.public_contact\(\), public\.audit_head\(\),\s*\n\s*public\.keepalive_ping\(\), public\.get_manual_key\(text\) to anon, authenticated;/);
+  assert.match(s, /grant execute on function public\.public_machine\(text\), public\.audit_head\(\),\s*\n\s*public\.keepalive_ping\(\), public\.get_manual_key\(text\) to anon, authenticated;/);
+  assert.match(s, /revoke execute on function public\.public_contact\(\) from public, anon;/);      // the contact details need a scanned label
 });
 
 test('signing out starts the app afresh, so nothing held in the tab reaches the next person', () => {
@@ -59,4 +60,24 @@ test('signing out starts the app afresh, so nothing held in the tab reaches the 
 
 test('a screen that cannot hover still gets the choices under the cards', () => {
   assert.match(read('css/app.css'), /@media \(hover: none\), \(pointer: coarse\) \{ \.mk-menu \{ visibility: visible/);
+});
+
+test("a login that ran out leaves the notes for their owner, and clears them when someone else signs in", async () => {
+  const { claimDevice } = await import('../../js/private-data.js');
+  const store = { getItem(k) { return this[k] ?? null; }, setItem(k, v) { this[k] = String(v); }, removeItem(k) { delete this[k]; } };
+  claimDevice('anna', store);
+  store.mp_groq_key = 'gsk_x'; store.mp_drafts = '{}'; store.mp_theme = 'dark';
+  assert.equal(claimDevice('anna', store), false); assert.equal(store.mp_drafts, '{}');
+  claimDevice(null, store); assert.equal(store.mp_groq_key, 'gsk_x');
+  assert.equal(claimDevice('bertil', store), true);
+  assert.deepEqual([store.mp_groq_key, store.mp_drafts, store.mp_theme], [undefined, undefined, 'dark']);
+});
+
+test("the database's own Swedish reason reaches the screen", async () => {
+  const { fromSupabase } = await import('../../js/api/errors.js');
+  const busy = fromSupabase({ code: 'P0001', message: 'Maskinen är redan upptagen under den tiden.' });
+  assert.deepEqual([busy.code, busy.message], ['invalid', 'Maskinen är redan upptagen under den tiden.']);
+  assert.equal(fromSupabase({ code: '42501', message: 'Bara en administratör kan godkänna en bokning.' }).code, 'forbidden');
+  assert.equal(fromSupabase({ code: '42501', message: 'inte behörig' }).message, 'Du har inte behörighet till det här.');
+  assert.equal(fromSupabase({ code: 'P0001', message: 'unknown template' }).message, 'Något gick fel. Försök igen.');
 });

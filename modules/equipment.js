@@ -6,9 +6,9 @@
 
 // What fits what (the same rule is in connect_equipment): the data logger goes on Häny machines only, the flow meter on Häny and AHLM machines but
 // not on the ST-5, the ST-5 VC weigh cell on the ST-5 OV only, the ID 800 rotary head and the MA 500/2 ID drifter on the MARINI MR C 30 only.
-const RULES = { 'DPV-H': { makers: ['HÄNY'] }, 'FM-H': { makers: ['HÄNY', 'AHLM'], not: ['ST5OV'] }, ST5VC: { models: ['ST5OV'] }, ID800: { models: ['MRC30'] }, MA5002ID: { models: ['MRC30'] }, TE1000: { models: ['HEMH-20'] } };
+const RULES = { 'DPV-H': { makers: ['HÄNY'] }, 'FM-H': { makers: ['HÄNY', 'AHLM'], not: ['ST5OV'] }, ST5VC: { models: ['ST5OV'] }, ID800: { models: ['MRC30'] }, MA5002ID: { models: ['MRC30'] }, TE1000: { models: ['HEMH-20'] }, MA100S3R: { models: ['MR6PN'] } };
 // equipment that is built on one machine: it never moves, and it is rented together with that machine
-const LOCKED = { TE1000: 'HEMH' };
+const LOCKED = { TE1000: 'HEMH', MA100S3R: 'MR-6 PN' };        // the same list as built_on() in the database
 export const locked = (gear) => !!(gear && LOCKED[gear.model_code]);
 export const lockText = (gear) => { const on = gear && LOCKED[gear.model_code]; return on ? `Kopplad till ${on} - hyrs ut ihop med ${on}. Kontakta oss om du vill använda egen utrustning.` : ''; };
 /** locked equipment is free or out exactly when its machine is */
@@ -17,7 +17,7 @@ export const followHost = (rows) => rows.map((m) => { const h = locked(m) && m.h
 const SLOT = { ID800: 'drill', MA5002ID: 'drill' };
 /** two pieces of equipment with the same slot can not be on one machine together */
 export const slot = (code) => SLOT[code] || code;
-const WHY = { 'DPV-H': 'DPV-H dataloggern passar bara på Häny-maskiner.', 'FM-H': 'Flödesmätaren passar bara på Häny- och AHLM-maskiner, inte på ST-5.', ST5VC: 'ST-5 VC vågcell passar bara på ST-5-maskiner.', ID800: 'Rotatorn ID 800 passar bara på MARINI MR C 30.', MA5002ID: 'Borrhammaren MA 500/2 ID passar bara på MARINI MR C 30.', TE1000: 'TE1000 sitter fast på HEMH och kan inte flyttas.' };
+const WHY = { 'DPV-H': 'DPV-H dataloggern passar bara på Häny-maskiner.', 'FM-H': 'Flödesmätaren passar bara på Häny- och AHLM-maskiner, inte på ST-5.', ST5VC: 'ST-5 VC vågcell passar bara på ST-5-maskiner.', ID800: 'Rotatorn ID 800 passar bara på MARINI MR C 30.', MA5002ID: 'Borrhammaren MA 500/2 ID passar bara på MARINI MR C 30.', TE1000: 'TE1000 sitter fast på HEMH och kan inte flyttas.', MA100S3R: 'MA 100 S 3R sitter fast på MR-6 PN och kan inte flyttas.' };
 /** does this piece of equipment fit that machine? (equipment without a rule fits anywhere) */
 export const fits = (equipment, host) => {
   const rule = RULES[equipment && equipment.model_code]; if (!rule) return true;

@@ -311,7 +311,7 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
   const acts = {
     bring: (el) => bring(el),
     // straight to the booking form, without a stop on the machine's page
-    book: async (el) => { if (await openEventDialog({ api, machines: await api.machines.list(), machineId: el.dataset.unit })) ctx.refresh(); },
+    book: async (el) => { if (await openEventDialog({ api, machines: await api.machines.list(), machineId: el.dataset.unit, kind: 'rental' })) ctx.refresh(); },
     off: (el) => disconnect(el.dataset.unit),
     undo: (el) => { draft = unstage(machines, draft, el.dataset.unit); draw(); },
     undoall: () => { draft = {}; draw(); },

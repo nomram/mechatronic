@@ -207,6 +207,7 @@ export function createCustomerApi({ db, me, save, audit, uid, ApiError, eventsOf
       const booked = () => d.events.filter((e) => r.event_id && (e.id === r.event_id || e.group_id === r.event_id) && !e.cancelled_at);
       if (stage === 'godkand') {
         if (!m) throw new ApiError('invalid', 'Välj vilken maskin bokningen gäller.');
+        if (m.model_code !== r.model_code) throw new ApiError('invalid', 'Den valda maskinen är av en annan modell än den som efterfrågades.');
         const open = r.rent_type === 'tillsvidare'; const s = Date.parse(r.start_date); const e = open ? s + 799 * DAY : Date.parse(r.end_date) + DAY;
         if (d.events.some((c) => c.machine_id === m.id && !c.cancelled_at && ['rental', 'service', 'reserved'].includes(c.kind) && Date.parse(c.starts_at) < e && Date.parse(c.ends_at) > s)) throw new ApiError('conflict', 'Maskinen är redan upptagen under den tiden.');
         const ev = { id: uid(), machine_id: m.id, kind: 'reserved', title: 'Bokning', note: `Förfrågan ${r.id}` + (m.model_code === DRILL_HOST && String(r.details || '').startsWith(DRILL_PREFIX) ? '\n' + String(r.details).split('\n')[0].slice(0, 200) : ''), starts_at: new Date(s).toISOString(), ends_at: new Date(e).toISOString(), all_day: true, open_ended: open, created_by: me().id, created_at: new Date().toISOString(), cancelled_at: null };

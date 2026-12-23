@@ -14,6 +14,7 @@
 import { html, raw, delegate, $, fitHeight, uid } from '../util.js';
 import { icon, openDialog, toast, confirmDialog } from '../ui.js';
 import { sharedRagStore } from '../rag-store.js';
+import { itemsOfConversation, family, manualsOf } from '../../modules/manual-relations.js';
 import { askDirect, getPersonalKey, setPersonalKey, clearPersonalKey, getModel, setModel, getEffort, setEffort, personalQuota, getBackendPref, setBackendPref, MODEL_CATALOG, EFFORTS, AUTO, modelInfo, looksLikeGroqKey } from '../assistant-client.js';
 import { quotaSummary } from '../../supabase/functions/_shared/assistant-core.js';
 import { extractActions, describeAction } from '../../modules/assistant-actions.js';
@@ -198,28 +199,37 @@ export async function render(ctx) {
           const factText = [...((run.results.fakta && run.results.fakta.lines) || []), ...((run.results.service && run.results.service.lines) || [])];
           const factAnswer = run.answeredBy === 'fakta' || run.answeredBy === 'service' ? factText : [];        // what can be shown as THE answer when no AI answers
           const asked = mentionedModels(text, manualCodes);
-          const viaMachine = mentionedMachines(text, fleet.machines)[0];
-          const machineModel = viaMachine ? manualCodes.find((c) => viaMachine.toUpperCase().startsWith(c.toUpperCase() + '-')) : null;
-          const focus = asked[0] || machineModel || null;
-          const toLoad = focus && manualCodes.includes(focus) ? [focus] : manualCodes;
+          // which manuals: those of the item asked about, and its relatives (modules/manual-relations.js). Only a question naming nothing reads all.
+          let about = itemsOfConversation(text, history.slice(0, -1).filter((m) => m.role === 'user').map((m) => m.content), models);
+          const own = () => manualsOf(about.items, models, docRows);
+          const near = () => manualsOf(family(about.items), models, docRows);
+          const toLoad = about.items.length ? near() : manualCodes;
           const need = toLoad.filter((c) => !rag.has(c));
+          const readManuals = (codes) => rag.load(codes, (code, p) => typing(`Läser in manualen ${code}… ${Math.round(p * 100)} %`));
           if (!skipManuals) {
             if (need.length) typing(`Läser in manualen ${need.join(', ')}…`);
-            await rag.load(toLoad, (code, p) => typing(`Läser in manualen ${code}… ${Math.round(p * 100)} %`));
+            await readManuals(toLoad);
             typing('Söker i manualerna…');
           }
+          // the item's own manuals first, its relatives' when that was not enough, never the others'
+          const find = (words) => {
+            if (!about.items.length) return rag.search(words, { k: 10 });
+            const mine = own().filter((c) => rag.has(c)); const group = near().filter((c) => rag.has(c));
+            const hit = rag.search(words, { model: mine.length ? mine : group, k: 10 });
+            return mine.length && hit.length < 3 ? [...hit, ...rag.search(words, { model: group, k: 10 }).filter((h) => !hit.some((x) => x.doc === h.doc))].slice(0, 10) : hit;
+          };
           // machine numbers and model codes say WHICH manual (already chosen above) - left in the search text they would only add noise
           let sq = text;
           for (const code of [...mentionedMachines(text, fleet.machines), ...asked]) sq = sq.replace(new RegExp(code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig'), ' ');
           sq = sq.replace(/\s+/g, ' ').trim() || text;
           // a short follow-up ("och den andra?") is searched together with the question before it; a weak result in one manual widens to all of them
           const sqf = followUpQuery(sq, history.slice(0, -1));
-          const modelFilter = focus && rag.has(focus) ? focus : null;
-          let hits = skipManuals ? [] : rag.search(sqf, { model: modelFilter, k: 10 });
-          if (!skipManuals && modelFilter && hits.length < 3) { const wider = rag.search(sqf, { k: 10 }).filter((h) => !hits.some((x) => x.doc === h.doc)); hits = [...hits, ...wider].slice(0, 10); }
+          let hits = skipManuals ? [] : find(sqf);
+          // the item was only carried over from an earlier question and its manuals have nothing: the talk has moved on, so look everywhere
+          if (!skipManuals && !hits.length && about.items.length && about.inherited) { about = { items: [], inherited: false }; await readManuals(manualCodes); hits = find(sqf); }
           let hitsUsed = hits;
           const mt = run.trace.find((x) => x.source === 'manual' && !x.skipped);
-          if (mt) { mt.found = hits.length > 0; mt.answers = hits.length > 0; mt.detail = hits.length ? `${hits.length} träffar${modelFilter ? ' i ' + modelFilter : ''}.` : 'Inga träffar i de inlästa manualerna.'; }
+          if (mt) { mt.found = hits.length > 0; mt.answers = hits.length > 0; mt.detail = hits.length ? `${hits.length} träffar${about.items.length ? ' för ' + about.items.join(', ') : ''}.` : about.items.length ? `Inget om det i manualerna för ${about.items.join(', ')}.` : 'Inga träffar i de inlästa manualerna.'; }
           const think = { summary: thought.summary, steps: run.trace.map((x) => ({ label: x.label, detail: x.detail, answers: x.answers, skipped: !!x.skipped })) };
           // what goes to the model: the latest part of THIS session word for word, everything older as a short digest, and a hint about now
           const plan = planConversation(history, { now: Date.now() });
@@ -264,7 +274,7 @@ export async function render(ctx) {
             typing('Skriver svar…');
             const lp = buildPassages(hits, { budget: LOCAL_LIMITS.passageChars, perPage: 1 });
             const tools = {
-              sok_manual: ({ fraga, modell }) => { const m = modell && rag.has(String(modell).toUpperCase()) ? String(modell).toUpperCase() : null; return buildPassages(rag.search(fraga, { model: m, k: 4 }), { budget: 1600, perPage: 1 }).map((p) => `${p.label} ${p.text}`).join('\n---\n') || 'Inga träffar.'; },
+              sok_manual: ({ fraga, modell }) => { const asked1 = modell && rag.has(String(modell).toUpperCase()) ? String(modell).toUpperCase() : null; const group = about.items.length ? near().filter((c) => rag.has(c)) : null; const m = asked1 && (!group || group.includes(asked1)) ? asked1 : group; return buildPassages(rag.search(fraga, { model: m, k: 4 }), { budget: 1600, perPage: 1 }).map((p) => `${p.label} ${p.text}`).join('\n---\n') || 'Inga träffar.'; },
               sok_artikel: async ({ fraga }) => (await catalogOf(fraga)) || 'Inga träffar.',
               maskinstatus: ({ nummer }) => fleet.lines.get(String(nummer).toUpperCase()) || 'Okänt maskinnummer.',
               visa_sida: ({ modell, sida }) => (manualCodes.includes(String(modell).toUpperCase()) ? `Länk till sidan: [${String(modell).toUpperCase()} s.${sida}]` : 'Okänd manual.'),
@@ -279,10 +289,8 @@ export async function render(ctx) {
             const want = g.out && g.out.reply ? searchRequest(g.out.reply) : '';
             if (!want) return g;
             typing(`Söker vidare i manualerna: ${want}…`);
-            if (skipManuals) { skipManuals = false; await rag.load(toLoad, (code, p) => typing(`Läser in manualen ${code}… ${Math.round(p * 100)} %`)); }          // the plan skipped them, but the model wants them after all
-            const mf = focus && rag.has(focus) ? focus : null;
-            const more = rag.search(want, { model: mf, k: 10 }); const more2 = more.length < 3 ? rag.search(want, { k: 10 }) : [];
-            const merged = []; for (const h of [...more, ...more2, ...hits]) if (!merged.some((x) => x.doc === h.doc)) merged.push(h);
+            if (skipManuals) { skipManuals = false; await readManuals(about.items.length ? near() : manualCodes); }          // the plan skipped them, but the model wants them after all
+            const merged = []; for (const h of [...find(want), ...hits]) if (!merged.some((x) => x.doc === h.doc)) merged.push(h);
             hitsUsed = merged.slice(0, 12);
             g = await runGroq(hitsUsed, true);
             if (g.out && g.out.reply && searchRequest(g.out.reply)) g.out = { ...g.out, reply: 'Jag hittar inget om det i de inlästa manualerna. Prova att ställa frågan med andra ord, eller ange vilken modell det gäller.' };

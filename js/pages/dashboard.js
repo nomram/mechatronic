@@ -162,7 +162,7 @@ export async function render(ctx) {
               <form class="stack" style="gap:14px" id="nf">
                 <label class="field"><span>Modell</span><select name="model_code" id="mc">${models.map((m) => html`<option value="${m.code}">${m.name}${m.manufacturer ? ` (${m.manufacturer})` : ''}</option>`)}</select></label>
                 <div class="banner ok" id="nn"></div>
-                <label class="field"><span>Namn (valfritt)</span><input type="text" name="name" maxlength="80"></label>
+                <label class="field"><span>Namn (valfritt)</span><input type="text" name="name" maxlength="80"><span class="muted small">Syns på QR-sidan. Skriv inte kundnamn här.</span></label>
                 <div class="row"><label class="field grow"><span>Serienummer</span><input type="text" name="serial" maxlength="80"></label>
                   <label class="field grow"><span>Ordernummer</span><input type="text" name="order_number" maxlength="80"></label></div>
                 <label class="field"><span>Verkstad</span><select name="workshop_id">${workshops.map((w) => html`<option value="${w.id}">${w.name}</option>`)}</select></label>

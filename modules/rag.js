@@ -150,7 +150,7 @@ export function search(index, query, { k = 6, model = null, k1 = 1.4, b = 0.75 }
     const df = list.length / 2; const idf = Math.log(1 + (index.N - df + 0.5) / (df + 0.5));
     for (let j = 0; j < list.length; j += 2) {
       const di = list[j]; const tf = list[j + 1];
-      if (model && index.docs[di].model !== model) continue;
+      if (model && (Array.isArray(model) ? !model.includes(index.docs[di].model) : index.docs[di].model !== model)) continue;      // one manual, or a list of them
       scores.set(di, (scores.get(di) || 0) + w * idf * ((tf * (k1 + 1)) / (tf + k1 * (1 - b + (b * index.lens[di]) / index.avgdl))));
     }
   }

@@ -630,7 +630,7 @@ begin
   if t.kind = 'predelivery' then
     for g in select 'Koppla ' || e.number || ' (' || mo.name || ') till ' || h.number as label from public.machines e
         join public.machine_models mo on mo.code = e.model_code join public.machines h on h.id = e.host_id
-        where e.host_id = p_machine and e.archived_at is null and mo.category = 'utrustning' and e.model_code <> 'TE1000' order by e.number loop
+        where e.host_id = p_machine and e.archived_at is null and mo.category = 'utrustning' and public.built_on(e.model_code) is null order by e.number loop
       insert into public.inspection_items (inspection_id, position, label) values (i, n, left(g.label, 200));
       n := n + 1;
     end loop;
@@ -1701,8 +1701,9 @@ grant execute on function public.search_products(text, int), public.suggest_quer
   public.add_machine_image(uuid, text, text), public.set_main_machine_image(uuid), public.reorder_machine_images(uuid, uuid[]), public.remove_machine_image(uuid),
   public.start_inspection(uuid, uuid), public.staff_directory(), public.order_info(), public.verify_service_task(uuid, boolean), public.add_llm_key(text, text), public.remove_llm_key(bigint),
   public.llm_key_status(), public.has_llm_api_key(), public.llm_quota(), public.product_detail(uuid), public.kit_contents(bigint), public.product_facets(), public.browse_products(text, text, text, boolean, text, text, int, int), public.import_webware(jsonb, jsonb, jsonb), public.set_manual_key(text, text, text, boolean), public.set_model_document(text, text, text, text, text, boolean, int), public.set_my_phone(text, boolean), public.set_my_notify(boolean), public.send_message(uuid, text, uuid, uuid, text, text), public.create_chat(text, uuid[]), public.toggle_reaction(bigint, text), public.admin_all_chats(), public.admin_message_image(bigint), public.is_chat_member(uuid), public.can_read_message(bigint), public.mark_thread_read(text, bigint), public.unread_messages(), public.message_directory(), public.archive_model_document(text, boolean), public.import_products(jsonb), public.admin_set_role(uuid, public.app_role, boolean, uuid) to authenticated;
-grant execute on function public.public_machine(text), public.public_contact(), public.audit_head(),
+grant execute on function public.public_machine(text), public.audit_head(),
   public.keepalive_ping(), public.get_manual_key(text) to anon, authenticated;
+grant execute on function public.public_contact() to authenticated;
 
 -- ---------------------------------------------------------------------------------------------------------------------
 -- the Edge Functions' own role (service_role): only what they need - nothing else is granted to it either
@@ -2000,7 +2001,9 @@ begin
   if e.id is null or h.id is null then raise exception 'Maskinen finns inte.' using errcode = 'P0002'; end if;
   if e.category <> 'utrustning' then raise exception 'Bara utrustning kan kopplas till en maskin.' using errcode = '22023'; end if;
   if h.category = 'utrustning' then raise exception 'Utrustning kan inte kopplas till annan utrustning.' using errcode = '22023'; end if;
-  if e.model_code = 'TE1000' and (h.model_code <> 'HEMH-20' or (e.host_id is not null and e.host_id <> h.id)) then raise exception 'TE1000 sitter fast på HEMH och kan inte flyttas.' using errcode = '22023'; end if;
+  if public.built_on(e.model_code) is not null and (h.model_code <> public.built_on(e.model_code) or (e.host_id is not null and e.host_id <> h.id)) then
+    raise exception '% sitter fast på % och kan inte flyttas.', (select name from public.machine_models where code = e.model_code), public.built_on_name(e.model_code) using errcode = '22023';
+  end if;
   if e.model_code = 'ST5VC' and h.model_code <> 'ST5OV' then raise exception 'ST-5 VC vågcell passar bara på ST-5-maskiner.' using errcode = '22023'; end if;
   if e.model_code = 'DPV-H' and upper(h.manufacturer) <> 'HÄNY' then raise exception 'DPV-H dataloggern passar bara på Häny-maskiner.' using errcode = '22023'; end if;
   if e.model_code in ('ID800', 'MA5002ID') and h.model_code <> 'MRC30' then raise exception 'Rotatorn och borrhammaren passar bara på MARINI MR C 30.' using errcode = '22023'; end if;
@@ -2034,7 +2037,9 @@ begin
   if not public.is_staff() then raise exception 'inte behörig' using errcode = '42501'; end if;
   select host_id into old from public.machines where id = p_equipment;
   if old is null then return; end if;
-  if exists (select 1 from public.machines where id = p_equipment and model_code = 'TE1000') then raise exception 'TE1000 sitter fast på HEMH och kan inte kopplas loss.' using errcode = '22023'; end if;
+  if exists (select 1 from public.machines where id = p_equipment and public.built_on(model_code) is not null) then
+    raise exception '%', (select format('%s sitter fast på %s och kan inte kopplas loss.', mo.name, public.built_on_name(mo.code)) from public.machines x join public.machine_models mo on mo.code = x.model_code where x.id = p_equipment) using errcode = '22023';
+  end if;
   update public.machines set host_id = null where id = p_equipment;
   perform public.connect_note(p_equipment, old, false);
 end $$;
@@ -2336,7 +2341,7 @@ begin
   if (select count(*) from public.booking_requests where user_id = uid and created_at > now() - interval '1 hour') >= 8 then raise exception 'Du har skickat många förfrågningar nyligen. Vänta en stund.' using errcode = 'P0001'; end if;
   select ma.id, ma.number, ma.model_code, mo.name as model_name, mo.category into m from public.machines ma join public.machine_models mo on mo.code = ma.model_code where ma.id = p_machine and ma.archived_at is null;
   if not found then raise exception 'Maskinen finns inte.' using errcode = 'P0002'; end if;
-  if m.model_code = 'TE1000' then raise exception 'TE1000 hyrs ut ihop med HEMH - fråga efter HEMH.' using errcode = '22023'; end if;
+  if public.built_on(m.model_code) is not null then raise exception '% hyrs ut ihop med % - fråga efter %.', m.model_name, public.built_on_name(m.model_code), public.built_on_name(m.model_code) using errcode = '22023'; end if;
   insert into public.booking_requests (user_id, machine_id, model_code, kind, rent_type, start_date, end_date, location, details, contact_name, contact_phone, contact_email, company, preferred, consent_at)
   values (uid, m.id, m.model_code, p_kind, p_rent_type, p_start, case when p_rent_type = 'tillsvidare' then null else p_end end, left(trim(coalesce(p_location, '')), 200), left(trim(coalesce(p_details, '')), 2000),
           nm, ph, left(em, 254), left(trim(coalesce(p_company, '')), 80), case when p_preferred = 'phone' then 'phone' else 'email' end, now())
@@ -2505,6 +2510,7 @@ begin
   select * into m from public.machines where id = coalesce(p_machine, r.machine_id) and archived_at is null;
   if p_stage = 'godkand' then
     if not found then raise exception 'Välj vilken maskin bokningen gäller.' using errcode = '22023'; end if;
+    if m.model_code <> r.model_code then raise exception 'Den valda maskinen är av en annan modell än den som efterfrågades.' using errcode = '22023'; end if;
     is_open := r.rent_type = 'tillsvidare'; s := r.start_date::timestamptz; e := case when is_open then s + interval '799 days' else (r.end_date + 1)::timestamptz end;
     if exists (select 1 from public.calendar_events c where c.machine_id = m.id and c.cancelled_at is null and c.kind in ('rental', 'service', 'reserved') and c.starts_at < e and c.ends_at > s) then
       raise exception 'Maskinen är redan upptagen under den tiden.' using errcode = 'P0001';
@@ -2673,3 +2679,57 @@ grant execute on function public.customer_park(), public.customer_machine(text),
   to authenticated;
 revoke all on function public.get_manual_key(text) from public;
 grant execute on function public.get_manual_key(text) to anon, authenticated;
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- WHO MAY CHANGE WHAT, beyond what the column grants can say. current_user is 'authenticated' only for what a signed-in person writes directly;
+-- the database's own functions (the booking stages among them) run as their owner and are not stopped.
+create or replace function public.calendar_events_past_guard() returns trigger
+language plpgsql set search_path = public, pg_temp as $$
+declare edge timestamptz := now() - interval '1 day';
+begin
+  if current_user <> 'authenticated' or public.is_admin() then return new; end if;
+  if old.ends_at < edge then raise exception 'Bara en administratör kan ändra en bokning som redan har avslutats.' using errcode = '42501'; end if;
+  if (new.starts_at < edge and abs(extract(epoch from new.starts_at - old.starts_at)) > 86400) or (new.ends_at < edge and new.ends_at is distinct from old.ends_at) then
+    raise exception 'Bara en administratör kan flytta en bokning bakåt i tiden.' using errcode = '42501';
+  end if;
+  return new;
+end $$;
+drop trigger if exists calendar_events_past_guard_trg on public.calendar_events;
+create trigger calendar_events_past_guard_trg before update on public.calendar_events for each row execute function public.calendar_events_past_guard();
+
+create or replace function public.machines_assign_guard() returns trigger
+language plpgsql set search_path = public, pg_temp as $$
+begin
+  if current_user = 'authenticated' and new.assigned_to is distinct from old.assigned_to and not public.is_admin() then
+    raise exception 'Bara en administratör kan byta ansvarig mekaniker.' using errcode = '42501';
+  end if;
+  return new;
+end $$;
+drop trigger if exists machines_assign_guard_trg on public.machines;
+create trigger machines_assign_guard_trg before update on public.machines for each row execute function public.machines_assign_guard();
+
+-- staff cannot take a colleague's name: signatures and messages show the name only
+create or replace function public.profiles_name_guard() returns trigger
+language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  if new.id = auth.uid() and public.is_staff() and trim(new.display_name) <> '' and lower(trim(new.display_name)) <> lower(trim(old.display_name))
+     and exists (select 1 from public.profiles p where p.id <> new.id and p.role in ('mechanic', 'admin') and lower(trim(p.display_name)) = lower(trim(new.display_name))) then
+    raise exception 'Det namnet används redan av en kollega.' using errcode = '42501';
+  end if;
+  return new;
+end $$;
+drop trigger if exists profiles_name_guard_trg on public.profiles;
+create trigger profiles_name_guard_trg before update of display_name on public.profiles for each row execute function public.profiles_name_guard();
+revoke execute on function public.calendar_events_past_guard(), public.machines_assign_guard(), public.profiles_name_guard() from public, anon, authenticated;
+-- the contact details are handed out with a scanned label (public_machine) or to a customer's own booking, not to whoever holds the public key
+revoke execute on function public.public_contact() from public, anon;
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- equipment that is built on one machine model: it never moves, and it is rented together with that machine (the same list is in modules/equipment.js)
+create or replace function public.built_on(p_model text) returns text language sql immutable set search_path = public, pg_temp as $$
+  select case p_model when 'TE1000' then 'HEMH-20' when 'MA100S3R' then 'MR6PN' end
+$$;
+create or replace function public.built_on_name(p_model text) returns text language sql immutable set search_path = public, pg_temp as $$
+  select case p_model when 'TE1000' then 'HEMH' when 'MA100S3R' then 'MR-6 PN' end
+$$;
+revoke execute on function public.built_on(text), public.built_on_name(text) from public, anon, authenticated;

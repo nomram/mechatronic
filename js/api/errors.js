@@ -13,6 +13,9 @@ export class ApiError extends Error {
 export function fromSupabase(error) {
   if (!error) return null;
   const msg = String(error.message || error);
+  // the database's own refusals are whole Swedish sentences (raise exception '...' in schema.sql): say them, not "Något gick fel"
+  const code = String(error.code || '');
+  if (['P0001', 'P0002', '22023', '42501'].includes(code) && /^[A-ZÅÄÖ].*\.$/.test(msg)) return new ApiError(code === '42501' ? 'forbidden' : code === 'P0002' ? 'notfound' : 'invalid', msg);
   if (/locked|set like concrete|24 hours/i.test(msg)) return new ApiError('locked_edit', 'Den här posten är låst: den kunde bara ändras under 24 timmar efter att den skapades.');
   if (/nobody is available/i.test(msg)) return new ApiError('unavailable', 'Ingen mekaniker kan svara just nu.');
   if (/too many requests/i.test(msg)) return new ApiError('locked', 'Det är många samtal just nu. Försök igen om en stund.');

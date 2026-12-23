@@ -11,3 +11,18 @@ export function wipePrivateData(storage = (typeof localStorage !== 'undefined' ?
   } catch { /* storage blocked: nothing was kept either */ }
   return n;
 }
+
+// A login that simply runs out leaves those things where they are, so that the same person finds their half-written notes again. When someone ELSE
+// signs in on the device, they go first.
+const WHOSE = 'mp_whose';
+export function claimDevice(userId, storage = (typeof localStorage !== 'undefined' ? localStorage : null)) {
+  if (!userId || !storage) return false;
+  try {
+    const before = storage.getItem(WHOSE);
+    if (before === userId) return false;
+    storage.setItem(WHOSE, userId);
+    if (!before) return false;
+    wipePrivateData(storage);
+    return true;
+  } catch { return false; }
+}

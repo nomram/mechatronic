@@ -56,7 +56,7 @@ function project({ signupOff = true, tableStatus = 401, missing = '', allow = 'h
     const u = new URL(url);
     const res = (status, body, headers = {}) => new Response(body === null ? null : typeof body === 'string' ? body : JSON.stringify(body), { status, headers });
     if (u.host === 'someone.github.io') return res(200, connected ? 'supabaseUrl: "https://abcdefghijklmnop.supabase.co"' : 'supabaseUrl: ""');
-    if (u.pathname === '/rest/v1/rpc/public_contact') return res(200, []);
+    if (u.pathname === '/rest/v1/rpc/public_machine') return res(200, null);
     if (u.pathname.startsWith('/rest/v1/')) return res(tableStatus, tableStatus === 200 ? [] : { code: '42501' });
     if (u.pathname === '/auth/v1/settings') return res(200, { disable_signup: signupOff });
     const fn = u.pathname.split('/').at(-1);

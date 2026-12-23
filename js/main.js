@@ -3,6 +3,7 @@
 // ctx = { api, user, parts (route segments), query, go(hash), refresh(), toast }.
 import { searchFleet } from '../modules/fleet-search.js';
 import { watchIdle } from './idle-lock.js';
+import { claimDevice } from './private-data.js';
 import { html, raw, asHtml, delegate, esc, $ } from './util.js';
 import { icon, logoMark, toast, openDialog, confirmDialog, closeAllDialogs, dialogsSettled } from './ui.js';
 import { looseMachineNumber } from '../modules/machine-number.js';
@@ -451,8 +452,10 @@ async function boot() {
   logger.info(`Startar (${api.mode === 'local' ? 'demoläge' : 'Supabase'})`);
   try { user = await api.auth.init(); } catch (e) { logger.error('Kunde inte läsa inloggningen:', e); user = null; }
   let whose = user ? user.id : '';
+  claimDevice(whose);
   api.auth.onChange((u) => {
     user = u;
+    claimDevice(u && u.id);
     const left = !!whose && whose !== (u ? u.id : '');
     whose = u ? u.id : '';
     if (left) { sayAfterRestart('Utloggad'); startOver(); }

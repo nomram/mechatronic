@@ -57,7 +57,7 @@ const A = await mk('admin@test.se'), M = await mk('mech@test.se'), M2 = await mk
 await db.exec(`select public.bootstrap_first_admin('admin@test.se')`);
 await ok('the seed created models, 120 service tasks, 2 templates and a workshop', async () => {
   const c = async (s) => Number((await db.query(s)).rows[0].n);
-  assert.equal(await c('select count(*) n from public.machine_models'), 14); assert.equal(await c('select count(*) n from public.service_tasks'), 120);
+  assert.equal(await c('select count(*) n from public.machine_models'), 15); assert.equal(await c('select count(*) n from public.service_tasks'), 120);
   assert.equal(await c('select count(*) n from public.service_tasks where verified'), 0); assert.equal(await c('select count(*) n from public.inspection_templates'), 2);
   assert.equal(await c('select count(*) n from public.workshops'), 1);
 });
@@ -656,7 +656,8 @@ await denied('mechanic cannot read settings', async () => { const r = await as('
 await denied('mechanic cannot change settings', async () => { const r = await as('authenticated', M, `update public.settings set value='"x"' where key='contact_name' returning key`); if (!r.rows.length) throw new Error('permission denied (no rows)'); });
 await ok('admin can set the contact; the public page shows it', async () => {
   await as('authenticated', A, `update public.settings set value='"Anna"' where key='contact_name'`);
-  assert.equal((await as('anon', '', `select public.public_contact() as c`)).rows[0].c.name, 'Anna');
+  const label = (await db.query(`select public_token t from public.machines where archived_at is null limit 1`)).rows[0].t;
+  assert.equal((await as('anon', '', `select public.public_machine($1) as m`, [label])).rows[0].m.contact.name, 'Anna');
 });
 await denied('nobody with an API role can touch login_attempts', () => as('authenticated', A, `select * from public.login_attempts`));
 await denied('nobody with an API role can touch used_nonces', () => as('anon', '', `insert into public.used_nonces (nonce) values ('x')`));
@@ -1073,6 +1074,16 @@ await ok('connect_equipment: staff only; equipment goes on a machine; asks befor
     }
   });
 
+  await ok('MA 100 S 3R is built on the MR-6 PN the same way', async () => {
+    const [ma, rig, st5] = [await mid('MA100S3R-1'), await mid('MR6PN-1'), await mid('ST5OV-1')];
+    assert.equal((await db.query('select host_id from public.machines where id = $1', [ma])).rows[0].host_id, rig);
+    await assert.rejects(() => as('authenticated', MECH, 'select public.connect_equipment($1, $2, true)', [ma, st5]), /MA 100 S 3R sitter fast på MR-6 PN och kan inte flyttas/);
+    await assert.rejects(() => as('authenticated', MECH, 'select public.disconnect_equipment($1)', [ma]), /kan inte kopplas loss/);
+    const park = (await as('authenticated', C1, 'select public.customer_park() p')).rows[0].p;
+    assert.ok(!park.some((x) => x.number === 'MA100S3R-1')); assert.ok(park.find((x) => x.number === 'MR6PN-1').equipped.includes('MA 100 S 3R'));
+    await assert.rejects(() => as('authenticated', C2, `select public.create_booking_request($1,'book','vecka',current_date + 30,current_date + 33,'','x','Kund Två','', '', 'kund2@test.se','email', true)`, [ma]), /ihop med MR-6 PN/);
+  });
+
   await denied('a request needs the consent box', () => ask(C1, { consent: false }), /godkänna/);
   await denied('a bad phone number is refused, a country code is fine', () => ask(C1, { phone: '12ab' }), /Mobilnumret/);
   await denied('a weekly rental needs an end date', () => ask(C1, { end: null }), /Slutdatumet/);
@@ -1199,6 +1210,38 @@ await ok('connect_equipment: staff only; equipment goes on a machine; asks befor
     await as('authenticated', C2, `select public.delete_my_account()`);
     assert.equal((await db.query(`select count(*)::int n from public.booking_requests where id = $1`, [R2])).rows[0].n, 0);
     await db.query(`update public.settings set value = 'false' where key = 'customer_full_removal'`);
+  });
+}
+
+// --- who may change what (the bug sweep of 2026-12-23) --------------------------------------------------------------------------------
+{
+  const one = async (q, p) => (await db.query(q, p)).rows[0];
+  const person = async (email, role, name) => {
+    const id = (await one(`insert into auth.users (id, email, email_confirmed_at) values (gen_random_uuid(), $1, now()) returning id`, [email])).id;
+    await db.query(`update public.profiles set role = $2, active = true, display_name = $3 where id = $1`, [id, role, name]); return id;
+  };
+  const boss = await person('sweep-adm@test.se', 'admin', 'Sweep Admin'), mech = await person('sweep-mek@test.se', 'mechanic', 'Sweep Mekaniker'), cust = await person('sweep-kund@test.se', 'user', 'Sweep Kund');
+  const rig = await one(`select id, public_token from public.machines where model_code = 'IC325' and archived_at is null order by seq limit 1`);
+  const event = async (from, to) => (await one(`insert into public.calendar_events (machine_id, kind, title, starts_at, ends_at, created_by) values ($1, 'reserved', 'Sweep', now() + $2::interval, now() + $3::interval, $4) returning id`, [rig.id, from, to, boss])).id;
+  const old = await event('-10 days', '-5 days'), ahead = await event('400 days', '402 days');
+  const write = (who, id, set) => as('authenticated', who, `update public.calendar_events set ${set} where id = $1`, [id]);
+  await denied('a mechanic cannot change a booking that has ended', () => write(mech, old, `title = 'x'`), /redan har avslutats/);
+  await denied('a mechanic cannot move a booking back into the past', () => write(mech, ahead, `starts_at = now() - interval '300 days'`), /bakåt i tiden/);
+  await ok('a mechanic still changes and cancels what lies ahead; an admin changes the past too', async () => {
+    await write(mech, ahead, `title = 'y'`); await write(mech, ahead, 'cancelled_at = now()'); await write(boss, old, `title = 'z'`);
+    assert.equal((await one('select title from public.calendar_events where id = $1', [old])).title, 'z');
+  });
+  await denied('only an admin changes who is responsible for a machine', () => as('authenticated', mech, `update public.machines set assigned_to = $1 where id = $2`, [mech, rig.id]), /ansvarig/);
+  await ok('... and an admin does', async () => { await as('authenticated', boss, `update public.machines set assigned_to = $1 where id = $2`, [mech, rig.id]); await db.query('update public.machines set assigned_to = null where id = $1', [rig.id]); });
+  await denied("staff cannot take a colleague's name", () => as('authenticated', mech, `update public.profiles set display_name = ' sweep admin ' where id = $1`, [mech]), /redan av en kollega/);
+  await ok('... but may change their own name otherwise', async () => { await as('authenticated', mech, `update public.profiles set display_name = 'Sweep M' where id = $1`, [mech]); });
+  const req = (await one(`insert into public.booking_requests (user_id, kind, model_code, machine_id, rent_type, start_date, end_date, status) values ($1, 'book', 'IC310', null, 'dag', current_date + 500, current_date + 501, 'ny') returning id`, [cust])).id;
+  await denied('an approval must be for the model that was asked for', () => as('authenticated', boss, `select public.set_booking_stage($1, 'godkand', $2, null)`, [req, rig.id]), /annan modell/);
+  await denied('the contact details need a label: not readable with the public key alone', () => as('anon', '', `select public.public_contact()`), /permission denied/);
+  await ok('a scanned label still shows them', async () => { assert.ok((await as('anon', '', `select public.public_machine($1) as m`, [rig.public_token])).rows[0].m.contact); });
+  await ok('the log, the settings and other people stay closed to those who are not administrators', async () => {
+    for (const who of [mech, cust]) for (const t of ['audit_log', 'settings']) assert.equal((await as('authenticated', who, `select count(*)::int n from public.${t}`)).rows[0].n, 0, t);
+    assert.equal((await as('authenticated', cust, 'select count(*)::int n from public.profiles')).rows[0].n, 1);
   });
 }
 
