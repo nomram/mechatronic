@@ -308,10 +308,24 @@ details.panel-foot summary { cursor: pointer; }
 
 /* the screen while the app is being fetched (first load, and right after login): the mark, the name and a moving line, never an empty page */
 .boot-splash { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: var(--canvas); text-align: center; animation: fade .3s ease both; }
+.boot-splash > :not(.boot-bg) { position: relative; z-index: 1; }
+/* the background js/splash.js draws: very faint, and clear of the middle, where the words are */
+.boot-bg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; color: var(--primary); opacity: .08; animation: boot-bg-in 1s ease backwards;
+  -webkit-mask-image: radial-gradient(circle, transparent 70px, #000 340px); mask-image: radial-gradient(circle, transparent 70px, #000 340px); }
+/* a light running round a rounded square behind the mark, after "Glowing Ring" by Maxim Leyzerovich (codepen.io/round/pen/emzZOeM) */
+.boot-mark { width: 112px; height: 112px; display: grid; place-items: center; }
+.boot-mark::before, .boot-mark::after { content: ''; position: absolute; inset: 0; box-sizing: border-box; padding: 2px; border-radius: 32px; animation: boot-ring 2.8s linear infinite;
+  background: conic-gradient(from var(--gradient-angle), var(--ring-faint) 0deg 60deg, var(--primary) 120deg, var(--ring-faint) 180deg 240deg, var(--primary) 300deg, var(--ring-faint) 360deg);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+.boot-mark::after { filter: blur(7px); opacity: .6; padding: 4px; }        /* the glow */
+.boot-mark { --ring-faint: color-mix(in srgb, var(--primary) 14%, transparent); }
+@property --gradient-angle { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+@keyframes boot-ring { to { --gradient-angle: 360deg; } }
+@keyframes boot-bg-in { from { opacity: 0; } }          /* no end frame: it fades to its own faint strength */
 .boot-splash img { width: 64px; height: 64px; border-radius: 18px; animation: lw-breathe 1.6s ease-in-out infinite; filter: drop-shadow(0 6px 14px rgba(23, 71, 184, .3)); }
 .boot-title { font-family: var(--font-display); font-size: 26px; font-weight: 650; letter-spacing: -.02em; }
 .boot-text { color: var(--muted); min-height: 1.4em; }
-@media (prefers-reduced-motion: reduce) { .boot-splash img, .lw-bar i { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .boot-splash img, .lw-bar i, .boot-mark::before, .boot-mark::after, .boot-bg { animation: none; } }
 
 /* ---------- checklist ---------- */
 .cl-item { display: flex; align-items: flex-start; gap: 14px; padding: 14px 4px; border-bottom: 1px solid var(--border); }

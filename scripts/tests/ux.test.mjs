@@ -309,6 +309,15 @@ test('no empty screen while the app loads: a "Laddar Maskinpark" splash from the
   assert.match(read('css/app.css'), /\.boot-splash \{[^}]*position: fixed/);
 });
 
+test('the loading screen moves: its background is drawn by a script that runs before the app and stops with the screen', () => {
+  assert.match(read('index.html'), /class="boot-mark">[\s\S]*<script src="js\/splash\.js"><\/script>/);
+  assert.match(read('js/pages/login.js'), /window\.__mpSplash\(splash\)/);
+  const splash = read('js/splash.js');
+  assert.match(splash, /if \(!canvas\.isConnected\) return;/);
+  assert.match(splash, /prefers-reduced-motion/);
+  assert.match(read('sw.js'), /'js\/splash\.js'/);
+});
+
 // --- messages v2 in the demo backend: names, group chats, pictures (removed after 90 days), reactions, the administrators' overview ------------------
 const loginAs = async (api, email) => { await api.auth.logout(); await api.auth.login({ email, password: 'demo', remember: false }); };
 const MJPG = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD';

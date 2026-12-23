@@ -123,7 +123,7 @@ function loginWait(box) {
   // the box has lifted away but the app page is still being fetched: a full-screen "Laddar Maskinpark…" holds the place (never an empty screen). The page that
   // replaces #app takes it away with it; stop() removes it if the app never arrives.
   let splash = null;
-  const showSplash = () => { const app = document.getElementById('app'); if (!app || splash) return; splash = document.createElement('div'); splash.innerHTML = '<div class="boot-splash" role="status" aria-live="polite"><img src="icons/icon-192.png" alt="" width="64" height="64"><div class="boot-title">Maskinpark</div><div class="boot-text">Laddar Maskinpark…</div><div class="lw-bar"><i></i></div></div>'; splash = splash.firstChild; app.appendChild(splash); };
+  const showSplash = () => { const app = document.getElementById('app'); if (!app || splash) return; splash = document.createElement('div'); splash.innerHTML = '<div class="boot-splash" role="status" aria-live="polite"><div class="boot-mark"><img src="icons/icon-192.png" alt="" width="64" height="64"></div><div class="boot-title">Maskinpark</div><div class="boot-text">Laddar Maskinpark…</div><div class="lw-bar"><i></i></div></div>'; splash = splash.firstChild; app.appendChild(splash); if (window.__mpSplash) window.__mpSplash(splash); };
   const stop = () => { if (done) return; done = true; clearInterval(timer); el.remove(); if (splash) splash.remove(); box.classList.remove('is-waiting', 'leaving'); };
   return {
     stop,
