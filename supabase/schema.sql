@@ -2501,6 +2501,7 @@ begin
                                 ('uthyrd', 'aterlamnad'), ('skickad', 'aterlamnad'), ('aterlamnad', 'pa_kontroll'), ('aterlamnad', 'avslutad'), ('pa_kontroll', 'avslutad'))
         or (p_stage = 'avbruten' and r.status in ('ny', 'godkand', 'kontroll_klar', 'skickad'));
   if not ok then raise exception 'Det går inte att gå från % till %.', r.status, p_stage using errcode = 'P0001'; end if;
+  if p_stage = 'godkand' and not public.is_admin() then raise exception 'Bara en administratör kan godkänna en bokning.' using errcode = '42501'; end if;
   select * into m from public.machines where id = coalesce(p_machine, r.machine_id) and archived_at is null;
   if p_stage = 'godkand' then
     if not found then raise exception 'Välj vilken maskin bokningen gäller.' using errcode = '22023'; end if;

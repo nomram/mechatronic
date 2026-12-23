@@ -201,6 +201,7 @@ export function createCustomerApi({ db, me, save, audit, uid, ApiError, eventsOf
       if (stage === r.status) { r.staff_note = String(note || '').trim().slice(0, 1000); r.updated_at = new Date().toISOString(); save(); return; }       // the same step again: only the note
       const ok = (NEXT_STAGES[r.status] || []).includes(stage);
       if (!ok) throw new ApiError('forbidden', `Det går inte att gå från ${r.status} till ${stage}.`);
+      if (stage === 'godkand' && me().role !== 'admin') throw new ApiError('forbidden', 'Bara en administratör kan godkänna en bokning.');
       const m = d.machines.find((x) => x.id === (machineId || r.machine_id) && !x.archived_at);
       // the booking itself and the drill units reserved with it
       const booked = () => d.events.filter((e) => r.event_id && (e.id === r.event_id || e.group_id === r.event_id) && !e.cancelled_at);

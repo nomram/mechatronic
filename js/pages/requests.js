@@ -20,6 +20,7 @@ export async function render(ctx) {
   const [rows, park] = await Promise.all([api.requests.list(showAll), api.customer.park()]);
   const inCheck = park.filter((m) => m.state.state === 'reserverad' && m.state.why === 'kontroll');
   const same = (r) => park.filter((m) => m.model_code === r.model_code);
+  const nextFor = (r) => (NEXT_STAGES[r.status] || []).filter((s) => s !== 'godkand' || ctx.isAdmin);      // approving is the administrator's (set_booking_stage)
   const dates = (r) => (r.rent_type === 'tillsvidare' ? `från ${d(r.start_date)}, tills vidare` : `${d(r.start_date)} - ${d(r.end_date)}`);
   const card = (r) => html`<div class="card stack" style="gap:8px" data-id="${r.id}">
     <div class="row" style="align-items:flex-start"><div class="grow"><b>${r.kind === 'book' ? 'Bokning' : 'Offertförfrågan'}</b> · ${r.model_name} ${r.partner ? html`<span class="badge ok">Partner</span>` : ''}
@@ -31,16 +32,17 @@ export async function render(ctx) {
       <span class="muted">Vill bli kontaktad via ${r.preferred === 'phone' ? 'telefon' : 'e-post'}</span></div>
     ${r.location ? html`<div>${icon('pin', 16)} ${r.location}</div>` : ''}
     ${r.details ? html`<div style="white-space:pre-wrap">${r.details}</div>` : ''}
-    ${r.status === 'ny' ? html`<label class="field" style="max-width:360px"><span>Maskin</span><select data-machine>${same(r).map((m) => html`<option value="${m.id}" ${m.id === r.machine_id ? 'selected' : ''}>${m.number} (${m.state.state === 'ledig' ? 'ledig' : m.state.state === 'uthyrd' ? 'uthyrd' : 'reserverad'})</option>`)}</select></label>`
+    ${r.status === 'ny' && ctx.isAdmin ? html`<label class="field" style="max-width:360px"><span>Maskin</span><select data-machine>${same(r).map((m) => html`<option value="${m.id}" ${m.id === r.machine_id ? 'selected' : ''}>${m.number} (${m.state.state === 'ledig' ? 'ledig' : m.state.state === 'uthyrd' ? 'uthyrd' : 'reserverad'})</option>`)}</select></label>`
       : r.machine_number ? html`<div class="muted">Maskin: <a href="#/m/${encodeURIComponent(r.machine_number)}"><b>${r.machine_number}</b></a></div>` : ''}
     ${r.staff_note ? html`<div class="muted small">Anteckning: ${r.staff_note}</div>` : ''}
-    <div class="row wrap req-actions">${(NEXT_STAGES[r.status] || []).map((s) => html`<button class="btn ${PRIMARY.has(s) ? 'primary' : 'text'}${s === 'avvisad' || s === 'avbruten' ? ' danger' : ''}" data-act="stage" data-id="${r.id}" data-stage="${s}">${DO[s]}</button>`)}
+    ${r.status === 'ny' && !ctx.isAdmin ? html`<div class="muted small">Väntar på att en administratör godkänner.</div>` : ''}
+    <div class="row wrap req-actions">${nextFor(r).map((s) => html`<button class="btn ${PRIMARY.has(s) ? 'primary' : 'text'}${s === 'avvisad' || s === 'avbruten' ? ' danger' : ''}" data-act="stage" data-id="${r.id}" data-stage="${s}">${DO[s]}</button>`)}
       <button class="btn text" data-act="note" data-id="${r.id}">Anteckning</button></div></div>`;
   return {
     title: 'Förfrågningar',
     html: html`<div class="stack"><div class="page-head"><h1 class="grow">Förfrågningar</h1>
         <label class="check"><input type="checkbox" data-act-change="all" ${showAll ? 'checked' : ''}> Visa avslutade</label></div>
-      <p class="muted">Kunder (och partners) skickar förfrågningar härifrån. Godkänn en bokning så blir maskinen reserverad och kunden får besked. Bocka sedan av stegen i tur och ordning - kunden får besked vid <b>godkänd</b>, <b>skickad</b> och när maskinen är <b>tillbaka i parken</b>.</p>
+      <p class="muted">Kunder (och partners) skickar förfrågningar härifrån. ${ctx.isAdmin ? 'Godkänn en bokning så blir maskinen reserverad' : 'När en administratör godkänt en bokning blir maskinen reserverad'} och kunden får besked. Bocka sedan av stegen i tur och ordning - kunden får besked vid <b>godkänd</b>, <b>skickad</b> och när maskinen är <b>tillbaka i parken</b>.</p>
       ${rows.length ? html`<div class="stack">${rows.map(card)}</div>` : html`<div class="empty">Inga öppna förfrågningar.</div>`}
       <h2>Maskiner som kontrolleras efter uthyrning</h2>
       ${inCheck.length ? html`<div class="stack">${inCheck.map((m) => html`<div class="card row wrap" style="gap:10px;align-items:center"><div class="grow"><b>${m.number}</b> <span class="muted">${m.model_name}</span>

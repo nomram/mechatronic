@@ -1100,7 +1100,8 @@ await ok('connect_equipment: staff only; equipment goes on a machine; asks befor
   await ok('manuals: a customer opens the manual only while a booking of theirs is approved or running', async () => {
     const key = async (u) => (await as('authenticated', u, `select public.get_manual_key('IC310') as k`)).rows[0].k;
     assert.equal(await key(C1), null);                                           // asked, not approved
-    await as('authenticated', MECH, `select public.set_booking_stage($1, 'godkand', $2, null)`, [REQ, X2]);
+    await assert.rejects(() => as('authenticated', MECH, `select public.set_booking_stage($1, 'godkand', $2, null)`, [REQ, X2]), /Bara en administratör/);
+    await as('authenticated', ADM, `select public.set_booking_stage($1, 'godkand', $2, null)`, [REQ, X2]);
     assert.equal((await key(C1)).key, MK); assert.equal(await key(C2), null); assert.equal(await key(M) && 1, 1);
     const n = (await as('authenticated', C1, `select public.my_notices() as n`)).rows[0].n;
     assert.ok(n.length === 1 && /godkänt/.test(n[0].title));
@@ -1148,7 +1149,7 @@ await ok('connect_equipment: staff only; equipment goes on a machine; asks befor
     const file = async (from, details) => (await as('authenticated', C2, `select public.create_booking_request($1,'book','vecka',$2,$3,'',$4,'Kund Två','', '', 'kund2@test.se','email', true) as id`, [rig, day(from), day(from + 3), details])).rows[0].id;
     const live = async () => (await db.query(`select m.number, c.group_id, c.kind from public.calendar_events c join public.machines m on m.id = c.machine_id where c.machine_id = any($1) and c.cancelled_at is null order by m.number`, [[rig, rot, ham]])).rows;
     const one = await file(100, 'Borraggregat: Borrhammare MA 500/2 ID monterad. Rotator ID 800 följer med omonterad.\n\nVi borrar i berg');
-    await as('authenticated', MECH, `select public.set_booking_stage($1, 'godkand', $2, null)`, [one, rig]);
+    await as('authenticated', ADM, `select public.set_booking_stage($1, 'godkand', $2, null)`, [one, rig]);
     let ev = await live();
     assert.deepEqual(ev.map((e) => e.number), ['ID800-1', 'MA5002ID-1', 'MRC30-1']); assert.equal(new Set(ev.map((e) => e.group_id)).size, 1); assert.ok(ev[0].group_id);
     const note = (await db.query(`select note from public.calendar_events where machine_id = $1 and cancelled_at is null`, [rig])).rows[0].note;
@@ -1158,9 +1159,9 @@ await ok('connect_equipment: staff only; equipment goes on a machine; asks befor
     // a unit that is out: the request can not be approved; one that brings its own drill can
     await db.query(`insert into public.calendar_events (machine_id, kind, starts_at, ends_at, created_by) values ($1, 'rental', now() + interval '200 days', now() + interval '210 days', $2)`, [rot, A]);
     const two = await file(201, 'Borraggregat: Rotator ID 800 monterad.');
-    await assert.rejects(() => as('authenticated', MECH, `select public.set_booking_stage($1, 'godkand', $2, null)`, [two, rig]), /ID800-1 är redan upptagen/);
+    await assert.rejects(() => as('authenticated', ADM, `select public.set_booking_stage($1, 'godkand', $2, null)`, [two, rig]), /ID800-1 är redan upptagen/);
     const own = await file(201, 'Borraggregat: använder egen rotator eller borrhammare.\n\nhar ni ID 800?');
-    await as('authenticated', MECH, `select public.set_booking_stage($1, 'godkand', $2, null)`, [own, rig]);
+    await as('authenticated', ADM, `select public.set_booking_stage($1, 'godkand', $2, null)`, [own, rig]);
     assert.deepEqual((await live()).map((e) => e.number), ['ID800-1', 'MRC30-1'], 'only the rig is added');
     await as('authenticated', MECH, `select public.set_booking_stage($1, 'avbruten', null, null)`, [own]);
   });

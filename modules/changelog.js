@@ -2,6 +2,9 @@
 // what only an administrator gets - administrator improvements are one general line). Plain Swedish, short, no technical words.
 // To release: put a new entry FIRST with a new `id` (the date, with -2, -3 for another release the same day) - people who have not seen that id get the notice once.
 export const CHANGELOG = [
+  { id: '2026-12-23-9', title: 'Förbättringar i administrationen.', items: [
+    'Förbättringar i administrationen.',
+  ] },
   { id: '2026-12-23-8', title: 'Telefon och utloggning', items: [
     'Knapparna under korten syns nu även på telefon och surfplatta.',
     'När du loggar ut startar appen om, så att nästa person inte ser något av ditt.',

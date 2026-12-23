@@ -40,7 +40,8 @@ test('a request goes to the staff; the customer follows it; an admin approves; t
   assert.equal((await api.customer.myRequests())[0].status, 'ny');
   await as('admin@demo.local');
   const row = (await api.requests.list()).find((r) => r.id === req); assert.equal(row.contact_phone, '+46 70 123 45 67');
-  await api.requests.setStage(req, 'godkand', ic.id);
+  await as('mekaniker@demo.local'); await assert.rejects(api.requests.setStage(req, 'godkand', ic.id), /administratör/);   // approving is the administrator's
+  await as('admin@demo.local'); await api.requests.setStage(req, 'godkand', ic.id);
   await assert.rejects(api.requests.setStage(req, 'uthyrd', null), /går inte/);       // godkänd -> uthyrd is not a step
   await as('kund@demo.local');
   const m = await api.customer.machine('IC310-1');
