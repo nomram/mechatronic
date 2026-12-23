@@ -21,7 +21,7 @@ import { searchProducts } from '../../modules/search.js';
 import { SERVICE_TEMPLATES, SEED_MODELS } from '../../modules/seed-service.js';
 import { DEMO_MANUAL_KEY, DEMO_MANUAL_PATH } from '../../modules/demo-manual.js';
 import * as pics from '../../modules/machine-images.js';
-import { planConnect, connectNotes } from '../../modules/equipment.js';
+import { planConnect, connectNotes, noteChange } from '../../modules/equipment.js';
 import { decide } from '../../supabase/functions/_shared/lockout.js';
 import { createCustomerApi, ensureDemoCustomers } from './local-customer.js';
 import { looksHuman } from '../../supabase/functions/_shared/drag-verify.js';
@@ -105,6 +105,21 @@ async function audit(action, entity, entityId, details = {}) {
   save();
 }
 
+/** the mechanic's point for a connection, in a running "Före utlämning" list (like connect_note in the database) */
+function connectNote(gearId, hostId, on) {
+  const insp = db.inspections.find((x) => x.machine_id === hostId && x.kind === 'predelivery' && x.status === 'open'); if (!insp) return;
+  const named = (id) => { const m = db.machines.find((x) => x.id === id); const mo = db.models.find((x) => x.code === m.model_code) || {}; return { ...m, model_name: mo.name || m.model_code }; };
+  const items = db.items.filter((x) => x.inspection_id === insp.id);
+  const c = noteChange(items, named(gearId), named(hostId), on); if (!c) return;
+  const now = new Date().toISOString();
+  if (c.skip) {
+    Object.assign(c.skip, { done: true, result: 'na', done_by: me.id, done_at: now });
+    if (!c.skip.note) Object.assign(c.skip, { note: 'Utgår: kopplingen togs bort', note_by: me.id, note_at: now });
+    return;
+  }
+  const position = items.reduce((n, x) => Math.max(n, x.position + 1), 0);
+  db.items.push({ id: uid(), inspection_id: insp.id, position, label: c.add, done: false, note: '', done_by: null, done_at: null, result: null, note_by: null, note_at: null });
+}
 const needStaff = () => { if (!me || !me.active || !['mechanic', 'admin'].includes(me.role)) throw new ApiError('forbidden', 'Du har inte behörighet till det här.'); };
 const HIDDEN_DEFAULT = ['nycander', 'mapei', 'brutus', 'weber', 'cementa', 'heidelberg', 'kraft tool', 'ecobeton'];
 // manufacturers the catalogue leaves out (an administrator edits the list; a name STARTS with a listed word, case ignored)
@@ -352,23 +367,19 @@ export function createLocalApi(opts = {}) {
         const rows = db.machines.map((m) => ({ ...m, model_category: (db.models.find((x) => x.code === m.model_code) || {}).category || 'maskin', model_manufacturer: (db.models.find((x) => x.code === m.model_code) || {}).manufacturer || '' }));
         const r = planConnect(rows, equipmentId, hostId, replace);
         if (!r.ok) { if (r.conflict === 'invalid') throw new ApiError('invalid', r.message); return r; }
-        for (const c of r.set) { const m = db.machines.find((x) => x.id === c.id); await audit('update', 'machines', c.id, { changes: { host_id: { from: m.host_id || null, to: c.host_id } } }); m.host_id = c.host_id; }
-        // a "Före utlämning" inspection that is running on the machine gets the note at once (like connect_equipment in the database)
-        const insp = db.inspections.find((x) => x.machine_id === hostId && x.kind === 'predelivery' && x.status === 'open');
-        if (insp) {
-          const rowsNow = db.machines.map((m) => { const mo = db.models.find((x) => x.code === m.model_code) || {}; return { ...m, model_category: mo.category || 'maskin', model_name: mo.name || m.model_code }; });
-          for (const label of connectNotes(rowsNow, hostId)) {
-            if (db.items.some((x) => x.inspection_id === insp.id && x.label === label)) continue;
-            const position = db.items.filter((x) => x.inspection_id === insp.id).reduce((n, x) => Math.max(n, x.position + 1), 0);
-            db.items.push({ id: uid(), inspection_id: insp.id, position, label, done: false, note: '', done_by: null, done_at: null, result: null, note_by: null, note_at: null });
-          }
+        for (const c of r.set) {
+          const m = db.machines.find((x) => x.id === c.id); const from = m.host_id || null;
+          await audit('update', 'machines', c.id, { changes: { host_id: { from, to: c.host_id } } }); m.host_id = c.host_id;
+          if (from) connectNote(c.id, from, false);                    // it left that machine
+          connectNote(c.id, c.host_id, true);                          // and a running "Före utlämning" list here gets the note at once
         }
         save(); return r;
       },
       async disconnectEquipment(id) {
         needStaff();
         const m = db.machines.find((x) => x.id === id); if (!m || !m.host_id) return;
-        await audit('update', 'machines', id, { changes: { host_id: { from: m.host_id, to: null } } }); m.host_id = null; save();
+        const from = m.host_id;
+        await audit('update', 'machines', id, { changes: { host_id: { from, to: null } } }); m.host_id = null; connectNote(id, from, false); save();
       },
       async archive(id, on = true) {
         needAdmin();

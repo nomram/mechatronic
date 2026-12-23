@@ -426,7 +426,10 @@ async function inspectionView(ctx, m, id) {
   if (!insp) return { html: html`<div class="empty">Besiktningen finns inte. <a href="#/m/${encodeURIComponent(m.number)}/besiktning">Tillbaka</a></div>` };
   const [parts, service, fleetNow] = await Promise.all([api.parts.list().then((l) => l.filter((x) => x.inspection_id === id)).catch(() => []), activeService(api, m.id), api.machines.list().catch(() => [])]);
   // equipment connected to this machine that has no point in a "Före utlämning" list yet (it was connected while the list was paused, or the list is older): told here instead
-  const toConnect = isLive(insp) && insp.kind === 'predelivery' ? connectNotes(fleetNow, m.id).filter((l) => !insp.items.some((x) => x.label === l)) : [];
+  const wanted = isLive(insp) && insp.kind === 'predelivery' ? connectNotes(fleetNow, m.id) : [];
+  const toConnect = wanted.filter((l) => !insp.items.some((x) => x.label === l));
+  // and the other way round: a point left for something that is no longer on the machine (it was taken off while the list was paused)
+  const gone = isLive(insp) && insp.kind === 'predelivery' ? insp.items.filter((x) => !resultOf(x) && x.label.startsWith('Koppla ') && !x.label.startsWith('Koppla loss ') && x.label.endsWith(` till ${m.number}`) && !wanted.includes(x.label)).map((x) => x.label) : [];
   const p = progress(insp.items);
   const n = countResults(insp.items);
   const running = insp.status === 'open'; const paused = insp.status === 'paused'; const finished = insp.status === 'done'; const cancelled = insp.status === 'cancelled';
@@ -463,6 +466,7 @@ async function inspectionView(ctx, m, id) {
         <div class="muted">Maskinen togs in ${fmtDateTime(insp.created_at)}${insp.started_by_name ? ' av ' + insp.started_by_name : ''}${finished && insp.completed_at ? ' · klar ' + fmtDateTime(insp.completed_at) : ''}</div></div>
         <span class="badge ${finished && !n.fault ? 'ok' : finished ? 'danger' : paused ? 'service' : ''}">${INSP_STATUS[insp.status] || insp.status}${finished && n.fault ? ` · ${n.fault} fel` : ''}</span></div>
       ${toConnect.length ? html`<div class="banner service">${icon('link', 16)} <span class="grow">Ska kopplas ihop före utlämning: ${toConnect.map((l, i) => html`${i ? ' · ' : ''}<b>${l}</b>`)}</span></div>` : ''}
+      ${gone.length ? html`<div class="banner service">${icon('link', 16)} <span class="grow">Kopplingen är borttagen, så punkten gäller inte längre (svara "Ej aktuell"): ${gone.map((l, i) => html`${i ? ' · ' : ''}<b>${l}</b>`)}</span></div>` : ''}
       ${paused ? html`<div class="banner">${icon('pause', 16)} Besiktningen är pausad${insp.paused_at ? ' sedan ' + fmtDateTime(insp.paused_at) : ''}. Återuppta den för att fortsätta signera punkter.</div>` : ''}
       ${finished ? html`<div class="banner ok">${icon('lock', 16)} Besiktningen är avslutad och kan inte längre ändras.</div>` : ''}
       ${cancelled ? html`<div class="banner">${icon('close', 16)} Avbruten ${fmtDateTime(insp.cancelled_at)}${insp.cancelled_by_name ? ' av ' + insp.cancelled_by_name : ''}: ${insp.cancel_reason}</div>` : ''}

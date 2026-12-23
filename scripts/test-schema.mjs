@@ -951,10 +951,37 @@ await ok('connect_equipment: staff only; equipment goes on a machine; asks befor
   const pre = (await as('authenticated', M, `select public.start_inspection($1, $2) i`, [st5, tp])).rows[0].i;
   let ls = await labels(pre);
   assert.equal(ls.length, 2); assert.match(ls[0], /^Koppla ST5VC-1 \(.+\) till ST5OV-1$/); assert.equal(ls[1], 'Provkörning');
-  assert.equal((await call(M, dpv, st5, true)).ok, true);
-  await call(M, dpv, st5);
+  await assert.rejects(() => call(M, dpv, st5, true), /bara på Häny-maskiner/);                                  // no data logger on the ST-5
+  assert.equal((await call(M, fm, st5, true)).ok, true);
+  await call(M, fm, st5);
   ls = await labels(pre);
-  assert.equal(ls.length, 3); assert.match(ls[2], /^Koppla DPV-H-1 \(.+\) till ST5OV-1$/);
+  assert.equal(ls.length, 3); assert.match(ls[2], /^Koppla FM-H-1 \(.+\) till ST5OV-1$/);
+  const items = async () => (await db.query(`select id, label, done, result, note, done_by from public.inspection_items where inspection_id = $1 order by position`, [pre])).rows;
+  // taken off before the mechanic did it: the point is signed "ej aktuell", not deleted
+  await as('authenticated', M, `select public.disconnect_equipment($1)`, [fm]);
+  let its = await items();
+  assert.deepEqual([its.length, its[2].done, its[2].result, its[2].note, its[2].done_by], [3, true, 'na', 'Utgår: kopplingen togs bort', M]);
+  // connected again: a new point; done by the mechanic and then taken off: "Koppla loss"
+  await call(M, fm, st5);
+  its = await items(); assert.equal(its.length, 4); assert.match(its[3].label, /^Koppla FM-H-1 /);
+  await as('authenticated', M, `update public.inspection_items set done = true, result = 'ok' where id = $1`, [its[3].id]);
+  await as('authenticated', M, `select public.disconnect_equipment($1)`, [fm]);
+  its = await items(); assert.equal(its.length, 5); assert.match(its[4].label, /^Koppla loss FM-H-1 \(.+\) från ST5OV-1$/); assert.equal(its[4].done, false);
+  await call(M, fm, st5);                                                                                         // it never came off
+  its = await items(); assert.deepEqual([its.length, its[4].result, its[3].result], [5, 'na', 'ok']);
+  await assert.rejects(() => as('authenticated', M, `select public.connect_note($1, $2, true)`, [fm, st5]), /permission denied/);
+  // one of each kind per machine: a second one is refused, also when asked to replace; moving onto a machine that has one is refused
+  await db.query(`insert into public.machines (workshop_id, model_code, seq, number) select workshop_id, model_code, 92, 'FM-H-92' from public.machines where id = $1`, [fm]);
+  const fm2 = await id('FM-H-92');
+  for (const rep of [false, true]) {
+    const t = await call(M, fm2, st5, rep);
+    assert.deepEqual([t.ok, t.conflict, t.unit, t.host], [false, 'host_has', 'FM-H-1', 'ST5OV-1']);
+  }
+  assert.equal((await db.query(`select host_id from public.machines where id = $1`, [fm])).rows[0].host_id, st5);
+  assert.equal((await call(M, fm2, ic1)).ok, true);
+  assert.equal((await call(M, fm2, st5, true)).conflict, 'host_has');
+  await as('authenticated', M, `select public.disconnect_equipment($1)`, [fm2]);
+  await as('authenticated', M, `select public.disconnect_equipment($1)`, [fm]);
   const inc = (await as('authenticated', M, `select public.start_inspection($1, $2) i`, [st5, ti])).rows[0].i;
   assert.deepEqual(await labels(inc), ['Kontroll'], 'the incoming inspection has no connect notes');
   await db.query(`update public.inspections set status = 'cancelled', cancelled_at = now(), cancelled_by = $2, cancel_reason = 'test' where id = any($1)`, [[pre, inc], A]);

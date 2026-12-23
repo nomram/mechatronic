@@ -2,7 +2,7 @@
 //   - on a machine: the big plus next to its picture -> pick a piece of equipment
 //   - on a piece of equipment: "Koppla till maskin" -> pick a machine
 // A piece of equipment is on one machine at a time. When the one you pick is already on another machine you are told which (with a link)
-// and asked whether to break that pair and make the new one. All the rules are in the database (connect_equipment) and modules/equipment.js.
+// and asked whether to break that pair and make the new one. A machine takes one of each kind: if it already has one, you are told so. All the rules are in the database (connect_equipment) and modules/equipment.js.
 import { html, modelPic } from './util.js';
 import { icon, openDialog, toast } from './ui.js';
 import { gearList, hostOf, fits } from '../modules/equipment.js';
@@ -28,13 +28,22 @@ export async function openConnectDialog({ api, machines, machine }) {
     let r;
     try { r = await connect(equipment, host, false); } catch (e) { toast(e.message || 'Det gick inte att koppla.', { error: true }); return false; }
     if (r === true) return true;
-    // something is in the way: say what, and ask
+    // the machine already has one of that kind: say so (nothing is swapped)
+    if (r.conflict === 'host_has') {
+      await openDialog({
+        body: html`<div class="stack"><h2>Det sitter redan en sådan där</h2>
+          <p><a href="#/m/${encodeURIComponent(r.unit)}" target="_blank" rel="noopener">${r.unit}</a> är redan kopplad till <b>${r.host}</b>. En maskin kan bara ha en av varje sort.</p>
+          <p>Koppla loss ${r.unit} först om du vill sätta dit ${r.equipment}.</p>
+          <div class="row" style="justify-content:flex-end"><button class="btn primary" data-act="no">Okej</button></div></div>`,
+        on: { no: (el, e, c) => c.close() },
+      });
+      return false;
+    }
+    // it sits on another machine: say where, and ask
     let yes = false;
-    const text = r.conflict === 'elsewhere'
-      ? html`Vi har redan <b>${r.equipment}</b> kopplad till <a href="#/m/${encodeURIComponent(r.host)}" target="_blank" rel="noopener">${r.host}</a>. Vill du koppla loss den från den maskinen och koppla den till <b>${r.new_host}</b>? Paret ${r.equipment} + ${r.host} bryts och ett nytt par skapas.`
-      : html`<b>${r.host}</b> har redan <a href="#/m/${encodeURIComponent(r.unit)}" target="_blank" rel="noopener">${r.unit}</a> kopplad. Vill du byta ut den mot <b>${r.equipment}</b>? ${r.unit} blir då ledig.`;
+    const text = html`Vi har redan <b>${r.equipment}</b> kopplad till <a href="#/m/${encodeURIComponent(r.host)}" target="_blank" rel="noopener">${r.host}</a>. Vill du koppla loss den från den maskinen och koppla den till <b>${r.new_host}</b>? Paret ${r.equipment} + ${r.host} bryts och ett nytt par skapas.`;
     await openDialog({
-      body: html`<div class="stack"><h2>${r.conflict === 'elsewhere' ? 'Redan kopplad' : 'Maskinen har redan en sådan'}</h2><p>${text}</p>
+      body: html`<div class="stack"><h2>Redan kopplad</h2><p>${text}</p>
         <div class="row" style="justify-content:flex-end;gap:8px"><button class="btn" data-act="no">Avbryt</button><button class="btn primary" data-act="yes">Ja, koppla om</button></div></div>`,
       on: { no: (el, e, c) => c.close(), yes: (el, e, c) => { yes = true; c.close(); } },
     });

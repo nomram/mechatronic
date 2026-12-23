@@ -2,12 +2,12 @@
 // supabase/schema.sql); this is the same rule for the demo backend and the helpers the screens use. No DOM.
 //
 // A machine row carries `host_id`: for a piece of equipment, the machine it is on (null = free). A machine can have several pieces of
-// equipment, but not two of the same model. A piece of equipment is on one machine at a time.
+// equipment, but never two of the same model: the one that is there has to be taken off first (nothing is swapped by itself). A piece of equipment is on one machine at a time.
 
-// What fits what (the same rule is in connect_equipment): the data logger and flow meter go on Häny and AHLM machines (the IC pumps and the ST-5),
-// the ST-5 VC weigh cell on the ST-5 OV only. Nothing of these goes on a Marini rig or the TEI drill: those take no connected equipment.
-const RULES = { 'DPV-H': { makers: ['HÄNY', 'AHLM'] }, 'FM-H': { makers: ['HÄNY', 'AHLM'] }, ST5VC: { models: ['ST5OV'] } };
-const WHY = { 'DPV-H': 'DPV-H dataloggern passar bara på Häny- och AHLM-maskiner.', 'FM-H': 'Flödesmätaren passar bara på Häny- och AHLM-maskiner.', ST5VC: 'ST-5 VC vågcell passar bara på ST-5-maskiner.' };
+// What fits what (the same rule is in connect_equipment): the data logger goes on Häny machines only (not on the ST-5), the flow meter on Häny and
+// AHLM machines, the ST-5 VC weigh cell on the ST-5 OV only. Nothing of these goes on a Marini rig or the TEI drill: those take no connected equipment.
+const RULES = { 'DPV-H': { makers: ['HÄNY'] }, 'FM-H': { makers: ['HÄNY', 'AHLM'] }, ST5VC: { models: ['ST5OV'] } };
+const WHY = { 'DPV-H': 'DPV-H dataloggern passar bara på Häny-maskiner.', 'FM-H': 'Flödesmätaren passar bara på Häny- och AHLM-maskiner.', ST5VC: 'ST-5 VC vågcell passar bara på ST-5-maskiner.' };
 /** does this piece of equipment fit that machine? (equipment without a rule fits anywhere) */
 export const fits = (equipment, host) => {
   const rule = RULES[equipment && equipment.model_code]; if (!rule) return true;
@@ -55,6 +55,23 @@ export function connectNotes(machines, hostId) {
   return equipmentOn(machines, hostId).slice().sort((a, b) => String(a.number).localeCompare(String(b.number))).map((g) => connectLabel(g, host));
 }
 
+export const disconnectLabel = (gear, host) => `Koppla loss ${gear.number} (${gear.model_name || gear.model_code}) från ${host.number}`;
+/**
+ * What a running "Före utlämning" list needs when a connection is made (on) or removed. { skip: item } marks a point "ej aktuell" (nothing is
+ * ever deleted), { add: label } appends a point, null does nothing. Same rule as connect_note in the database.
+ */
+export function noteChange(items, gear, host, on) {
+  const yes = connectLabel(gear, host), no = disconnectLabel(gear, host);
+  const last = (items || []).filter((x) => (x.label === yes || x.label === no) && !(x.done && x.result === 'na')).sort((a, b) => a.position - b.position).pop();
+  if (on) {
+    if (!last) return { add: yes };
+    if (last.label === yes) return null;
+    return last.done ? { add: yes } : { skip: last };          // taken off for real: connect again; never came off: that point no longer applies
+  }
+  if (!last || last.label === no) return null;
+  return last.done ? { add: no } : { skip: last };             // already done by a mechanic: it has to be taken off; not done: drop it
+}
+
 /** every piece of equipment, with where it is: for the picker ("DPV-H-1 · free" / "FM-H-1 · on IC310-1") */
 export function gearList(machines) {
   return (machines || []).filter((x) => live(x) && isGear(x)).map((g) => ({ gear: g, host: hostOf(machines, g) }));
@@ -72,14 +89,10 @@ export function planConnect(machines, equipmentId, hostId, replace = false) {
   if (isGear(h)) return { ok: false, conflict: 'invalid', message: 'Utrustning kan inte kopplas till annan utrustning.' };
   if (!fits(e, h)) return { ok: false, conflict: 'invalid', message: whyNot(e) };
   if (e.host_id === h.id) return { ok: true, unchanged: true, set: [], equipment: e.number, host: h.number };
+  // one of each kind per machine: asked first, so nobody is asked to move something that cannot go there anyway
+  const twin = equipmentOn(machines, h.id).find((x) => x.model_code === e.model_code && x.id !== e.id);
+  if (twin) return { ok: false, conflict: 'host_has', equipment: e.number, host: h.number, unit_id: twin.id, unit: twin.number };
   const cur = hostOf(machines, e);
   if (cur && !replace) return { ok: false, conflict: 'elsewhere', equipment: e.number, host_id: cur.id, host: cur.number, new_host: h.number };
-  const set = [];
-  const twin = equipmentOn(machines, h.id).find((x) => x.model_code === e.model_code && x.id !== e.id);
-  if (twin) {
-    if (!replace) return { ok: false, conflict: 'host_has', equipment: e.number, host: h.number, unit_id: twin.id, unit: twin.number };
-    set.push({ id: twin.id, host_id: null });
-  }
-  set.push({ id: e.id, host_id: h.id });
-  return { ok: true, set, equipment: e.number, host: h.number, was: cur ? cur.number : undefined };
+  return { ok: true, set: [{ id: e.id, host_id: h.id }], equipment: e.number, host: h.number, was: cur ? cur.number : undefined };
 }

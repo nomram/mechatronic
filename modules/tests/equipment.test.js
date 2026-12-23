@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { equipmentOn, hostOf, gearList, planConnect, connectNotes, connectLabel } from '../equipment.js';
+import { equipmentOn, hostOf, gearList, planConnect, connectNotes, connectLabel, disconnectLabel, noteChange } from '../equipment.js';
 
 const mk = (id, number, model_code, category, extra = {}) => ({ id, number, model_code, model_category: category, ...extra });
 const ic1 = mk('a', 'IC310-1', 'IC310', 'maskin', { model_manufacturer: 'HÄNY' }), ic2 = mk('b', 'IC325-1', 'IC325', 'maskin', { model_manufacturer: 'HÄNY' });
@@ -27,7 +27,9 @@ test('connecting: free, already on another machine, a second unit of a kind', ()
   const twin = [ic1, { ...dpv, host_id: 'a' }, dpv2];
   const t = planConnect(twin, 'e', 'a');
   assert.deepEqual([t.ok, t.conflict, t.unit], [false, 'host_has', 'DPV-H-1']);
-  assert.deepEqual(planConnect(twin, 'e', 'a', true).set, [{ id: 'd', host_id: null }, { id: 'e', host_id: 'a' }]);
+  assert.equal(planConnect(twin, 'e', 'a', true).conflict, 'host_has', 'nothing is swapped, not even when asked to');
+  const both = [ic1, ic2, { ...dpv, host_id: 'a' }, { ...dpv2, host_id: 'b' }];
+  assert.equal(planConnect(both, 'd', 'b').conflict, 'host_has', 'moving onto a machine that has one is refused before anybody is asked to move');
 });
 
 test('only equipment goes on a machine; unknown or archived things are refused', () => {
@@ -40,17 +42,17 @@ test('only equipment goes on a machine; unknown or archived things are refused',
 test('the ST-5 VC weigh cell only fits ST-5 machines; the rest goes on any machine', async () => {
   const { fits } = await import('../equipment.js');
   const st5 = mk('s', 'ST5OV-1', 'ST5OV', 'maskin', { model_manufacturer: 'AHLM' }), vc = mk('v', 'ST5VC-1', 'ST5VC', 'utrustning');
-  assert.equal(fits(vc, st5), true); assert.equal(fits(vc, ic1), false); assert.equal(fits(dpv, ic1), true); assert.equal(fits(dpv, st5), true);
+  assert.equal(fits(vc, st5), true); assert.equal(fits(vc, ic1), false); assert.equal(fits(dpv, ic1), true); assert.equal(fits(dpv, st5), false, 'no data logger on the ST-5'); assert.equal(fits(fm, st5), true);
   assert.equal(planConnect([st5, vc], 'v', 's').ok, true);
   const no = planConnect([ic1, vc], 'v', 'a'); assert.deepEqual([no.ok, no.conflict], [false, 'invalid']); assert.match(no.message, /ST-5/);
 });
 
-test('Marini rigs and the TEI drill take no connected equipment; Häny and AHLM machines do', async () => {
+test('Marini rigs and the TEI drill take no connected equipment; Häny and AHLM machines do (the data logger Häny only)', async () => {
   const { fits, takesEquipment, gearManuals } = await import('../equipment.js');
   const gear = [{ id: 'g1', number: 'DPV-H-1', model_code: 'DPV-H', model_category: 'utrustning' }, { id: 'g2', number: 'FM-H-1', model_code: 'FM-H', model_category: 'utrustning' }, { id: 'g3', number: 'ST5VC-1', model_code: 'ST5VC', model_category: 'utrustning' }];
   const hany = { id: 'h', model_code: 'IC310', model_manufacturer: 'HÄNY' }, ahlm = { id: 'a', model_code: 'ST5OV', model_manufacturer: 'AHLM' };
   const marini = { id: 'm', model_code: 'MRC30', model_manufacturer: 'MARINI' }, tei = { id: 't', model_code: 'HEMH-20', model_manufacturer: 'TEI ROCK DRILLS' };
-  assert.ok(fits(gear[0], hany) && fits(gear[1], hany) && fits(gear[0], ahlm) && fits(gear[1], ahlm));
+  assert.ok(fits(gear[0], hany) && fits(gear[1], hany) && !fits(gear[0], ahlm) && fits(gear[1], ahlm));
   assert.ok(!fits(gear[0], marini) && !fits(gear[1], marini) && !fits(gear[0], tei) && !fits(gear[2], hany) && fits(gear[2], ahlm));
   assert.ok(takesEquipment(gear, hany) && takesEquipment(gear, ahlm) && !takesEquipment(gear, marini) && !takesEquipment(gear, tei));
   assert.equal(planConnect([...gear, marini], 'g1', 'm').ok, false);
@@ -62,6 +64,20 @@ test('Marini rigs and the TEI drill take no connected equipment; Häny and AHLM 
   assert.equal(m[1].href, '#/manual/FMH-FLODE');
   assert.deepEqual(gearManuals([gear[0]], models, [[]]).map((x) => x.label), ['Manual - DPV-H']);
   assert.deepEqual(gearManuals([], models, []), []);
+});
+
+test('a running list follows the connections, and nothing is ever deleted from it', () => {
+  const g = { number: 'DPV-H-1', model_name: 'DPV-H dataloggare' }, h = { number: 'IC310-1' };
+  const yes = connectLabel(g, h), no = disconnectLabel(g, h);
+  const it = (label, position, done = false, result = null) => ({ label, position, done, result });
+  assert.deepEqual(noteChange([], g, h, true), { add: yes });
+  assert.equal(noteChange([it(yes, 0)], g, h, true), null, 'once');
+  assert.equal(noteChange([it(yes, 0)], g, h, false).skip.label, yes, 'not done yet: it no longer applies');
+  assert.deepEqual(noteChange([it(yes, 0, true, 'ok')], g, h, false), { add: no }, 'done by a mechanic: it has to come off');
+  assert.equal(noteChange([it(yes, 0, true, 'ok'), it(no, 1)], g, h, true).skip.label, no, 'it never came off');
+  assert.deepEqual(noteChange([it(yes, 0, true, 'ok'), it(no, 1, true, 'ok')], g, h, true), { add: yes }, 'it did come off: connect again');
+  assert.deepEqual(noteChange([it(yes, 0, true, 'na')], g, h, true), { add: yes }, 'a point that was dropped does not count');
+  assert.equal(noteChange([it('Provkörning', 0)], g, h, false), null);
 });
 
 test('the note for the mechanic: connect each unit on the machine, in number order', () => {
