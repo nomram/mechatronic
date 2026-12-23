@@ -1595,3 +1595,95 @@ form > .form-h:first-child { margin-top: 0; }
 .look-sw.list[data-k="minimal"] { grid-template-rows: repeat(3, 4px); align-content: center; gap: 3px; } .look-sw.list[data-k="minimal"] i { background: var(--muted); }
 .look-pill { position: fixed; left: 12px; bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 40; display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--bg); color: var(--text); box-shadow: var(--shadow-lg); font: 600 13px var(--font); cursor: pointer; }
 @media (min-width: 861px) { .look-pill { bottom: 16px; left: 252px; } }
+
+/* ---- the machine list as "Kort" (js/card-view.js): what is connected lies behind the machine's card ------------------------------- */
+.mk-tray { position: sticky; top: calc(64px + env(safe-area-inset-top)); z-index: 18; background: var(--canvas); padding: 8px 0; border-bottom: 1px solid var(--border); border-radius: 0 0 var(--radius) var(--radius); }
+:root[data-list="kort"] .mk-tray h3 { color: var(--muted); }
+.mk-tray.over { background: var(--primary-soft); }
+.mk-tray-row { display: flex; gap: 10px; overflow-x: auto; padding: 6px 2px 2px; align-items: center; }
+.mk-gear { flex: none; width: 190px; display: flex; gap: 9px; align-items: center; text-align: left; padding: 8px; border-radius: var(--radius); background: var(--bg); color: var(--text); border: 1px solid var(--border); border-top: 5px solid var(--c); font: inherit; cursor: grab; }
+.mk-gear > span { display: block; min-width: 0; } .mk-gear b, .mk-gear small { display: block; } .mk-gear small { color: var(--muted); font-size: 11.5px; line-height: 1.3; }
+.mk-gear .mk-warn { color: var(--warn); font-weight: 650; }
+.mk-gear, .mk-badge, .mk-under, .mk-card[data-drag]:not([data-drag=""]) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.mk img { -webkit-user-drag: none; }
+.mk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 30px 10px; align-items: end; justify-items: center; padding: 8px 0 60px; }
+.mk-stack { position: relative; width: 282px; max-width: 100%; padding-top: calc(var(--n, 0) * 36px); }
+.mk-stack:hover { z-index: 15; } .mk-stack:has(.lit) { z-index: 17; } .mk-stack.moving { z-index: 30; }
+.mk-holder { position: relative; height: 392px; }
+.mk-card, .mk-under { position: absolute; inset: 0; border-radius: 18px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-top: 8px solid var(--c); box-shadow: var(--shadow); }
+.mk-card { z-index: 5; display: flex; flex-direction: column; overflow: hidden; cursor: pointer; }
+.mk-under { display: flex; align-items: flex-start; gap: 8px; padding: 7px 12px; font: inherit; text-align: left; cursor: pointer; transform-origin: top center; --x: 0px; --y: 0px; --s: 1; --out: 0px;
+  transform: translate(calc(var(--x) + var(--out)), var(--y)) scale(var(--s)); transition: transform .34s cubic-bezier(.3, 1.35, .45, 1), box-shadow .2s; }
+.mk-under[data-i="1"] { z-index: 4; --y: -36px; --s: .95; }
+.mk-under[data-i="2"] { z-index: 3; --y: -70px; --s: .9; }
+.mk-under[data-i="3"] { z-index: 2; --y: -104px; --s: .85; }
+.mk-under b { font-size: 14px; } .mk-under small { margin-left: auto; font-size: 11.5px; font-weight: 700; color: var(--ok); white-space: nowrap; }
+.mk-under.add { border-style: dashed; } .mk-under.add small { color: var(--warn); }
+.mk-under.drop { border-style: dashed; opacity: .6; } .mk-under.drop small { color: var(--danger); }
+.mk-under.add, .mk-under.drop { border-top-style: solid; }
+/* pointed at: it slides out sideways like an index tab; nothing else moves or fades */
+.mk-under.lit { --out: 36px; box-shadow: 0 0 0 3px var(--c), 0 0 18px var(--c); }
+.mk-under.lit::before { content: ''; position: absolute; left: -40px; top: 0; width: 40px; height: 34px; }   /* so it does not slip away from the pointer */
+.mk-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; padding: 10px 14px 2px; }
+.mk-top > div { min-width: 0; }
+.mk-no { display: block; font-family: var(--font-display); font-size: 19px; font-weight: 750; color: var(--text); }
+.mk-top small { display: block; color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mk-art { position: relative; flex: none; margin: 6px 10px; height: 170px; border-radius: 12px; background: #fff; display: grid; place-items: center; }
+.mk-art:has(> .model-still) { background: var(--surface); }
+.mk-art > .mk-pic, .mk-art > .mk-nopic { grid-area: 1 / 1; }
+.mk-art > .mk-pic { width: 100% !important; height: 100% !important; max-height: 170px; object-fit: contain; border: 0; background: none; transition: transform .2s; }
+.mk-art > .model-still img { width: 100%; height: 100%; object-fit: contain; }
+.mk-art.has > .mk-pic { transform: scale(.85); }
+.mk-nopic { color: #9aa3b4; }
+.mk-text { margin: 4px 14px; font-size: 12.5px; line-height: 1.4; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; flex: none; }
+.mk-facts { margin-top: auto; display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--border); }
+.mk-facts > div { padding: 5px 12px; min-width: 0; border-bottom: 1px solid var(--border); }
+.mk-facts > div:nth-child(odd) { border-right: 1px solid var(--border); }
+.mk-facts small { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.mk-facts b { display: block; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mk-tiles { position: absolute; right: 7px; bottom: 6px; display: flex; flex-direction: column; gap: 6px; }
+.mk-tile { position: relative; --t: var(--ok); } .mk-tile.add { --t: var(--warn); } .mk-tile.drop { --t: var(--danger); } .mk-tile.home { --t: var(--muted); }
+.mk-tile::before { content: ''; position: absolute; inset: -3px -14px; }                  /* "close to it" counts as on it */
+.mk-badge { position: relative; width: 48px; height: 48px; border-radius: 50%; border: 3px solid var(--t); background: #fff; padding: 5px; display: grid; place-items: center; overflow: hidden; cursor: pointer; box-shadow: 0 3px 9px rgba(0, 0, 0, .25); transition: transform .2s, box-shadow .2s; }
+.mk-badge:has(.model-still) { background: var(--surface); }
+.mk-badge > .mk-pic, .mk-badge > .mk-pic img { width: 100% !important; height: 100% !important; object-fit: contain; border: 0; background: none; }
+.mk-badge > .mk-nopic svg { width: 26px; height: 26px; }
+.mk-tile.add .mk-badge { border-style: dashed; } .mk-tile.drop .mk-badge { border-style: dashed; opacity: .55; }
+.mk-tile.lit { z-index: 2; } .mk-tile.lit .mk-badge { box-shadow: 0 0 0 3px var(--c), 0 0 16px var(--c); transform: scale(1.1); }
+.mk-tile em { display: none; position: absolute; right: calc(100% + 8px); top: 50%; transform: translateY(-50%); padding: 3px 10px; border-radius: 999px; background: var(--t); color: var(--bg); font: 700 11.5px var(--font); white-space: nowrap; pointer-events: none; }
+.mk-tile.lit em { display: block; }
+.mk-x { position: absolute; top: -6px; right: -6px; z-index: 1; width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 2px solid var(--bg); background: #6d7587; color: #fff; display: grid; place-items: center; opacity: 0; pointer-events: none; cursor: pointer; transition: opacity .15s; }
+.mk-x:not(.back)::before, .mk-x:not(.back)::after { content: ''; position: absolute; left: 50%; top: 50%; width: 10px; height: 2px; border-radius: 1px; background: currentColor; transform: translate(-50%, -50%) rotate(45deg); }   /* drawn, so it sits dead centre in every font */
+.mk-x:not(.back)::after { transform: translate(-50%, -50%) rotate(-45deg); }
+.mk-x svg { display: block; }
+.mk-x:hover { background: #9a524d; }
+.mk-tile.near .mk-x, .mk-tile:focus-within .mk-x { opacity: 1; pointer-events: auto; }
+@media (hover: hover) { .mk-tile:hover .mk-x { opacity: 1; pointer-events: auto; } }
+/* the buttons under a card: on hover or keyboard; on a touch screen behind "Val" */
+.mk-menu { position: absolute; top: 100%; left: 0; right: 0; z-index: 9; padding-top: 8px; visibility: hidden; opacity: 0; transition: opacity .15s, visibility .15s; }
+.mk-stack.open .mk-menu, .mk-stack:has(:focus-visible) .mk-menu { visibility: visible; opacity: 1; }
+.mk-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 8px; background: var(--bg); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-lg); }
+.mk-choices .btn { min-width: 0; } .mk-choices .mk-wide { grid-column: 1 / -1; }
+.mk-more { display: none; }
+@media (hover: hover) { .mk-stack:hover .mk-menu { visibility: visible; opacity: 1; } }
+@media (hover: none) {
+  .mk-menu { position: static; visibility: visible; opacity: 1; text-align: center; }
+  .mk-more { display: inline-flex; min-height: 40px; height: 40px; min-width: 120px; }
+  .mk-choices { display: none; margin-top: 6px; text-align: left; } .mk-stack.open .mk-choices { display: grid; }
+}
+.mk-flyer, .mk-flyer * { pointer-events: none !important; }
+.mk-flyer { backface-visibility: hidden; box-shadow: 0 26px 44px rgba(0, 0, 0, .34); }
+.mk-shine { position: absolute; top: 0; bottom: 0; left: 0; width: 30%; z-index: 6; pointer-events: none; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .22), transparent); }
+/* dragging */
+.mk-stack.can .mk-card { outline: 3px dashed var(--ok); outline-offset: 3px; } .mk-stack.can.over .mk-card { outline-style: solid; }
+.mk-stack.cannot { opacity: .45; }
+.mk-ghost { position: fixed; z-index: 100; pointer-events: none; transform: translate(-50%, -60%) rotate(-3deg); display: flex; gap: 8px; align-items: center; padding: 8px 14px 8px 8px; border-radius: 14px; background: var(--bg); color: var(--text); border: 2px solid var(--c); box-shadow: var(--shadow-lg); }
+/* what is planned but not sent */
+.mk.pending { padding-bottom: 170px; }
+body:has(.mk-bar) .look-pill, body:has(.mk-bar) .fab { display: none; }                  /* the bar takes their corner while something waits */
+.mk-bar { position: fixed; z-index: 45; left: 12px; right: 12px; bottom: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; max-height: 45vh; overflow: auto; padding: 10px 14px; background: var(--warn-soft); color: var(--text); border: 2px solid var(--warn); border-radius: 14px; box-shadow: var(--shadow-lg); }
+.mk-bar .grow { flex: 1 1 260px; } .mk-bar ul, .mk-sum { margin: 2px 0 0; padding-left: 18px; }
+@media (min-width: 861px) { .mk-bar { left: 252px; } }
+@media (max-width: 860px) { .mk-bar { bottom: calc(76px + env(safe-area-inset-bottom)); } }
+@media (prefers-reduced-motion: reduce) { .mk-under, .mk-menu, .mk-badge, .mk-art > .mk-pic { transition: none; } }
+.look-sw.list[data-k="kort"] { grid-template-columns: 1fr 1fr 1fr; grid-template-rows: 1fr; } .look-sw.list[data-k="kort"] i { border-top: 3px solid var(--primary); }

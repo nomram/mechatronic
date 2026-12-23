@@ -11,6 +11,8 @@ import { toCsv, safeFileName } from '../../modules/csv.js';
 import { todayStockholm } from '../../modules/calendar-range.js';
 import { isoWeek } from '../../modules/holidays-se.js';
 import { equipmentOn, hostOf } from '../../modules/equipment.js';
+import { mountCards } from '../card-view.js';
+import { activeChoice } from '../../modules/looks-core.js';
 
 export async function render(ctx) {
   const { api } = ctx;
@@ -56,10 +58,15 @@ export async function render(ctx) {
     </a>`;
   };
 
-  const list = () => {
+  const shown = () => {
     const ql = q.toLowerCase();
-    const rows = machines.filter((m) => (filter === 'alla' || stateOf(m) === filter)
+    return machines.filter((m) => (filter === 'alla' || stateOf(m) === filter)
       && (!ql || `${m.number} ${m.name} ${m.serial} ${m.order_number} ${m.model_name}`.toLowerCase().includes(ql) || (compactNumber(ql) && compactNumber(m.number).includes(compactNumber(ql)))));
+  };
+  const asCards = () => activeChoice('list') === 'kort' && machines.length > 0;      // "Kort" is drawn by js/card-view.js into the same box
+  const list = () => {
+    if (asCards()) return '';
+    const rows = shown();
     const gear = rows.filter((m) => m.model_category === 'utrustning'), mach = rows.filter((m) => m.model_category !== 'utrustning');     // machines and their equipment (tillbehör) apart
     return rows.length ? html`${mach.length ? html`<div class="grid">${mach.map(card)}</div>` : ''}${gear.length ? html`<h3 class="fleet-sub">Tillbehör och utrustning <span class="count">${gear.length}</span></h3><div class="grid">${gear.map(card)}</div>` : ''}` : html`<div class="empty">${machines.length ? 'Inga maskiner matchar.' : 'Inga maskiner än.'}${ctx.isAdmin && !machines.length ? html`<br>Lägg till den första med knappen <b>Ny maskin</b>.` : ''}</div>`;
   };
@@ -122,8 +129,15 @@ export async function render(ctx) {
       ${ctx.isAdmin ? html`<button class="fab only-mobile" data-act="add">${icon('add', 20)} Ny maskin</button>` : ''}
     </div>`,
     mount(root) {
+      const box = $('#list', root);
+      const cards = mountCards(box, { ctx, machines, models, narrowed: () => filter !== 'alla' || !!q });
+      const drawList = () => { if (asCards()) cards.draw(shown()); else box.innerHTML = list().__raw; };
+      if (asCards()) drawList();
+      // the choice under Utseende changed while this page is open
+      const onLooks = () => { if (box.isConnected) drawList(); else removeEventListener('mp:looks', onLooks); };
+      addEventListener('mp:looks', onLooks);
       const redraw = () => {
-        $('#list', root).innerHTML = list().__raw;
+        drawList();
         $('#fleettitle', root).textContent = HEADING[filter];
         $('#showall', root).classList.toggle('hidden', filter === 'alla');
         $('#tiles', root).querySelectorAll('[data-k]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === filter)));

@@ -1,0 +1,307 @@
+// "Kort": the machine list as cards (Utseende -> Maskinlistan). What is connected to a machine lies behind its card and shows as a round
+// mark on the picture. Press a card for the machine's page, a card behind or a mark to pull that card out of the pile and lay it on top.
+// Connect, move and take off by dragging or with the buttons under a card - NOTHING is sent until it is confirmed in the bar at the bottom.
+import { html, asHtml, modelPic } from './util.js';
+import { icon, openDialog, toast } from './ui.js';
+import { fits, takesEquipment, equipmentOn } from '../modules/equipment.js';
+import { effective, check, stage, unstage, stale, describe, applyOrder } from '../modules/card-draft.js';
+import { stateLabel } from '../modules/availability.js';
+import { specItems } from '../modules/spec-list.js';
+
+const MAKER = { 'HÄNY': '#e8b500', AHLM: '#a8a05a', MARINI: '#e0632c', 'JEAN LUTZ': '#2ba3b8', 'TEI ROCK DRILLS': '#b8433a' };
+const tone = (u) => MAKER[String(u.model_manufacturer || '').toUpperCase()] || 'var(--primary)';
+const KIND = { 'DPV-H': 'en DPV-H', 'FM-H': 'en flödesmätare', ST5VC: 'en vågcell' };
+const isGear = (u) => u.model_category === 'utrustning';
+
+// the planned changes stay while you look around in the app (they are gone on a reload, and belong to the one who made them)
+let draft = {}; let front = {}; let owner = null;
+if (typeof addEventListener === 'function') addEventListener('beforeunload', (e) => { if (Object.keys(draft).length) e.preventDefault(); });
+
+/** wire the card view to the list box of the first page; draw(rows) shows the machines that pass the filter */
+export function mountCards(box, { ctx, machines, models, narrowed }) {
+  const { api } = ctx;
+  if (owner !== (ctx.user && ctx.user.id)) { draft = {}; front = {}; owner = ctx.user && ctx.user.id; }
+  let rows = machines; let busy = false; let drag = null; let swallow = false;
+  const by = (id) => machines.find((m) => m.id === id);
+  const now = () => effective(machines, draft);
+  const hostNow = (id) => { const u = now().find((m) => m.id === id); const h = u && u.host_id && by(u.host_id); return h && !h.archived_at ? h.id : null; };
+  const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // what a machine's pile holds: what is on it, and what is planned to leave it (shown struck out, so it can be taken back)
+  const onPile = (m) => [...equipmentOn(now(), m.id).map((g) => g.id), ...Object.entries(draft).filter(([, d]) => d.base === m.id && d.host !== m.id).map(([id]) => id)]
+    .sort((a, b) => by(a).number.localeCompare(by(b).number));
+  const frontOf = (m) => (front[m.id] && onPile(m).includes(front[m.id]) ? front[m.id] : m.id);
+  const mode = (g, m) => (hostNow(g) !== m ? 'drop' : draft[g] ? 'add' : 'ok');
+  const word = (g, m) => ({ ok: 'Kopplad', add: draft[g] && draft[g].base ? 'Flyttas hit' : 'Läggs till', drop: hostNow(g) ? `Flyttas till ${by(hostNow(g)).number}` : 'Tas bort' }[mode(g, m)]);
+
+  const picture = (u, size) => modelPic(u.model_code, { cls: 'mk-pic', size }) || html`<span class="mk-nopic">${icon('machine', 40)}</span>`;
+  const badge = (u) => {
+    const a = u.availability || { state: 'ledig' };
+    if (isGear(u) && hostNow(u.id) && a.state === 'ledig') return html`<span class="badge ok"><span class="dot"></span>Kopplad</span>`;
+    return html`<span class="badge ${a.state === 'ledig' ? 'ok' : a.state === 'service' ? 'service' : 'rental'}"><span class="dot"></span>${stateLabel(a)}</span>`;
+  };
+  // a round mark on the picture: what is connected (or, on a piece of equipment, the machine it is on) with its own small ×
+  const tile = (u, m, cls) => {
+    const gear = cls === 'home' ? by(m.front) : u;
+    const back = cls === 'add' || cls === 'drop';
+    const label = back ? `Ångra ändringen för ${gear.number}` : `Koppla loss ${gear.number} från ${by(m.id).number}`;
+    return html`<span class="mk-tile ${cls}" style="--c:${tone(u)}">
+      <button type="button" class="mk-badge" data-act="bring" data-unit="${u.id}" data-drag="${cls === 'home' ? '' : u.id}" aria-label="Lägg ${u.number} överst">${picture(u, 40)}</button>
+      <button type="button" class="mk-x ${back ? 'back' : ''}" data-act="${back ? 'undo' : 'off'}" data-unit="${gear.id}" aria-label="${label}" title="${label}">${cls === 'drop' ? icon('undo', 12) : ''}</button>
+      <em>${u.number}</em></span>`;
+  };
+  const face = (m, f) => {
+    const u = by(f); const model = models.find((x) => x.code === u.model_code) || {};
+    const { intro, items } = specItems(model.notes);
+    const facts = items.filter((x) => x.label).slice(0, 4);
+    const tiles = f === m.id ? onPile(m).map((g) => tile(by(g), { id: m.id }, mode(g, m.id))) : [tile(by(m.id), { id: m.id, front: f }, 'home')];
+    return html`<div class="mk-top"><div><a class="mk-no" href="#/m/${encodeURIComponent(u.number)}" data-native="1">${u.number}</a>
+        <small>${[u.model_manufacturer, u.name || u.model_name].filter(Boolean).join(' · ')}</small></div>${badge(u)}</div>
+      <div class="mk-art ${tiles.length ? 'has' : ''}">${picture(u, 120)}${tiles.length ? html`<div class="mk-tiles">${tiles}</div>` : ''}</div>
+      <p class="mk-text">${intro}</p>
+      ${facts.length ? html`<div class="mk-facts">${facts.map((x) => html`<div><small>${x.label}</small><b>${x.value}</b></div>`)}</div>` : ''}`;
+  };
+  const choices = (m, f) => {
+    const u = by(f); const href = `#/m/${encodeURIComponent(u.number)}`;
+    const open = html`<a class="btn sm primary" href="${href}" data-native="1">Öppna profil</a>`;
+    if (isGear(u)) return html`${open}<button type="button" class="btn sm" data-act="move" data-unit="${f}">Flytta</button>${hostNow(f) ? html`<button type="button" class="btn sm danger" data-act="off" data-unit="${f}">Koppla loss</button>` : ''}`;
+    return html`${open}${takesEquipment(machines, u) ? html`<button type="button" class="btn sm" data-act="pick" data-unit="${f}">Koppla tillbehör</button>` : ''}
+      <a class="btn sm" href="${href}/tillganglighet" data-native="1">Boka</a><a class="btn sm" href="${href}/besiktning" data-native="1">Besiktning</a>
+      ${equipmentOn(now(), m.id).map((g) => html`<button type="button" class="btn sm danger mk-wide" data-act="off" data-unit="${g.id}">Koppla loss ${g.number}</button>`)}`;
+  };
+  const stack = (m) => {
+    const f = frontOf(m); const behind = [m.id, ...onPile(m)].filter((x) => x !== f);
+    return html`<div class="mk-stack" data-stack="${m.id}" style="--n:${Math.min(behind.length, 3)}"><div class="mk-holder">
+      ${behind.map((x, i) => html`<button type="button" class="mk-under ${x === m.id ? 'ok' : mode(x, m.id)}" data-i="${Math.min(i + 1, 3)}" data-act="bring" data-unit="${x}" data-drag="${x === m.id ? '' : x}" style="--c:${tone(by(x))}" aria-label="Lägg ${by(x).number} överst"><b>${by(x).number}</b><small>${x === m.id ? 'Maskinen' : word(x, m.id)}</small></button>`)}
+      <div class="mk-card" data-card="${f}" data-drag="${isGear(by(f)) ? f : ''}" style="--c:${tone(by(f))}">${face(m, f)}</div>
+      </div><div class="mk-menu"><button type="button" class="btn sm mk-more" data-act="more">Val</button><div class="mk-choices">${choices(m, f)}</div></div>
+    </div>`;
+  };
+
+  function draw(next) {
+    if (next) rows = next;
+    const wanted = new Set(rows.map((m) => m.id));
+    const piles = machines.filter((m) => !isGear(m) && !m.archived_at && (wanted.has(m.id) || onPile(m).some((g) => wanted.has(g))));
+    const free = machines.filter((g) => isGear(g) && !g.archived_at && !hostNow(g.id) && (!narrowed() || wanted.has(g.id)));
+    const changes = describe(machines, draft);
+    box.innerHTML = asHtml(html`<div class="mk ${changes.length ? 'pending' : ''}">
+      <div class="mk-tray" data-drop="tray"><h3>Lediga tillbehör</h3><div class="mk-tray-row">${free.length ? free.map((g) => html`<button type="button" class="mk-gear" data-act="info" data-unit="${g.id}" data-drag="${g.id}" style="--c:${tone(g)}">${picture(g, 40)}<span><b>${g.number}</b><small>${g.name || g.model_name}</small>${draft[g.id] ? html`<small class="mk-warn">Tas bort, inte skickat</small>` : ''}</span></button>`) : html`<p class="muted small">Inga lediga tillbehör. Dra hit ett för att koppla loss det.</p>`}</div></div>
+      <p class="muted small">Dra ett tillbehör till en maskin för att koppla eller flytta det. Inget skickas förrän du bekräftar.</p>
+      <div class="mk-grid">${piles.length ? piles.map(stack) : html`<div class="empty">Inga maskiner matchar.</div>`}</div>
+      ${changes.length ? html`<div class="mk-bar" role="status"><div class="grow"><b>Inte skickat än: ${changes.length} ${changes.length === 1 ? 'ändring' : 'ändringar'}</b>
+        <ul>${changes.map((c) => html`<li>${c.text} <button type="button" class="btn text sm" data-act="undo" data-unit="${c.id}">Ångra</button></li>`)}</ul></div>
+        <button type="button" class="btn" data-act="undoall">Ångra allt</button><button type="button" class="btn primary" data-act="review">Granska och bekräfta</button></div>` : ''}
+    </div>`);
+  }
+
+  // ---- planning changes -----------------------------------------------------------------------------------------------------------
+  const plan = (gearId, hostId) => { draft = stage(machines, draft, gearId, hostId); if (hostId) front[hostId] = null; draw(); };
+  async function connect(gearId, hostId) {
+    const g = by(gearId); if (hostNow(gearId) === hostId) return;
+    const v = check(machines, draft, gearId, hostId);
+    if (v.ok) return plan(gearId, hostId);
+    if (v.conflict !== 'host_has') return toast(v.message, { error: true });
+    let off = false;
+    await openDialog({
+      body: html`<div class="stack"><h2>Det sitter redan ${KIND[g.model_code] || 'en sådan'} där</h2><p><b>${v.unit}</b> är kopplad till <b>${v.host}</b>. En maskin kan bara ha en av varje sort.</p>
+        <p>Koppla loss ${v.unit} först om du vill sätta dit ${g.number}.</p><div class="actions"><button type="button" class="btn" data-act="off">Koppla loss ${v.unit}</button><button type="button" class="btn primary" data-act="close">Okej</button></div></div>`,
+      on: { off: (el, e, c) => { off = true; c.close(); } },
+    });
+    if (off) plan(v.unit_id, null);
+  }
+  async function disconnect(gearId) {
+    const host = hostNow(gearId); if (!host) return;
+    let yes = false;
+    await openDialog({
+      body: html`<div class="stack"><h2>Koppla loss?</h2><p>Vill du koppla loss <b>${by(gearId).number}</b> från <b>${by(host).number}</b>?</p>
+        <p class="muted small">Inget skickas förrän du bekräftar längst ner.</p><div class="actions"><button type="button" class="btn text" data-act="close">Avbryt</button><button type="button" class="btn primary" data-act="yes">Ja, koppla loss</button></div></div>`,
+      on: { yes: (el, e, c) => { yes = true; c.close(); } },
+    });
+    if (yes) plan(gearId, null);
+  }
+  // choosing from a list, for those who would rather press than drag
+  async function choose(title, list, note) {
+    let picked = null;
+    await openDialog({
+      body: html`<div class="stack"><h2>${title}</h2><div class="list pick-list">${list.length ? list.map((u) => html`<button type="button" class="item pick" data-act="take" data-unit="${u.id}">${picture(u, 40)}<span class="grow"><b>${u.number}</b> <span class="muted">${u.name || u.model_name}</span><br><span class="muted small">${note(u)}</span></span></button>`) : html`<div class="empty">Det finns inget som passar.</div>`}</div>
+        <div class="actions"><button type="button" class="btn text" data-act="close">Avbryt</button></div></div>`,
+      on: { take: (el, e, c) => { picked = el.dataset.unit; c.close(); } },
+    });
+    return picked;
+  }
+  async function review() {
+    let go = false;
+    const changes = describe(machines, draft);
+    const out = [...new Set(changes.flatMap((c) => [c.from, c.to]).filter(Boolean))].map(by).filter((m) => (m.availability || {}).state && m.availability.state !== 'ledig');
+    const gearOut = changes.map((c) => by(c.id)).filter((g) => (g.availability || {}).state && g.availability.state !== 'ledig');
+    await openDialog({
+      body: html`<div class="stack"><h2>Stämmer det här?</h2><ul class="mk-sum">${changes.map((c) => html`<li>${c.text}</li>`)}</ul>
+        ${[...out, ...gearOut].map((u) => html`<div class="banner service">${u.number}: ${stateLabel(u.availability)}</div>`)}
+        <p class="muted small">Har maskinen en påbörjad lista Före utlämning uppdateras den. Annars kommer "Koppla ... till ..." med när listan startas.</p>
+        <div class="actions"><button type="button" class="btn text" data-act="close">Inte än</button><button type="button" class="btn primary" data-act="yes">Ja, skicka</button></div></div>`,
+      on: { yes: (el, e, c) => { go = true; c.close(); } },
+    });
+    if (go) await send();
+  }
+  async function send() {
+    if (busy) return; busy = true;
+    try {
+      const fresh = await api.machines.list();
+      const changed = stale(fresh, draft);
+      if (changed.length) {
+        const names = changed.map((id) => (by(id) || {}).number || '?').join(', ');
+        for (const id of changed) delete draft[id];
+        toast(`Någon annan har ändrat ${names} under tiden. Inget skickades - titta igen och bekräfta på nytt.`, { error: true, ms: 8000 });
+        return ctx.refresh();
+      }
+      for (const step of applyOrder(fresh, draft)) {
+        if (step.op === 'disconnect') { await api.machines.disconnectEquipment(step.gear); continue; }
+        const r = await api.machines.connectEquipment(step.gear, step.host, { replace: true });
+        if (!r.ok) throw new Error(`Det sitter redan ${r.unit || 'en sådan'} på ${r.host || 'maskinen'}.`);
+      }
+      draft = {}; toast('Skickat.'); ctx.refresh();
+    } catch (e) {
+      draft = {}; toast(`${e.message || 'Det gick inte att skicka.'} Titta på korten: en del kan vara ändrat.`, { error: true, ms: 8000 }); ctx.refresh();
+    } finally { busy = false; }
+  }
+
+  // ---- pulling a card out of the pile ----------------------------------------------------------------------------------------------
+  const play = async (el, frames, opts) => {
+    const a = el.animate(frames, { fill: 'both', easing: 'ease-in-out', ...opts });
+    await Promise.race([a.finished.catch(() => {}), new Promise((r) => setTimeout(r, opts.duration + 150))]);
+    return a;
+  };
+  const inert = (el) => { el.querySelectorAll('.mk-x').forEach((x) => x.remove()); [el, ...el.querySelectorAll('*')].forEach((x) => ['data-act', 'data-drag', 'data-card', 'data-unit', 'href'].forEach((a) => x.removeAttribute(a))); el.classList.add('mk-flyer'); el.setAttribute('aria-hidden', 'true'); el.setAttribute('inert', ''); return el; };
+  async function bring(el) {
+    if (busy) return;
+    const old = el.closest('.mk-stack'); const m = by(old.dataset.stack); const id = el.dataset.unit; const was = frontOf(m);
+    const swap = () => { front[m.id] = id === m.id ? null : id; draw(); return box.querySelector(`[data-stack="${m.id}"]`); };
+    const under = old.querySelector(`.mk-under[data-unit="${id}"]`);
+    if (!under || still() || !under.animate) return void swap();
+    busy = true;
+    let st = old;
+    try {
+      // 1. a full copy of the card stands in for it, still behind the others, and is pulled out to the side
+      const holder = old.querySelector('.mk-holder'); const r = holder.getBoundingClientRect();
+      const dir = innerWidth - r.right >= r.left ? 1 : -1; const dx = dir * (r.width + 24);
+      const at = getComputedStyle(under); const t0 = at.transform;
+      const tmp = document.createElement('div');
+      tmp.innerHTML = asHtml(html`<div class="mk-card" style="--c:${tone(by(id))}">${face(m, id)}</div>`);
+      const fly = inert(tmp.firstElementChild); fly.style.zIndex = at.zIndex;
+      holder.appendChild(fly); under.style.visibility = 'hidden'; old.classList.add('moving'); unlight();
+      const out = `perspective(1200px) translate(${dx}px,-26px) rotateY(${-16 * dir}deg) rotate(${-7 * dir}deg)`;
+      const first = await play(fly, [{ transform: t0 }, { transform: out }], { duration: 360 });
+      // 2. clear of the pile: now it goes on top, and the card that was in front slips back into its place
+      const before = inert(old.querySelector('.mk-card:not(.mk-flyer)'));
+      st = swap(); st.classList.add('moving');
+      const next = st.querySelector('.mk-holder'); const real = next.querySelector('.mk-card'); const slot = next.querySelector(`.mk-under[data-unit="${was}"]`);
+      real.style.visibility = 'hidden'; fly.style.transform = out; first.cancel(); fly.style.zIndex = 20; next.appendChild(fly);
+      let back = Promise.resolve();
+      if (slot) {
+        const to = getComputedStyle(slot); before.style.zIndex = to.zIndex; slot.style.visibility = 'hidden'; next.appendChild(before);
+        back = play(before, [{ transform: 'none' }, { transform: to.transform }], { duration: 340 }).then(() => { before.remove(); slot.style.visibility = ''; });
+      }
+      await Promise.all([back, play(fly, [{ transform: out }, { transform: `perspective(1200px) translate(${dir * 70}px,-44px) rotateY(${-7 * dir}deg) rotate(${3 * dir}deg) scale(1.07)`, offset: 0.55 }, { transform: 'none' }], { duration: 460 })]);
+      // 3. landed: the real card takes over, with a faint light passing over it
+      real.style.visibility = ''; fly.remove();
+      const shine = document.createElement('i'); shine.className = 'mk-shine'; real.appendChild(shine);
+      await play(shine, [{ transform: 'translateX(-160%) skewX(-18deg)' }, { transform: 'translateX(360%) skewX(-18deg)' }], { duration: 650, easing: 'ease-out' });
+      shine.remove();
+    } catch { front[m.id] = id === m.id ? null : id; draw(); }
+    st.classList.remove('moving'); busy = false;
+  }
+
+  // ---- pointing: the card that belongs to a mark slides out to the side like an index tab --------------------------------------------
+  const unlight = () => box.querySelectorAll('.lit, .near').forEach((x) => x.classList.remove('lit', 'near'));
+  function light(el, held) {
+    const st = el.closest('.mk-stack'); if (!st || busy) return;
+    unlight();
+    st.querySelectorAll(`.mk-under[data-unit="${el.dataset.unit}"]`).forEach((x) => x.classList.add('lit'));
+    st.querySelectorAll(`.mk-badge[data-unit="${el.dataset.unit}"]`).forEach((x) => { x.parentElement.classList.add('lit'); if (held) x.parentElement.classList.add('near'); });
+  }
+  const pointed = (e) => { const t = e.target.closest('.mk-tile, .mk-under'); return t && (t.classList.contains('mk-under') ? t : t.querySelector('.mk-badge')); };
+  box.addEventListener('pointerover', (e) => { if (e.pointerType !== 'mouse' || (drag && drag.ghost) || e.target.closest('.mk-tile.lit')) return; const t = pointed(e); if (t) light(t); else unlight(); });
+  box.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') unlight(); });
+  box.addEventListener('focusin', (e) => { const t = pointed(e); if (t && t.matches(':focus-visible')) light(t); });
+
+  // ---- dragging (mouse: just drag; finger: hold a moment, then drag) ----------------------------------------------------------------
+  const lift = () => {
+    if (!drag || drag.ghost) return;
+    const u = by(drag.id); if (!u) return;
+    if (drag.touch && navigator.vibrate) navigator.vibrate(12);
+    const g = document.createElement('div'); g.className = 'mk-ghost'; g.style.setProperty('--c', tone(u));
+    g.innerHTML = asHtml(html`${picture(u, 40)}<b>${u.number}</b>`);
+    g.style.left = `${drag.x}px`; g.style.top = `${drag.y}px`; document.body.appendChild(g); drag.ghost = g; unlight();
+    for (const st of box.querySelectorAll('.mk-stack')) { const h = by(st.dataset.stack); st.classList.add(fits(u, h) ? 'can' : 'cannot'); }
+  };
+  const under = (e) => { const el = document.elementFromPoint(e.clientX, e.clientY); return el && (el.closest('.mk-stack') || el.closest('[data-drop="tray"]')); };
+  const move = (e) => {
+    if (!drag || e.pointerId !== drag.pointer) return;
+    const far = Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > 8;
+    drag.x = e.clientX; drag.y = e.clientY;
+    if (!drag.ghost) { if (far && !drag.touch) lift(); else if (far) end(); return; }        // a finger that moves before the hold is scrolling
+    drag.moved = drag.moved || far;
+    drag.ghost.style.left = `${drag.x}px`; drag.ghost.style.top = `${drag.y}px`;
+    box.querySelectorAll('.over').forEach((x) => x.classList.remove('over'));
+    const t = under(e); if (t) t.classList.add('over');
+    if (e.clientY < 90) scrollBy(0, -14); else if (e.clientY > innerHeight - 110) scrollBy(0, 14);
+  };
+  const hold = (e) => { if (drag && drag.ghost) e.preventDefault(); };                       // a lifted card must not scroll the page
+  function end() {
+    if (!drag) return;
+    clearTimeout(drag.timer); if (drag.ghost) drag.ghost.remove(); drag = null;
+    box.querySelectorAll('.over, .can, .cannot').forEach((x) => x.classList.remove('over', 'can', 'cannot'));
+    removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', end); removeEventListener('touchmove', hold);
+  }
+  function up(e) {
+    if (!drag || e.pointerId !== drag.pointer) return;
+    const d = drag; const t = d.ghost ? under(e) : null; end();
+    if (!d.ghost) return;
+    swallow = true; setTimeout(() => { swallow = false; }, 60);
+    if (d.touch && !d.moved) { if (d.el.matches('.mk-badge, .mk-under')) light(d.el, true); return; }      // held and let go: show its ×
+    if (!t) return;
+    if (t.dataset.drop === 'tray') disconnect(d.id); else connect(d.id, t.dataset.stack);
+  }
+  box.addEventListener('pointerdown', (e) => {
+    const el = e.target.closest('[data-drag]'); if (!el || !el.dataset.drag || busy || e.button > 0 || e.target.closest('.mk-x, a')) return;
+    end();
+    drag = { id: el.dataset.drag, el, pointer: e.pointerId, touch: e.pointerType !== 'mouse', x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, ghost: null, moved: false };
+    if (drag.touch) drag.timer = setTimeout(lift, 350);
+    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', end); addEventListener('touchmove', hold, { passive: false });
+  });
+  box.addEventListener('dragstart', (e) => { if (e.target.closest('.mk')) e.preventDefault(); });
+  box.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-drag]:not([data-drag=""])')) e.preventDefault(); });
+
+  // ---- pressing ----------------------------------------------------------------------------------------------------------------------
+  const acts = {
+    bring: (el) => bring(el),
+    off: (el) => disconnect(el.dataset.unit),
+    undo: (el) => { draft = unstage(machines, draft, el.dataset.unit); draw(); },
+    undoall: () => { draft = {}; draw(); },
+    review: () => review(),
+    more: (el) => { el.closest('.mk-stack').classList.toggle('open'); },
+    pick: async (el) => {
+      const host = by(el.dataset.unit);
+      const list = machines.filter((g) => isGear(g) && !g.archived_at && hostNow(g.id) !== host.id && fits(g, host));
+      const id = await choose(`Koppla till ${host.number}`, list, (g) => (hostNow(g.id) ? `sitter på ${by(hostNow(g.id)).number}` : 'ledig att koppla'));
+      if (id) await connect(id, host.id);
+    },
+    move: async (el) => {
+      const g = by(el.dataset.unit);
+      const list = machines.filter((h) => !isGear(h) && !h.archived_at && hostNow(g.id) !== h.id && fits(g, h));
+      const id = await choose(`${hostNow(g.id) ? 'Flytta' : 'Koppla'} ${g.number} till`, list, (h) => stateLabel(h.availability || { state: 'ledig' }));
+      if (id) await connect(g.id, id);
+    },
+    info: async (el) => { await acts.move(el); },
+  };
+  box.addEventListener('click', (e) => {
+    if (swallow) { e.preventDefault(); e.stopPropagation(); return; }
+    if (!box.querySelector('.mk')) return;
+    const el = e.target.closest('[data-act]');
+    if (el && acts[el.dataset.act]) { e.preventDefault(); e.stopPropagation(); return void acts[el.dataset.act](el); }
+    if (e.target.closest('a, button, .mk-tile')) return;                                    // a near miss on a mark is not a press on the card
+    const card = e.target.closest('[data-card]'); if (card) ctx.go(`#/m/${encodeURIComponent(by(card.dataset.card).number)}`);
+  });
+  box.addEventListener('keydown', (e) => { if (e.key === 'Escape') { end(); unlight(); } });
+
+  return { draw };
+}

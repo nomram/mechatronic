@@ -1,7 +1,7 @@
 // "Utseende" (the choices; the picker is js/looks.js). Three independent choices, each one attribute on the page (css/app.css):
 //   Stil          [data-look]     colours, corners, type      (Standard, Industri, Lugn, Papper, Blåkopia, Svart, Verkstad, Extra tydlig)
 //   Täthet        [data-density]  how much fits on the screen (Normal, Tät, Mycket tät) - works with every Stil
-//   Maskinlistan  [data-list]     how the machines are laid out (Rutor, Lista, Stora bilder, Små rutor, Tabell, Minimal)
+//   Maskinlistan  [data-list]     how the machines are laid out (Rutor, Lista, Stora bilder, Små rutor, Tabell, Minimal, Kort)
 // The choice is remembered on this phone or computer. ?look=g&tathet=mini&lista=tabell in the address previews a choice without saving it.
 // Everything a person reads is plain Swedish: what each choice looks like in one sentence, and one button back to how it was.
 
@@ -27,6 +27,7 @@ export const LISTS = [
   { key: 'smaa', name: 'Små rutor', text: 'Många små rutor med bild, nummer och status.' },
   { key: 'tabell', name: 'Tabell', text: 'Rader som i en tabell, med liten bild.' },
   { key: 'minimal', name: 'Minimal', text: 'En tunn rad per maskin, utan bilder. Tar minst plats.' },
+  { key: 'kort', name: 'Kort', text: 'Maskinkort. Tillbehör ligger bakom och kan dras till en annan maskin.' },
 ];
 
 /** the three choices in one table: the page attribute, what is remembered, the address word for a preview, the one that means "as before" */
@@ -54,5 +55,6 @@ export function applyLooks(search = (typeof location !== 'undefined' ? location.
   }
   return out;
 }
-export function setChoice(kind, k) { const s = SETTINGS[kind]; if (!s || !valid(s, k)) return; write(s.store, k, s.dflt); applyLooks(''); }
-export function resetLooks() { for (const s of Object.values(SETTINGS)) write(s.store, s.dflt, s.dflt); applyLooks(''); }
+const changed = () => { if (typeof window !== 'undefined' && window.dispatchEvent) window.dispatchEvent(new Event('mp:looks')); };   // a page that draws by choice redraws
+export function setChoice(kind, k) { const s = SETTINGS[kind]; if (!s || !valid(s, k)) return; write(s.store, k, s.dflt); applyLooks(''); changed(); }
+export function resetLooks() { for (const s of Object.values(SETTINGS)) write(s.store, s.dflt, s.dflt); applyLooks(''); changed(); }
