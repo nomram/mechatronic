@@ -27,7 +27,7 @@ test('every look, density and list has a stylesheet block, and the words are pla
 });
 test('the choices are applied, remembered, previewed from the address and put back with one call', () => {
   const { attrs, store } = fakeDom();
-  assert.deepEqual(applyLooks(''), { look: 'a', density: 'normal', list: 'rutor' }); assert.equal(attrs.size, 0, 'the standard choices put nothing on the page');
+  assert.deepEqual(applyLooks(''), { look: 'a', density: 'normal', list: 'kort' }); assert.equal(attrs.size, 0, 'the standard choices put nothing on the page');
   setChoice('look', 'g'); setChoice('density', 'mini'); setChoice('list', 'tabell');
   assert.equal(attrs.get('data-look'), 'g'); assert.equal(attrs.get('data-density'), 'mini'); assert.equal(attrs.get('data-list'), 'tabell'); assert.equal(store.get('mp_look'), 'g');
   assert.equal(activeChoice('density'), 'mini');

@@ -1,7 +1,7 @@
 // "Utseende" (the choices; the picker is js/looks.js). Three independent choices, each one attribute on the page (css/app.css):
 //   Stil          [data-look]     colours, corners, type      (Standard, Industri, Lugn, Papper, Blåkopia, Svart, Verkstad, Extra tydlig)
 //   Täthet        [data-density]  how much fits on the screen (Normal, Tät, Mycket tät) - works with every Stil
-//   Maskinlistan  [data-list]     how the machines are laid out (Rutor, Lista, Stora bilder, Små rutor, Tabell, Minimal, Kort)
+//   Maskinlistan  [data-list]     how the machines are laid out (Kort, Rutor, Lista, Stora bilder, Små rutor, Tabell, Minimal)
 // The choice is remembered on this phone or computer. ?look=g&tathet=mini&lista=tabell in the address previews a choice without saving it.
 // Everything a person reads is plain Swedish: what each choice looks like in one sentence, and one button back to how it was.
 
@@ -21,20 +21,20 @@ export const DENSITIES = [
   { key: 'mini', name: 'Mycket tät', text: 'Så mycket som möjligt på en gång, med små knappar och liten text.' },
 ];
 export const LISTS = [
+  { key: 'kort', name: 'Kort', text: 'Maskinkort. Tillbehör ligger bakom och kan dras till en annan maskin.' },
   { key: 'rutor', name: 'Rutor', text: 'Flera maskiner bredvid varandra.' },
   { key: 'lista', name: 'Lista', text: 'En maskin per rad. Tar mindre plats.' },
   { key: 'bilder', name: 'Stora bilder', text: 'Stora bilder som är lätta att känna igen.' },
   { key: 'smaa', name: 'Små rutor', text: 'Många små rutor med bild, nummer och status.' },
   { key: 'tabell', name: 'Tabell', text: 'Rader som i en tabell, med liten bild.' },
   { key: 'minimal', name: 'Minimal', text: 'En tunn rad per maskin, utan bilder. Tar minst plats.' },
-  { key: 'kort', name: 'Kort', text: 'Maskinkort. Tillbehör ligger bakom och kan dras till en annan maskin.' },
 ];
 
 /** the three choices in one table: the page attribute, what is remembered, the address word for a preview, the one that means "as before" */
 export const SETTINGS = {
   look: { attr: 'data-look', store: 'mp_look', param: 'look', dflt: 'a', items: LOOKS },
   density: { attr: 'data-density', store: 'mp_density', param: 'tathet', dflt: 'normal', items: DENSITIES },
-  list: { attr: 'data-list', store: 'mp_list', param: 'lista', dflt: 'rutor', items: LISTS },
+  list: { attr: 'data-list', store: 'mp_list', param: 'lista', dflt: 'kort', items: LISTS },
 };
 const valid = (s, k) => s.items.some((x) => x.key === k);
 const read = (key) => { try { return localStorage.getItem(key); } catch { return null; } };

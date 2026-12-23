@@ -2,9 +2,10 @@
 // what only an administrator gets - administrator improvements are one general line). Plain Swedish, short, no technical words.
 // To release: put a new entry FIRST with a new `id` (the date) - people who have not seen that id get the notice once.
 export const CHANGELOG = [
-  { id: '2026-12-23', title: 'Maskinerna som kort', items: [
-    'Nytt val under Utseende, Maskinlistan: Kort. Tillbehören ligger bakom maskinens kort och syns som runda märken på bilden.',
-    'Tryck på ett märke så dras det kortet ur leken. Dra ett tillbehör till en annan maskin för att flytta det, eller tryck på × för att koppla loss.',
+  { id: '2026-12-23', title: 'Maskinerna visas nu som kort', items: [
+    'Första sidan visar maskinerna som kort. Vill du ha rutorna igen väljer du Rutor under Utseende, Maskinlistan.',
+    'Tillbehören ligger bakom maskinens kort och syns som runda märken på bilden. Tryck på ett märke så dras det kortet ur leken.',
+    'Dra ett tillbehör till en annan maskin för att flytta det, eller tryck på × för att koppla loss. Ett ledigt tillbehör kan du trycka på.',
     'Inget skickas förrän du har tryckt Granska och bekräfta längst ner.',
   ] },
   { id: '2026-12-21', title: 'Maskinparken för externa användare', items: [

@@ -5,7 +5,7 @@ import { html, asHtml, modelPic } from './util.js';
 import { icon, openDialog, toast } from './ui.js';
 import { fits, takesEquipment, equipmentOn } from '../modules/equipment.js';
 import { effective, check, stage, unstage, stale, describe, applyOrder } from '../modules/card-draft.js';
-import { stateLabel } from '../modules/availability.js';
+import { stateLabel, daysRemainingLabel } from '../modules/availability.js';
 import { specItems } from '../modules/spec-list.js';
 
 const MAKER = { 'HÄNY': '#e8b500', AHLM: '#a8a05a', MARINI: '#e0632c', 'JEAN LUTZ': '#2ba3b8', 'TEI ROCK DRILLS': '#b8433a' };
@@ -49,6 +49,12 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
       <button type="button" class="mk-x ${back ? 'back' : ''}" data-act="${back ? 'undo' : 'off'}" data-unit="${gear.id}" aria-label="${label}" title="${label}">${cls === 'drop' ? icon('undo', 12) : ''}</button>
       <em>${u.number}</em></span>`;
   };
+  // how long it is away, the serial number and what else is fitted - the same things the other lists show
+  const line = (u) => {
+    const a = u.availability || { state: 'ledig' };
+    const parts = [a.state !== 'ledig' && a.days_remaining ? daysRemainingLabel(a.days_remaining) : '', u.serial ? `Serienr ${u.serial}` : '', ...(u.accessories || [])].filter(Boolean);
+    return parts.length ? html`<div class="mk-line">${parts.map((x) => html`<span>${x}</span>`)}</div>` : '';
+  };
   const face = (m, f) => {
     const u = by(f); const model = models.find((x) => x.code === u.model_code) || {};
     const { intro, items } = specItems(model.notes);
@@ -56,6 +62,7 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
     const tiles = f === m.id ? onPile(m).map((g) => tile(by(g), { id: m.id }, mode(g, m.id))) : [tile(by(m.id), { id: m.id, front: f }, 'home')];
     return html`<div class="mk-top"><div><a class="mk-no" href="#/m/${encodeURIComponent(u.number)}" data-native="1">${u.number}</a>
         <small>${[u.model_manufacturer, u.name || u.model_name].filter(Boolean).join(' · ')}</small></div>${badge(u)}</div>
+      ${line(u)}
       <div class="mk-art ${tiles.length ? 'has' : ''}">${picture(u, 120)}${tiles.length ? html`<div class="mk-tiles">${tiles}</div>` : ''}</div>
       <p class="mk-text">${intro}</p>
       ${facts.length ? html`<div class="mk-facts">${facts.map((x) => html`<div><small>${x.label}</small><b>${x.value}</b></div>`)}</div>` : ''}`;
@@ -84,7 +91,7 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
     const free = machines.filter((g) => isGear(g) && !g.archived_at && !hostNow(g.id) && (!narrowed() || wanted.has(g.id)));
     const changes = describe(machines, draft);
     box.innerHTML = asHtml(html`<div class="mk ${changes.length ? 'pending' : ''}">
-      <div class="mk-tray" data-drop="tray"><h3>Lediga tillbehör</h3><div class="mk-tray-row">${free.length ? free.map((g) => html`<button type="button" class="mk-gear" data-act="info" data-unit="${g.id}" data-drag="${g.id}" style="--c:${tone(g)}">${picture(g, 40)}<span><b>${g.number}</b><small>${g.name || g.model_name}</small>${draft[g.id] ? html`<small class="mk-warn">Tas bort, inte skickat</small>` : ''}</span></button>`) : html`<p class="muted small">Inga lediga tillbehör. Dra hit ett för att koppla loss det.</p>`}</div></div>
+      <div class="mk-tray" data-drop="tray"><h3>Lediga tillbehör</h3><div class="mk-tray-row">${free.length ? free.map((g) => html`<button type="button" class="mk-gear" data-act="info" data-unit="${g.id}" data-drag="${g.id}" style="--c:${tone(g)}">${picture(g, 40)}<span><b>${g.number}</b><small>${g.name || g.model_name}</small>${g.availability && g.availability.state !== 'ledig' ? html`<small class="mk-warn">${stateLabel(g.availability)}</small>` : ''}${draft[g.id] ? html`<small class="mk-warn">Tas bort, inte skickat</small>` : ''}</span></button>`) : html`<p class="muted small">Inga lediga tillbehör. Dra hit ett för att koppla loss det.</p>`}</div></div>
       <p class="muted small">Dra ett tillbehör till en maskin för att koppla eller flytta det. Inget skickas förrän du bekräftar.</p>
       <div class="mk-grid">${piles.length ? piles.map(stack) : html`<div class="empty">Inga maskiner matchar.</div>`}</div>
       ${changes.length ? html`<div class="mk-bar" role="status"><div class="grow"><b>Inte skickat än: ${changes.length} ${changes.length === 1 ? 'ändring' : 'ändringar'}</b>
@@ -119,13 +126,14 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
     if (yes) plan(gearId, null);
   }
   // choosing from a list, for those who would rather press than drag
-  async function choose(title, list, note) {
-    let picked = null;
+  async function choose(title, list, note, self) {
+    let picked = null; let see = false;
     await openDialog({
       body: html`<div class="stack"><h2>${title}</h2><div class="list pick-list">${list.length ? list.map((u) => html`<button type="button" class="item pick" data-act="take" data-unit="${u.id}">${picture(u, 40)}<span class="grow"><b>${u.number}</b> <span class="muted">${u.name || u.model_name}</span><br><span class="muted small">${note(u)}</span></span></button>`) : html`<div class="empty">Det finns inget som passar.</div>`}</div>
-        <div class="actions"><button type="button" class="btn text" data-act="close">Avbryt</button></div></div>`,
-      on: { take: (el, e, c) => { picked = el.dataset.unit; c.close(); } },
+        <div class="actions">${self ? html`<button type="button" class="btn" data-act="see">Öppna ${self.number}</button>` : ''}<button type="button" class="btn text" data-act="close">Avbryt</button></div></div>`,
+      on: { take: (el, e, c) => { picked = el.dataset.unit; c.close(); }, see: (el, e, c) => { see = true; c.close(); } },
     });
+    if (see) ctx.go(`#/m/${encodeURIComponent(self.number)}`);
     return picked;
   }
   async function review() {
@@ -272,6 +280,12 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
   box.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-drag]:not([data-drag=""])')) e.preventDefault(); });
 
   // ---- pressing ----------------------------------------------------------------------------------------------------------------------
+  // a piece of equipment: pick the machine it goes on (from the free ones above, its own page is offered too)
+  const place = async (g, self) => {
+    const list = machines.filter((h) => !isGear(h) && !h.archived_at && hostNow(g.id) !== h.id && fits(g, h));
+    const id = await choose(`${hostNow(g.id) ? 'Flytta' : 'Koppla'} ${g.number} till`, list, (h) => stateLabel(h.availability || { state: 'ledig' }), self);
+    if (id) await connect(g.id, id);
+  };
   const acts = {
     bring: (el) => bring(el),
     off: (el) => disconnect(el.dataset.unit),
@@ -285,13 +299,8 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
       const id = await choose(`Koppla till ${host.number}`, list, (g) => (hostNow(g.id) ? `sitter på ${by(hostNow(g.id)).number}` : 'ledig att koppla'));
       if (id) await connect(id, host.id);
     },
-    move: async (el) => {
-      const g = by(el.dataset.unit);
-      const list = machines.filter((h) => !isGear(h) && !h.archived_at && hostNow(g.id) !== h.id && fits(g, h));
-      const id = await choose(`${hostNow(g.id) ? 'Flytta' : 'Koppla'} ${g.number} till`, list, (h) => stateLabel(h.availability || { state: 'ledig' }));
-      if (id) await connect(g.id, id);
-    },
-    info: async (el) => { await acts.move(el); },
+    move: (el) => place(by(el.dataset.unit)),
+    info: (el) => place(by(el.dataset.unit), by(el.dataset.unit)),
   };
   box.addEventListener('click', (e) => {
     if (swallow) { e.preventDefault(); e.stopPropagation(); return; }
