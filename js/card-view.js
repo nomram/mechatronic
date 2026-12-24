@@ -215,25 +215,32 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
       holder.appendChild(fly); under.style.visibility = 'hidden'; old.classList.add('moving'); unlight();
       const out = `perspective(1200px) translate(${dx}px,-26px) rotateY(${-16 * dir}deg) rotate(${-7 * dir}deg)`;
       const first = await play(fly, [{ transform: t0 }, { transform: out }], { duration: 360 });
-      // 2. clear of the pile: now it goes on top, and the card that was in front slips back into its place
-      const before = inert(old.querySelector('.mk-card:not(.mk-flyer)'));
+      // 2. clear of the pile: now it goes on top and lands. Until it is there, the card that was in front stays where it is with its
+      // picture and words, and the rest of the pile does not move either
+      const front0 = old.querySelector('.mk-card:not(.mk-flyer)'); const rest = getComputedStyle(front0).boxShadow;
+      const were = new Map([...old.querySelectorAll('.mk-under')].map((u) => [u.dataset.unit, getComputedStyle(u).transform]));
+      const before = inert(front0); before.style.boxShadow = rest; before.style.zIndex = 5;
       st = swap(); st.classList.add('moving');
       const next = st.querySelector('.mk-holder'); const real = next.querySelector('.mk-card'); const slot = next.querySelector(`.mk-under[data-unit="${was}"]`);
-      real.style.visibility = 'hidden'; next.querySelectorAll('img').forEach((i) => { i.loading = 'eager'; }); fly.style.transform = out; first.cancel(); fly.style.zIndex = 20; next.appendChild(fly);
-      let back = Promise.resolve();
-      if (slot) {
-        const to = getComputedStyle(slot); before.style.zIndex = to.zIndex;
-        const label = document.createElement('div'); label.className = slot.className.replace('mk-under', 'mk-tab'); label.innerHTML = slot.innerHTML; before.appendChild(label);   // its heading turns into the tab's on the way, so nothing snaps at the end
-        play(label, [{ opacity: 0 }, { opacity: 1 }], { duration: 340 }); before.style.transformOrigin = 'top center';   // as the tab it turns into, so nothing jumps
-        slot.style.visibility = 'hidden'; next.appendChild(before);
-        back = play(before, [{ transform: 'none' }, { transform: to.transform, boxShadow: to.boxShadow }], { duration: 340 });   // it keeps its picture and words until the new one lies over it
-      }
-      await Promise.all([back, play(fly, [{ transform: out }, { transform: `perspective(1200px) translate(${dir * 70}px,-44px) rotateY(${-7 * dir}deg) rotate(${3 * dir}deg) scale(1.07)`, offset: 0.55 }, { transform: 'none', boxShadow: getComputedStyle(real).boxShadow }], { duration: 460 })]);
-      // 3. landed: the real card takes over, with a faint light passing over it
+      const held = [...next.querySelectorAll('.mk-under')].filter((u) => u !== slot && were.has(u.dataset.unit)).map((u) => {
+        u.style.transition = 'none'; const to = getComputedStyle(u).transform; u.style.transform = were.get(u.dataset.unit); return [u, to];
+      });
+      real.style.visibility = 'hidden'; next.querySelectorAll('img').forEach((i) => { i.loading = 'eager'; }); fly.style.transform = out; first.cancel(); fly.style.zIndex = 20;
+      if (slot) { slot.style.visibility = 'hidden'; next.appendChild(before); }
+      next.appendChild(fly);
+      await play(fly, [{ transform: out }, { transform: `perspective(1200px) translate(${dir * 70}px,-44px) rotateY(${-7 * dir}deg) rotate(${3 * dir}deg) scale(1.07)`, offset: 0.55 }, { transform: 'none', boxShadow: getComputedStyle(real).boxShadow }], { duration: 460 });
+      // 3. landed: the real card takes over, and only now does the old one slip back behind it into its place, with a faint light
+      // passing over the new one
       real.style.visibility = ''; fly.remove();
-      if (slot) { before.remove(); slot.style.visibility = ''; }
+      const settle = held.map(([u, to]) => play(u, [{ transform: u.style.transform }, { transform: to }], { duration: 300 }).then((a) => { u.style.transform = ''; a.cancel(); u.style.transition = ''; }));
+      if (slot) {
+        const to = getComputedStyle(slot); before.style.zIndex = to.zIndex; before.style.transformOrigin = 'top center';
+        const label = document.createElement('div'); label.className = slot.className.replace('mk-under', 'mk-tab'); label.innerHTML = slot.innerHTML; before.appendChild(label);   // its heading turns into the tab's on the way, so nothing snaps at the end
+        play(label, [{ opacity: 0 }, { opacity: 1 }], { duration: 300 });
+        settle.push(play(before, [{ transform: 'none', boxShadow: rest }, { transform: to.transform, boxShadow: to.boxShadow }], { duration: 300 }).then(() => { before.remove(); slot.style.visibility = ''; }));
+      }
       const shine = document.createElement('i'); shine.className = 'mk-shine'; real.appendChild(shine);
-      await play(shine, [{ transform: 'translateX(-160%) skewX(-18deg)' }, { transform: 'translateX(360%) skewX(-18deg)' }], { duration: 650, easing: 'ease-out' });
+      await Promise.all([...settle, play(shine, [{ transform: 'translateX(-160%) skewX(-18deg)' }, { transform: 'translateX(360%) skewX(-18deg)' }], { duration: 650, easing: 'ease-out' })]);
       shine.remove();
     } catch { front[m.id] = id === m.id ? null : id; draw(); }
     st.classList.remove('moving'); busy = false;
