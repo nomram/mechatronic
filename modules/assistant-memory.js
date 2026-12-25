@@ -27,6 +27,7 @@ export function usable(history) {
 
 /** the answer plus what the person did with its proposals, so the model knows a booking was really made (or refused) */
 export function annotate(m) {
+  if (m.role === 'user' && m.see) return `${m.content}\n[Skickade en bild: ${clip(m.see, 600)}]`;          // the picture itself is not kept, what it showed is
   if (m.role !== 'assistant' || !Array.isArray(m.acts) || !m.acts.length) return m.content;
   const bits = m.acts.map((x) => {
     const t = describeAction(x.a).title;
@@ -159,7 +160,7 @@ export function searchRequest(reply) {
 
 /** does this look like a request to DO something? The long list of actions is only sent to the model then - it would cost tokens on every question. */
 export function wantsActions(text, history = []) {
-  if (/(^|[^a-zåäö])(boka|bokning|avboka|reservera|hyr|beställ|beställning|lägg in|lägg till|lägg upp|flytta|ta bort|radera|ändra|byt datum|byt maskin|skicka|meddela|skriv till|registrera|logga|starta|besikta|ring|öppna|gå till|visa mig|sätt|ordna|fixa)([^a-zåäö]|$)/i.test(String(text || ''))) return true;
+  if (/(^|[^a-zåäö])(boka|bokning|avboka|reservera|hyr|beställ|beställning|lägg in|lägg till|lägg upp|flytta|ta bort|radera|ändra|byt datum|byt maskin|skicka|meddela|skriv till|registrera|logga|starta|besikta|ring|öppna|gå till|visa mig|sätt|ordna|fixa|korg|korgen|ta emot|tagit emot|mottagen|mottaget|levererad|levererat|inlevererad|kommit|anlänt|markera|avbeställ)([^a-zåäö]|$)/i.test(String(text || ''))) return true;
   const recent = usable(history).slice(-3);
   return recent.some((m) => Array.isArray(m.acts) && m.acts.length);                 // a follow-up to a proposal ("ja", "ändra till fredag")
 }

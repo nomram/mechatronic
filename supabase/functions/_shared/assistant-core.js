@@ -19,7 +19,7 @@ export const FREE_PLAN = { rpm: 10, rpd: 1000 };
 /** Order = the order they are tried: biggest context window, then most requests a day, then biggest answer, then quality. */
 export const MODEL_CATALOG = [
   { id: 'openai/gpt-oss-120b', label: 'GPT-OSS 120B', hint: 'Starkast', ctx: 131072, maxOut: 65536, rpm: FREE_PLAN.rpm, rpd: FREE_PLAN.rpd, tpm: 8000, tpd: 200000, efforts: ['low', 'medium', 'high'] },
-  { id: 'qwen/qwen3.8-27b', label: 'Qwen 3.8 27B', hint: 'Bra svenska, kan läsa bilder', ctx: 131072, maxOut: 16384, rpm: FREE_PLAN.rpm, rpd: FREE_PLAN.rpd, tpm: 8000, tpd: 200000, efforts: ['none', 'low', 'medium', 'high'] },
+  { id: 'qwen/qwen3.8-27b', label: 'Qwen 3.8 27B', hint: 'Bra svenska, kan läsa bilder', ctx: 131072, maxOut: 16384, rpm: FREE_PLAN.rpm, rpd: FREE_PLAN.rpd, tpm: 8000, tpd: 200000, efforts: ['none', 'low', 'medium', 'high'], vision: true },
   { id: 'openai/gpt-oss-20b', label: 'GPT-OSS 20B', hint: 'Snabbast', ctx: 131072, maxOut: 65536, rpm: FREE_PLAN.rpm, rpd: FREE_PLAN.rpd, tpm: 8000, tpd: 200000, efforts: ['low', 'medium', 'high'] },
 ];
 export const MODELS = MODEL_CATALOG.map((m) => m.id);
@@ -84,6 +84,8 @@ export const ACTIONS_PROMPT = [
   '{"action":"send_order","items":[{"part":"artikelnummer","qty":1}],"note":"..."}  - skicka en beställning direkt till lagret (e-post till lagret, SMS-bekräftelse till användaren)',
   '{"action":"change_booking","number":"IC325-1","on":"ÅÅÅÅ-MM-DD","from":"ÅÅÅÅ-MM-DD","to":"ÅÅÅÅ-MM-DD","new_number":"IC325-2","kind":"rental|service|reserved","title":"..."}  - ändra en bokning; "on" är en dag som bokningen gäller, övriga fält anges bara om de ändras',
   '{"action":"cancel_booking","number":"IC325-1","on":"ÅÅÅÅ-MM-DD"}  - ta bort bokningen som gäller den dagen',
+  '{"action":"add_to_basket","items":[{"part":"artikelnummer","qty":1}]}  - lägg delar i användarens korg (skickas när användaren vill)',
+  '{"action":"parts_status","part":"artikelnummer","status":"ordered|received|cancelled","number":"IC325-1"}  - markera en del i beställningslistan som beställd, mottagen (delen har kommit) eller avbeställd; number bara om samma del väntar till flera maskiner',
   'Använd bara maskinnummer och artikelnummer som finns i datan.',
   'Gör rimliga antaganden i stället för att fråga i onödan, och skriv dem öppet på en egen rad "Antaganden: ..." så att användaren kan rätta dem innan hen bekräftar. Exempel: "boka IC325-1 nästa vecka" = måndag till fredag nästa vecka som uthyrning; "service på fredag" = en dag, typ service; en enda artikel utan antal = 1 st; "den" = maskinen användaren nyss tittade på (se NU). Fråga bara när något avgörande saknas, till exempel vilken maskin, eller flera maskiner passar.',
   'Kontrollera mot maskinparken innan du föreslår en bokning: är maskinen redan bokad de dagarna ska du säga det och föreslå en ledig maskin eller andra dagar. Bokningar du ska ändra eller ta bort måste finnas i listan.',
@@ -93,7 +95,8 @@ export const ACTIONS_PROMPT = [
 // remove control, bidirectional-override and zero-width characters (same idea as modules/sanitize.js, kept local so this file has no imports)
 const BAD = new RegExp('[' + [[0, 8], [11, 12], [14, 31], [127, 159], [0x200b, 0x200f], [0x2028, 0x202e], [0x2060, 0x2064], [0x2066, 0x2069], [0xfeff, 0xfeff]]
   .map(([a, b]) => String.fromCharCode(a) + (b > a ? '-' + String.fromCharCode(b) : '')).join('') + ']', 'g');
-const clean = (s, max) => String(s ?? '').normalize('NFC').replace(BAD, '').slice(0, max);
+export const cleanText = (s, max) => String(s ?? '').normalize('NFC').replace(BAD, '').slice(0, max);
+const clean = cleanText;
 
 /** @returns {{role:'user'|'assistant', content:string}[]}  the last few valid messages, capped, ending with a user message (or []) */
 export function clampMessages(messages) {
@@ -154,8 +157,8 @@ export function replyFrom(json) {
   return typeof t === 'string' ? t.replace(/<think>[\s\S]*?<\/think>/g, '').trim().slice(0, 8000) : '';
 }
 
-/** tokens a request used, as Groq reports it (0 when missing) */
-export const tokensFrom = (json) => Math.max(0, Number(json && json.usage && json.usage.total_tokens) || 0);
+/** tokens a request used, as Groq reports it (0 when missing). What Groq had already read (cached) does not count against the free limits. */
+export const tokensFrom = (json) => { const u = (json && json.usage) || {}; return Math.max(0, (Number(u.total_tokens) || 0) - (Number(u.prompt_tokens_details && u.prompt_tokens_details.cached_tokens) || 0)); };
 
 export const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 export const looksLikeGroqKey = (k) => /^gsk_[A-Za-z0-9_-]{16,180}$/.test(String(k || '').trim());

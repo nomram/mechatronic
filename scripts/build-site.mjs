@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const INCLUDE = ['index.html', 'reset.html', 'robots.txt', 'manifest.webmanifest', 'sw.js', '.nojekyll', 'css', 'js', 'modules', 'icons', 'vendor', 'manuals', 'img', 'models'];
 // shared logic the browser imports from the Edge Functions' folder (pure files only - never an index.ts)
-export const EXTRA = ['supabase/functions/_shared/lockout.js', 'supabase/functions/_shared/drag-verify.js', 'supabase/functions/_shared/assistant-core.js'];
+export const EXTRA = ['supabase/functions/_shared/lockout.js', 'supabase/functions/_shared/drag-verify.js', 'supabase/functions/_shared/assistant-core.js', 'supabase/functions/_shared/assistant-agent.js'];
 const SKIP = [/(^|\/)tests?\//, /\.test\.m?js$/, /\.map$/, /(^|\/)\.DS_Store$/, /(^|\/)node_modules\//, /(^|\/)private\//];
 
 function walk(dir, base, out) {

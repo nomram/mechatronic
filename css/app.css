@@ -1267,6 +1267,34 @@ html.is-m3dmax, html.is-m3dmax body{ overflow: hidden; }
 .think ol { margin: 4px 0 0; padding-left: 20px; display: grid; gap: 3px; }
 .think li.yes { color: var(--text); } .think li.yes::marker { content: "✓ "; color: var(--ok, #3fae72); }
 .think li.skip { opacity: .6; }
+.think li i { font-style: normal; opacity: .8; } .think li i::before { content: "– "; }
+.think li span { display: block; overflow-wrap: anywhere; }
+.think li.no { opacity: .75; }
+/* the same list while it works */
+.think.live { margin: 0 0 8px; }
+.think.live ol { list-style: none; padding-left: 0; gap: 6px; }
+.think.live li { position: relative; padding-left: 22px; }
+.think.live li.new { animation: rise .22s ease both; }
+.think.live li::marker { content: ""; }
+.think.live li::before { position: absolute; left: 2px; top: 0; content: "✓"; color: var(--ok, #3fae72); font-weight: 700; }
+.think.live li.no::before { content: "–"; color: var(--muted); }
+.think.live li.busy::before, .dot-spin { content: ""; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--primary); animation: spin .9s linear infinite; }
+.think.live li.busy::before { top: 4px; }
+.now { display: flex; align-items: center; gap: 8px; } .dot-spin { flex: none; }
+@media (prefers-reduced-motion: reduce) { .think.live li.new { animation: none; } .think.live li.busy::before, .dot-spin { animation-duration: 3s; } }
+.msg.has-next { flex-wrap: wrap; }
+.nexts { flex: 1 0 100%; margin-top: 8px; }
+.msg .nexts .chip { white-space: normal; text-align: left; height: auto; min-height: 34px; }
+.tbl { overflow-x: auto; margin: 6px 0; max-width: 100%; }
+.tbl table { border-collapse: collapse; font-size: 13px; }
+.tbl th, .tbl td { padding: 6px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+.tbl th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+.bub-pic { display: block; max-width: min(220px, 100%); max-height: 220px; border-radius: 12px; margin: 2px 0 8px; }
+.chat-pics { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 0 0; }
+.chat-pics.hidden { display: none; }
+.chat-pic { position: relative; flex: none; } .chat-pic img { display: block; width: 60px; height: 60px; object-fit: cover; border-radius: 12px; border: 1px solid var(--border); }
+.chat-pic .icon-btn { position: absolute; top: -8px; right: -8px; width: 26px; height: 26px; min-width: 0; min-height: 0; border-radius: 50%; background: var(--surface); border: 1px solid var(--border); }
+.chat-pics .small { flex: 1 1 180px; font-size: 12px; }
 
 /* connecting equipment to a machine: the plus next to the picture, the equipment on a machine, and the tiles */
 .head-pics { display: flex; align-items: center; gap: 8px; flex: none; }

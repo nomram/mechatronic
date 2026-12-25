@@ -2,6 +2,7 @@
 // shared key lives on the server instead (supabase/functions/assistant) and is never visible to anyone. Both use the same request
 // builder and the same fallback order, so the prompt, the model list and the size limits are identical.
 import { buildGroqBody, replyFrom, tokensFrom, planChain, classifyFailure, finalFailure, quotaSummary, quotaDay, GROQ_URL, looksLikeGroqKey, DEFAULT_MODEL, MODELS, MODEL_CATALOG, AUTO, EFFORTS, DEFAULT_EFFORT, normalizeEffort, modelInfo } from '../supabase/functions/_shared/assistant-core.js';
+import { buildAgentBody, buildLookBody, planFrom, VISION_MODEL } from '../supabase/functions/_shared/assistant-agent.js';
 import { ApiError } from './api/errors.js';
 
 const KEY = 'mp_groq_key';
@@ -44,14 +45,16 @@ export const personalQuota = () => quotaSummary(Object.entries(readUsage().model
 
 /**
  * One question with the person's own key. Tries the chosen model, then the others in the catalogue order, skipping any whose free quota
- * is already used today. @returns {Promise<{reply, model, effort, fellBack, quota}>}  throws ApiError with a code badkey | ratelimit | model | upstream | network
+ * is already used today. With `agent` the answer may be a `plan` of lookups instead of a reply (see assistant-agent.js), and with `look` it is a
+ * picture described in words. @returns {Promise<{reply, plan?, model, effort, fellBack, quota}>}  throws ApiError with a code badkey | ratelimit | model | upstream | network
  */
-export async function askDirect({ key, messages, context, model, effort, actions, signal }) {
+export async function askDirect({ key, messages, context, model, effort, actions, signal, agent = false, rounds = [], look = null }) {
+  const chain = look ? [VISION_MODEL] : planChain(model, []);
   const attempts = []; let network = false;
   const full = new Set(personalQuota().models.filter((m) => m.full).map((m) => m.id));
-  for (const id of planChain(model, [])) {
+  for (const id of chain) {
     if (full.has(id)) { attempts.push({ kind: 'ratelimit' }); continue; }
-    const body = buildGroqBody({ messages, context, model: id, effort, actions });
+    const body = look ? buildLookBody(look) : agent ? buildAgentBody({ messages, context, model: id, effort, actions, rounds }) : buildGroqBody({ messages, context, model: id, effort, actions });
     let res;
     try { res = await fetch(GROQ_URL, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal }); }
     catch (e) { if (e && e.name === 'AbortError') throw e; network = true; attempts.push({ kind: 'upstream' }); continue; }
@@ -62,12 +65,13 @@ export async function askDirect({ key, messages, context, model, effort, actions
       if (f.kind === 'ratelimit' && Number(res.headers.get('retry-after')) > 120) markFull(id);
       continue;
     }
-    const data = await res.json().catch(() => null); const reply = replyFrom(data);
-    if (!reply) { attempts.push({ kind: 'upstream' }); continue; }
+    const data = await res.json().catch(() => null); const plan = agent ? planFrom(data) : null; const reply = plan ? '' : replyFrom(data);
+    if (!reply && !plan) { attempts.push({ kind: 'upstream' }); continue; }
     addUsage(id, tokensFrom(data));
-    return { reply, model: id, effort: body.reasoning_effort, fellBack: id !== planChain(model)[0], quota: personalQuota() };
+    return { reply, plan, model: id, effort: body.reasoning_effort, fellBack: id !== chain[0], quota: personalQuota() };
   }
   if (network && attempts.every((a) => a.kind === 'upstream')) throw new ApiError('network', 'Det går inte att nå Groq just nu.');
+  if (look && !attempts.some((a) => a.kind === 'badkey')) throw new ApiError('look', 'Jag kunde inte titta på bilden just nu: modellen som ser bilder är full eller svarar inte. Försök igen om en minut.');
   const f = finalFailure(attempts);
   throw new ApiError(f.code, f.code === 'badkey' ? 'Groq godkände inte nyckeln. Kontrollera den under Inställningar.' : f.error);
 }

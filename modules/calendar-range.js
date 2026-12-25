@@ -37,6 +37,13 @@ export function isoToStockholm(iso) {
 /** Today's date in Stockholm as 'YYYY-MM-DD' (not the browser's zone). */
 export const todayStockholm = (now = new Date()) => isoToStockholm(now.toISOString()).date;
 
+/** the first and last calendar day of a booking, as people mean them. Times are stored in UTC, where the 28th begins on the 27th at 23:00. */
+export function eventDays(ev) {
+  const from = isoToStockholm(new Date(ev.starts_at).toISOString()).date;
+  const to = isoToStockholm(new Date(new Date(ev.ends_at).getTime() - 1).toISOString()).date;
+  return { from, to: to < from ? from : to };
+}
+
 /** Two dragged days in any order -> an inclusive { start, end } range. */
 export function normalizeRange(a, b) {
   return a <= b ? { start: a, end: b } : { start: b, end: a };

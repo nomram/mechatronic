@@ -1,6 +1,7 @@
 // The assistant's client-side helpers - pure and tested: the fleet snapshot handed to the model, which machines / manuals a question is
 // about, and a SAFE renderer for the answer (escaped text with a few formats; links only to things we know exist).
 import { cleanText } from './sanitize.js';
+import { eventDays, todayStockholm } from './calendar-range.js';
 
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' };
 const esc = (s) => String(s ?? '').replace(/[&<>"'`]/g, (c) => ESC[c]);
@@ -25,14 +26,14 @@ export function buildContext(d, { maxChars = 6500 } = {}) {
   const one = (v, n) => cleanText(v, { max: n });
   for (const m of d.machines || []) {
     const a = m.availability || {}; const du = (d.due || {})[m.number] || {};
-    const status = a.state === 'ledig' || !a.state ? `ledig${a.next_start ? `, nästa bokning ${String(a.next_start).slice(0, 10)}` : ''}`
+    const status = a.state === 'ledig' || !a.state ? `ledig${a.next_start ? `, nästa bokning ${todayStockholm(new Date(a.next_start))}` : ''}`
       : `${a.state === 'service' ? 'på service' : 'uthyrd'} till ${String(a.until || '').slice(0, 10)} (${a.days_remaining} dagar kvar)`;
     const svc = du.overdue || du.soon ? `försenat ${du.overdue || 0}, snart ${du.soon || 0}${du.tasks && du.tasks.length ? ` [${du.tasks.slice(0, 2).map((x) => one(x, 50)).join('; ')}]` : ''}` : 'inget försenat';
     lines.push(`${m.number} | ${one(m.name, 40) || '-'} | ${m.model_code || m.model || '-'} | ${status} | ${svc}${m.notes ? ' | ' + one(m.notes, 90) : ''}${m.accessories && m.accessories.length ? ' | tillbehör: ' + m.accessories.join(', ') : ''}`);
   }
   if (d.events && d.events.length) {
     lines.push('KOMMANDE BOKNINGAR (30 dagar):');
-    for (const e of d.events.slice(0, 25)) lines.push(`${e.machine_number} ${e.kind === 'rental' ? 'uthyrning' : e.kind === 'service' ? 'service' : 'reserverad'} ${String(e.starts_at).slice(0, 10)} - ${String(e.ends_at).slice(0, 10)}${e.title ? ' (' + one(e.title, 40) + ')' : ''}`);
+    for (const e of d.events.slice(0, 25)) lines.push(`${e.machine_number} ${e.kind === 'rental' ? 'uthyrning' : e.kind === 'service' ? 'service' : 'reserverad'} ${eventDays(e).from} - ${eventDays(e).to}${e.title ? ' (' + one(e.title, 40) + ')' : ''}`);
   }
   if (d.inspections && d.inspections.length) {
     lines.push('PÅGÅENDE BESIKTNINGAR:');
@@ -87,7 +88,18 @@ export function renderChat(text, { machines = [], manuals = [] } = {}) {
   };
   const out = []; let list = null;
   const flush = () => { if (list) { out.push(`<${list.tag}>${list.items.join('')}</${list.tag}>`); list = null; } };
-  for (const line of String(text || '').split('\n')) {
+  const cells = (l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+  const lines = String(text || '').split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    // | a | b |  followed by  |---|---|  is a table; it scrolls sideways on a phone
+    if (/^\s*\|.*\|\s*$/.test(line) && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(lines[i + 1] || '')) {
+      flush(); const head = cells(line).slice(0, 8); const rows = []; i += 2;
+      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) { rows.push(cells(lines[i])); i++; }
+      i--;
+      out.push(`<div class="tbl"><table><thead><tr>${head.map((c) => `<th>${inline(c)}</th>`).join('')}</tr></thead><tbody>${rows.slice(0, 60).map((r) => `<tr>${head.map((_, k) => `<td>${inline(r[k] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+      continue;
+    }
     const bullet = /^\s*[-*•]\s+(.*)$/.exec(line); const num = /^\s*\d{1,2}[.)]\s+(.*)$/.exec(line); const head = /^\s*#{1,4}\s+(.*)$/.exec(line);
     if (bullet || num) { const tag = bullet ? 'ul' : 'ol'; if (!list || list.tag !== tag) { flush(); list = { tag, items: [] }; } list.items.push(`<li>${inline((bullet || num)[1])}</li>`); continue; }
     flush();

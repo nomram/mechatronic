@@ -199,8 +199,8 @@ export function createSupabaseApi(cfg) {
     assistant: {
       async status() { try { return { shared: !!unwrap(await sb.rpc('has_llm_api_key')) }; } catch { return { shared: false }; } },
       // the shared key stays on the server: the function adds the system prompt, enforces the limits and calls Groq
-      async chat({ messages, context, model, effort, actions }) {
-        const { data, error } = await sb.functions.invoke('assistant', { body: { messages, context, model, effort, actions } });
+      async chat({ messages, context, model, effort, actions, agent, rounds, look }) {
+        const { data, error } = await sb.functions.invoke('assistant', { body: look ? { look } : { messages, context, model, effort, actions, agent, rounds } });
         if (error) {
           let j = {}; try { j = await error.context.json(); } catch { /* no body */ }
           if (error.context && error.context.status === 401) window.dispatchEvent(new Event('mp:session-expired'));

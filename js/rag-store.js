@@ -41,6 +41,12 @@ export function createRagStore(api) {
     },
     available() { return [...loaded.values()].filter((x) => x.chunks).map((x) => ({ model: x.model, name: x.name, pages: x.pages, passages: x.chunks.length })); },
     has: (code) => !!(loaded.get(code) && loaded.get(code).chunks),
+    /** one page's whole text ('' when it is not loaded or has none); the passages it is stored as overlap a little */
+    page(code, p) {
+      const m = loaded.get(code); let out = '';
+      for (const c of (m && m.chunks) || []) if (c.p === p) { let k = Math.min(400, out.length, c.t.length); while (k > 0 && !out.endsWith(c.t.slice(0, k))) k--; out += (out && !k ? '\n' : '') + c.t.slice(k); }
+      return out;
+    },
     search(query, { model = null, k = 8 } = {}) {
       if (!index) index = buildIndex([...loaded.values()].filter((x) => x.chunks).flatMap((x) => x.chunks.map((c) => ({ model: x.model, page: c.p, text: c.t }))));
       return search(index, query, { k, model });

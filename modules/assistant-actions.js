@@ -15,6 +15,7 @@ const validDay = (d) => DAY.test(d) && !Number.isNaN(Date.parse(d + 'T00:00:00Z'
 
 export const PAGES = { kalender: '#/kalender', katalog: '#/katalog', meddelanden: '#/meddelanden', loggar: '#/loggar', assistent: '#/assistent', skanna: '#/skanna' };
 export const MAX_ACTIONS = 5;
+const PARTS_STATUS = { ordered: ['Markera som beställd', 'Beställd'], received: ['Ta emot del', 'Ta emot'], cancelled: ['Avbeställ del', 'Avbeställ'] };
 const KIND_LABEL = { rental: 'Uthyrning', service: 'Service / besiktning', reserved: 'Reserverad' };
 
 /** @returns {object|null} a normalised action, or null when it is not a valid one */
@@ -51,6 +52,15 @@ export function validateAction(raw) {
       if (!Array.isArray(raw.items)) return null;
       const items = raw.items.slice(0, 30).map((i) => ({ part: str(i && i.part, 60), qty: Math.round(Number(i && i.qty)) })).filter((i) => i.part && i.qty >= 1 && i.qty <= 999);
       return items.length ? { action: 'send_order', items, note: str(raw.note, 300) } : null;
+    }
+    case 'add_to_basket': {
+      if (!Array.isArray(raw.items)) return null;
+      const items = raw.items.slice(0, 30).map((i) => ({ part: str(i && i.part, 60), qty: Math.round(Number(i && i.qty)) })).filter((i) => i.part && i.qty >= 1 && i.qty <= 999);
+      return items.length ? { action: 'add_to_basket', items } : null;
+    }
+    case 'parts_status': {
+      const part = str(raw.part, 60); const n = number(raw.number);
+      return part && Object.hasOwn(PARTS_STATUS, raw.status) ? { action: 'parts_status', part, status: raw.status, ...(n ? { number: n } : {}) } : null;
     }
     case 'record_service': { const n = number(raw.number); const task = str(raw.task, 400); return n && task ? { action: 'record_service', number: n, task, note: str(raw.note, 2000) } : null; }
     case 'send_message': { const to = str(raw.to, 60); const body = str(raw.body, 1000); return to && body ? { action: 'send_message', to, body } : null; }
@@ -92,6 +102,8 @@ export function describeAction(a) {
     case 'change_booking': return { title: `Ändra bokning på ${a.number}`, lines: [`Bokningen ${fmtDay(a.on)}`, ...[a.from || a.to ? `Nya datum: ${a.from ? fmtDay(a.from) : '(oförändrad start)'} - ${a.to ? fmtDay(a.to) : '(oförändrat slut)'}` : '', a.new_number ? `Flyttas till maskin ${a.new_number}` : '', a.kind ? `Typ: ${KIND_LABEL[a.kind]}` : '', a.title !== undefined ? `Rubrik: ${a.title || '(ingen)'}` : ''].filter(Boolean)], writes: true, button: 'Ändra bokningen' };
     case 'cancel_booking': return { title: `Ta bort bokning på ${a.number}`, lines: [`Bokningen som gäller ${fmtDay(a.on)}`, 'Borttagningen sparas i ändringshistoriken.'], writes: true, button: 'Ta bort bokningen' };
     case 'send_order': return { title: 'Skicka beställning till lagret', lines: a.items.map((i) => `${i.qty} × ${i.part}`).concat(a.note ? [a.note] : []), writes: true, button: 'Skicka till lagret' };
+    case 'add_to_basket': return { title: 'Lägg i korgen', lines: a.items.map((i) => `${i.qty} × ${i.part}`), writes: false, button: 'Lägg i korgen' };
+    case 'parts_status': return { title: PARTS_STATUS[a.status][0], lines: [`${a.part}${a.number ? ' till ' + a.number : ''}`], writes: true, button: PARTS_STATUS[a.status][1] };
     case 'record_service': return { title: `Registrera service på ${a.number}`, lines: [a.task, a.note].filter(Boolean), writes: true, button: 'Registrera' };
     case 'send_message': return { title: `Skriv till ${a.to}`, lines: [a.body], writes: true, button: 'Skicka' };
     case 'order_parts': return { title: `Lägg delar i beställningslistan (${a.number})`, lines: a.items.map((i) => `${i.qty} × ${i.part}`).concat(a.note ? [a.note] : []), writes: true, button: 'Lägg till' };

@@ -2,6 +2,9 @@
 //
 //   POST { messages: [{role, content}], context: string, model?: string ('auto' or an id), effort?: 'none'|'low'|'medium'|'high', actions?: boolean }
 //        ->   { reply, model, quota }          (quota = what is left of today's free Groq quota, see assistant-core.js quotaSummary)
+//   POST { agent: true, messages, context, model, effort, actions, rounds: [{plan, results}] }     (staff; see assistant-agent.js)
+//        ->   { reply, ... } or { plan: {tanke, steg}, ... }: lookups the browser does with the person's own rights before it asks again
+//   POST { look: { images: [data:image/...], question, hint } }   ->   { reply }   (staff: a picture described in words; it is not stored)
 //   POST { quota: true }   ->   { quota }       (only the meter, costs nothing)
 //
 // The browser builds the CONTEXT (the fleet snapshot, the manual passages it found, catalogue matches) from data that person may
@@ -18,12 +21,14 @@ import { corsHeaders, json } from '../_shared/cors.js';
 import { projectKeys } from '../_shared/keys.js';
 import { takePlace, giveBack } from '../_shared/daily-limit.js';
 import { countryFrom, isCountryAllowed, normalizeCountries, DEFAULT_ALLOWED, hashIp } from '../_shared/geo.js';
+import { buildAgentBody, buildLookBody, cleanRounds, planFrom, VISION_MODEL } from '../_shared/assistant-agent.js';
 import { CUSTOMER_PROMPT, FREE_PLAN, buildGroqBody, replyFrom, tokensFrom, planChain, classifyFailure, finalFailure, quotaSummary, quotaDay, GROQ_URL, MODEL_CATALOG } from '../_shared/assistant-core.js';
 
 const env = (k: string) => Deno.env.get(k) ?? '';
 const keys = projectKeys(env);
 const service = createClient(env('SUPABASE_URL'), keys.secret, { auth: { persistSession: false } });
 const HOURLY_LIMIT = 40;                       // questions per person per hour
+const HOURLY_STEPS = 140;                      // the further requests those questions may need (lookups, pictures)
 
 // a customer's day is the Stockholm calendar day
 const stockholmDay = (d: Date) => d.toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm' });
@@ -55,14 +60,21 @@ Deno.serve(async (req) => {
   const allowed = normalizeCountries(cs?.value).length ? normalizeCountries(cs?.value) : (cs?.value?.length === 0 ? [] : DEFAULT_ALLOWED);
   if (!isCountryAllowed(countryFrom(req.headers), allowed, { onUnknown: 'deny' })) return json(403, { error: 'Åtkomst nekad från den här platsen.' }, cors);
 
-  // hourly limit per person (rows in login_attempts keyed by a hash of the user id; nothing about the question is stored)
-  const key = 'a:' + await hashIp(who!.user!.id, env('THROTTLE_SALT') || 'change-me');
+  if (Number(req.headers.get('content-length') ?? 0) > 3_300_000) return json(413, { error: 'Bilden är för stor.' }, cors);
+  let body: { messages?: unknown; context?: unknown; model?: unknown; effort?: unknown; actions?: unknown; quota?: unknown; passages?: unknown; agent?: unknown; rounds?: unknown; look?: { images?: unknown; question?: unknown; hint?: unknown } };
+  try { body = await req.json(); } catch { return json(400, { error: 'bad request' }, cors); }
+  if (!body || typeof body !== 'object') return json(400, { error: 'bad request' }, cors);
+  const look = !isCustomer && !!body.look && typeof body.look === 'object';
+  const agent = !isCustomer && !look && body.agent === true;
+  const rounds = agent ? cleanRounds(body.rounds as never) : [];
+
+  // hourly limit per person (rows in login_attempts keyed by a hash of the user id; nothing about the question is stored). A question's own
+  // follow-up requests are counted apart, so that one that needs three lookups does not cost three questions.
+  const step = look || rounds.length > 0;
+  const key = (step ? 's:' : 'a:') + await hashIp(who!.user!.id, env('THROTTLE_SALT') || 'change-me');
   const since = new Date(Date.now() - 3600_000).toISOString();
   const { count } = await service.from('login_attempts').select('id', { count: 'exact', head: true }).eq('key_hash', key).gte('at', since);
-  if ((count ?? 0) >= HOURLY_LIMIT) return json(429, { error: 'Du har ställt många frågor den senaste timmen. Vänta en stund.', code: 'ratelimit' }, cors);
-
-  let body: { messages?: unknown; context?: unknown; model?: unknown; effort?: unknown; actions?: unknown; quota?: unknown; passages?: unknown };
-  try { body = await req.json(); } catch { return json(400, { error: 'bad request' }, cors); }
+  if ((count ?? 0) >= (step ? HOURLY_STEPS : HOURLY_LIMIT)) return json(429, { error: 'Du har ställt många frågor den senaste timmen. Vänta en stund.', code: 'ratelimit' }, cors);
 
   // customers: questions per day (användare 5, partner 10 - editable in Admin). Counted per person; nothing about the question is stored.
   const dayKey = 'q:' + await hashIp(who!.user!.id, env('THROTTLE_SALT') || 'change-me');
@@ -105,9 +117,12 @@ Deno.serve(async (req) => {
   const wantActions = body.actions === true && !isCustomer;               // a customer's assistant never proposes actions
   const system = isCustomer ? CUSTOMER_PROMPT : null;
   const ctxText = isCustomer ? `${await customerContext(asUser)}\nMANUALUTDRAG (bara maskiner kunden har bokat):\n${String(body.passages ?? '').slice(0, 5000)}` : String(body.context ?? '');
+  const build = (model: string) => look ? buildLookBody({ images: body.look!.images as never, question: String(body.look!.question ?? ''), hint: String(body.look!.hint ?? '') })
+    : agent ? buildAgentBody({ messages: body.messages as never, context: ctxText, model, effort: String(body.effort ?? ''), actions: wantActions, rounds: rounds as never })
+    : buildGroqBody({ messages: body.messages as never, context: ctxText, model, effort: String(body.effort ?? ''), actions: wantActions, system });
   let first;
-  try { first = buildGroqBody({ messages: body.messages as never, context: ctxText, model: String(body.model ?? ''), effort: String(body.effort ?? ''), actions: wantActions, system }); }
-  catch { return json(400, { error: 'tom eller ogiltig fråga' }, cors); }
+  try { first = build(String(body.model ?? '')); }
+  catch { return json(400, { error: look ? 'Bilden kunde inte användas. Prova en annan bild.' : 'tom eller ogiltig fråga' }, cors); }
 
   await service.from('login_attempts').insert({ key_hash: key, ok: false });
   // a customer's place for today is taken now, not after the answer: two questions at once must not both be "the last one"
@@ -118,10 +133,10 @@ Deno.serve(async (req) => {
     placeId = place.id; customerLeft.used = place.used;
   }
   const attempts: { kind: string }[] = [];
-  const chain = planChain(String(body.model ?? ''));
+  const chain = look ? [VISION_MODEL] : planChain(String(body.model ?? ''));      // only one model can see
   // models first (the chosen one, then the catalogue order), and for each model every key that still has room
   for (const model of chain) {
-    const groqBody = model === first.model ? first : buildGroqBody({ messages: body.messages as never, context: ctxText, model, effort: String(body.effort ?? ''), actions: wantActions, system });
+    const groqBody = model === first.model ? first : build(model);
     for (const k of apiKeys) {
       if (fullFor(k.id, model) || keyToday(k.id) >= FREE_PLAN.rpd) { attempts.push({ kind: 'ratelimit' }); continue; }
       if ((lastMinute.get(k.id) ?? 0) >= FREE_PLAN.rpm) { attempts.push({ kind: 'busy' }); continue; }
@@ -141,15 +156,16 @@ Deno.serve(async (req) => {
         continue;
       }
       const data = await res.json().catch(() => null);
-      const reply = replyFrom(data);
-      if (!reply) { attempts.push({ kind: 'upstream' }); continue; }
+      const plan = agent ? planFrom(data) : null;
+      const reply = plan ? '' : replyFrom(data);
+      if (!reply && !plan) { attempts.push({ kind: 'upstream' }); continue; }
       const tokens = tokensFrom(data);
       await service.rpc('llm_usage_add', { p_key: k.id, p_model: model, p_tokens: tokens });
       const u = used(k.id, model); if (u) { u.requests = Number(u.requests) + 1; u.tokens = Number(u.tokens) + tokens; } else usage.push({ key_id: k.id, model, requests: 1, tokens });
-      return json(200, { reply, model, effort: groqBody.reasoning_effort, fellBack: model !== (first.model), quota: isCustomer ? null : quotaNow(), customer: isCustomer ? customerLeft : undefined }, cors);
+      return json(200, { reply, plan: plan ?? undefined, model, effort: groqBody.reasoning_effort, fellBack: model !== (first.model), quota: isCustomer ? null : quotaNow(), customer: isCustomer ? customerLeft : undefined }, cors);
     }
   }
   if (placeId !== null) await giveBack(service, placeId);          // no answer came: it does not count
-  const fail = finalFailure(attempts);
+  const fail = look && !attempts.every((a) => a.kind === 'badkey') ? { code: 'look', error: 'Jag kunde inte titta på bilden just nu: modellen som ser bilder är full eller svarar inte. Försök igen om en minut.' } : finalFailure(attempts);
   return json(fail.code === 'ratelimit' ? 429 : fail.code === 'badkey' ? 502 : 502, { error: fail.error, code: fail.code, quota: quotaNow() }, cors);
 });

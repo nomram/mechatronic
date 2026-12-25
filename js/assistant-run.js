@@ -4,7 +4,11 @@
 // @returns {Promise<string>} a short Swedish sentence about what happened (shown on the card); throws ApiError when it could not be done.
 import { ApiError } from './api/errors.js';
 import { PAGES, actionGate } from '../modules/assistant-actions.js';
-import { buildEventRange } from '../modules/calendar-range.js';
+import { buildEventRange, eventDays } from '../modules/calendar-range.js';
+import { add, lines as basketLines } from '../modules/basket.js';
+import { loadBasket, saveBasket } from './basket.js';
+import { matchOrders } from '../modules/assistant-tools.js';
+import { compact } from '../modules/search.js';
 import { isLive } from '../modules/checklist.js';
 import { confirmDialog } from './ui.js';
 import { openCallWindow } from './call.js';
@@ -64,7 +68,7 @@ export async function runAction(a, ctx) {
       const target = a.new_number ? await machineByNumber(api, a.new_number) : m;
       if (a.new_number) patch.machine_id = target.id;
       if (a.from || a.to) {
-        const was = { startDate: String(ev.starts_at).slice(0, 10), endDate: String(ev.ends_at).slice(0, 10) };
+        const d = eventDays(ev); const was = { startDate: d.from, endDate: d.to };
         const r = buildEventRange({ startDate: a.from || was.startDate, endDate: a.to || was.endDate, allDay: true });
         Object.assign(patch, { starts_at: r.starts_at, ends_at: r.ends_at, all_day: true });
       }
@@ -88,6 +92,31 @@ export async function runAction(a, ctx) {
       }
       const r = await api.mail.orderParts(lines, a.note || '');
       return `Beställningen ${r.ref} är skickad till lagret${r.sms ? ' och en SMS-bekräftelse är på väg till dig' : ''}.`;
+    }
+
+    case 'add_to_basket': {
+      let list = loadBasket(ctx.user.id); const missing = []; let n = 0; let full = false;
+      for (const it of a.items) {
+        const found = await api.products.search(it.part); const p = found.exact.find((x) => compact(x.part_number) === compact(it.part)) || (found.exact.length === 1 ? found.exact[0] : null);
+        if (!p) { missing.push(it.part); continue; }
+        const r = add(list, { id: p.id, part_number: p.part_number, name: p.name_sv || p.name_en || '', manufacturer: p.manufacturer || '', btk: p.btk || '' }, it.qty);
+        if (r.full) { full = true; break; }
+        list = r.list; n++;
+      }
+      if (!n) throw new ApiError('notfound', full ? 'Korgen är full.' : `Hittar inte ${missing.join(', ')} i katalogen.`);
+      saveBasket(ctx.user.id, list);
+      return `${n} ${n === 1 ? 'artikel' : 'artiklar'} lades i korgen (${basketLines(list)} ${basketLines(list) === 1 ? 'rad' : 'rader'} nu). Skicka den från Delar.${missing.length ? ` Hittade inte: ${missing.join(', ')}.` : ''}${full ? ' Korgen är full, resten fick inte plats.' : ''}`;
+    }
+
+    // a part has been ordered, has arrived, or is not needed any more: the line in the order list is marked
+    case 'parts_status': {
+      const rows = matchOrders(await api.parts.list({ status: a.status === 'ordered' ? ['requested'] : ['requested', 'ordered'] }), { fraga: a.part, maskin: a.number || '' });
+      const same = rows.filter((p) => compact(p.part_number) === compact(a.part)); const hits = same.length ? same : rows;
+      if (!hits.length) throw new ApiError('notfound', `${a.part} väntar inte i beställningslistan${a.number ? ' för ' + a.number : ''}.`);
+      if (new Set(hits.map((p) => p.machine_id + '|' + compact(p.part_number || p.name))).size > 1) throw new ApiError('invalid', `Flera rader passar (${[...new Set(hits.map((p) => `${p.part_number || p.name} till ${p.machine_number}`))].slice(0, 4).join(', ')}). Säg vilken maskin och del du menar.`);
+      for (const p of hits) await api.parts.setStatus(p.id, a.status);
+      const qty = hits.reduce((x, p) => x + p.qty, 0);
+      return `${qty} × ${hits[0].name} till ${hits[0].machine_number} är ${{ ordered: 'markerad som beställd', received: 'mottagen. Lagersaldot ändras i lagerappen, inte här', cancelled: 'avbeställd' }[a.status]}.`;
     }
 
     case 'record_service': {

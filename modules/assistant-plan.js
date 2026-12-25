@@ -79,8 +79,8 @@ const PATHS = {
 export const INTENT_LABEL = { spec: 'tekniska data', service: 'service och underhåll', fault: 'felsökning', part: 'reservdel eller artikel', howto: 'en instruktion', status: 'maskinläge och bokningar', action: 'att få något gjort', general: 'en allmän fråga' };
 
 /** the plan for a question: { intent, aspects, models, steps: ['fakta', 'manual'], summary } */
-export function makePlan(text, models = []) {
-  const c = classify(text); const found = findModels(text, models);
+export function makePlan(text, models = [], seen = '') {
+  const c = classify(text); const own = findModels(text, models); const found = own.length ? own : findModels(seen, models);      // `seen`: what could be read in a picture
   const steps = PATHS[c.intent].filter((s) => (s !== 'fakta' && s !== 'service') || found.length);   // facts and service points belong to a model: without one, look in the manuals
   const aspects = c.aspects.map((k) => ASPECTS.find((a) => a.key === k).label);
   const summary = `Jag tolkar det som en fråga om ${INTENT_LABEL[c.intent]}${aspects.length ? ` (${aspects.join(', ')})` : ''}${found.length ? ` för ${found.join(', ')}` : ''}.`;
