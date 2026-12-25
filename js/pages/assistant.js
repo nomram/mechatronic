@@ -8,15 +8,17 @@
 //      that is not enough it first writes a PLAN of lookups (manual pages, parts and shelves, free machines, sums ...), which this page
 //      does with your own rights and shows as it goes; then it answers, or plans again, at most three times (assistant-agent.js).
 //      With no key - or when the free limit is hit - the best passages are shown directly, so the assistant never goes silent.
+//   CHECK: page references, article numbers and figures in the answer are compared with what the model was given; the rest is marked.
+//   A FAULT is worked through one question at a time (modules/assistant-guide.js), and what solved it is saved in the machine's service log.
 //   A PHOTO is described in words once, by the one free model that can see; the question is then answered from the words.
 // The assistant never changes anything by itself. It can PROPOSE what a person can do by hand - book a machine, record a service, set where
 // a machine stands, start an inspection, message a colleague, put parts on the order list, open a page or call - as cards that do nothing
 // until "Bekräfta" is pressed (modules/assistant-actions.js validates each one, js/assistant-run.js runs it with the person's own rights and
 // the database audit-logs it). It can also draft a checklist (you decide to save it) and message drafts (you send them from your own app).
-import { html, raw, asHtml, delegate, $, fitHeight } from '../util.js';
+import { html, raw, asHtml, delegate, $, fitHeight, formField } from '../util.js';
 import { icon, openDialog, toast, confirmDialog } from '../ui.js';
 import { sharedRagStore } from '../rag-store.js';
-import { itemsOfConversation, family, manualsOf } from '../../modules/manual-relations.js';
+import { itemsIn, itemsOfConversation, family, manualsOf } from '../../modules/manual-relations.js';
 import { askDirect, getPersonalKey, setPersonalKey, clearPersonalKey, getModel, setModel, getEffort, setEffort, personalQuota, getBackendPref, setBackendPref, MODEL_CATALOG, EFFORTS, AUTO, modelInfo, looksLikeGroqKey } from '../assistant-client.js';
 import { quotaSummary } from '../../supabase/functions/_shared/assistant-core.js';
 import { extractActions, describeAction } from '../../modules/assistant-actions.js';
@@ -24,12 +26,15 @@ import { runAction } from '../assistant-run.js';
 import { createLookups } from '../assistant-lookups.js';
 import { prepareImage } from '../image-tools.js';
 import { stepLabel, partLine, joinResults, splitNext, readInPicture } from '../../modules/assistant-tools.js';
+import { checkAnswer, checkLine, recheckQuestion } from '../../modules/assistant-check.js';
+import { splitChoices, faultCase, caseText } from '../../modules/assistant-guide.js';
+import { readDictation, acceptWord } from '../../modules/dictation.js';
 import { MAX_ROUNDS, MAX_IMAGES } from '../../supabase/functions/_shared/assistant-agent.js';
 import * as LLM from '../local-llm.js';
 import { LOCAL_LIMITS } from '../../modules/llm-tools.js';
 import { buildContext, mentionedMachines, mentionedModels, citationsIn, renderChat, listItems, wantsMessage, wantsChecklist, QUICK_PROMPTS } from '../../modules/assistant.js';
 import { buildPassages, snippet } from '../../modules/rag.js';
-import { makePlan, runPlan, factLines, matchTasks, SOURCES } from '../../modules/assistant-plan.js';
+import { classify, makePlan, runPlan, factLines, matchTasks, SOURCES } from '../../modules/assistant-plan.js';
 import { describeInterval } from '../../modules/seed-service.js';
 import { planConversation, nowHint, followUpQuery, searchRequest, wantsActions, dayLabel, SESSION_GAP_MS } from '../../modules/assistant-memory.js';
 import { dueTasks } from '../../modules/service-due.js';
@@ -61,6 +66,16 @@ export async function render(ctx) {
   const docCodes = docRows.filter((d, i) => docRows.findIndex((x) => x.path === d.path) === i).map((d) => d.code);
   const manualCodes = [...models.filter((m) => m.manual_path).map((m) => m.code), ...docCodes];
   const messages = loadChat();
+  // "Fråga om den här" on a machine, an article or a manual page: #/assistent?maskin=IC325-1 | ?del=714.842 | ?manual=IC325&s=12
+  const word = (v, n) => String(v || '').replace(/[^\p{L}\p{N} ._/+-]/gu, '').trim().slice(0, n);
+  const topic = () => {
+    const { maskin, del, manual, s } = ctx.query || {};
+    if (word(maskin, 40)) { const n = word(maskin, 40).toUpperCase(); return { label: n, step: { verktyg: 'maskin', maskin: n }, ask: ['Vad behöver göras på den?', 'När är den ledig?', 'Den har ett fel, hjälp mig att felsöka'] }; }
+    if (word(del, 60)) { const n = word(del, 60); return { label: `del ${n}`, step: { verktyg: 'delar', fraga: n }, ask: ['Var ligger den och hur många finns?', 'Var sitter den och hur byter jag den?', 'Är den redan beställd?'] }; }
+    const c = manualCodes.find((x) => x.toUpperCase() === word(manual, 40).toUpperCase());
+    if (c) { const n = Math.floor(Number(s)); const page = n >= 1 && n <= 9999; return { label: page ? `${c} sidan ${n}` : `manualen ${c}`, model: c, step: page ? { verktyg: 'sida', modell: c, sida: n } : null, ask: page ? ['Förklara sidan enkelt', 'Vilka delar och värden nämns här?', 'Gör en checklista av sidan'] : ['Vilken service ska göras och hur ofta?', 'Vilka är de vanligaste felen?'] }; }
+    return null;
+  };
 
   return {
     title: 'Assistent',
@@ -69,8 +84,10 @@ export async function render(ctx) {
         <button class="icon-btn" data-act="clear" aria-label="Rensa samtalet" title="Rensa samtalet">${icon('close')}</button>
         <button class="icon-btn" data-act="settings" aria-label="Inställningar" title="Inställningar">${icon('settings')}</button></div>
       <div class="chat-scroll" id="chat" aria-live="polite"></div>
+      <div class="topic hidden" id="topic"></div>
       <div class="chips" id="chips"></div>
       <div class="ai-bar" id="aibar"></div>
+      <div class="heard hidden" id="heard" aria-live="polite"></div>
       <div class="chat-pics hidden" id="pics"></div>
       <form class="chat-input" id="f"><button type="button" class="icon-btn" data-act="pic" aria-label="Lägg till bild" title="Lägg till bild">${icon('camera')}</button><input type="file" id="picfile" accept="image/*" multiple hidden><textarea name="q" id="q" rows="1" maxlength="1500" placeholder="Ställ en fråga…" aria-label="Din fråga"></textarea>
         <button type="button" class="icon-btn hidden" id="mic" data-act="mic" aria-label="Tala" title="Tala">${icon('mic')}</button>
@@ -80,8 +97,8 @@ export async function render(ctx) {
     mount(root) {
       const stopFit = fitHeight($('#shell', root), { minHeight: 380 });
       const chat = $('#chat', root); const q = $('#q', root); const send = $('#send', root);
-      let history = messages; let busy = false; let stopNow = null; let pics = []; let alive = true; let recog = null;
-      const known = () => ({ machines: snap.machines, manuals: manualCodes });
+      let history = messages; let busy = false; let stopNow = null; let pics = []; let about = topic(); let heard = []; let alive = true; let recog = null;
+      const known = (m) => ({ machines: snap.machines, manuals: manualCodes, unsure: m && m.check ? m.check.bad.map((b) => b.text) : [] });
       const local = { ...localStatus };                            // { configured, webgpu, downloaded, ready, sizeGB, device, reason }
       const groqOk = () => !!(getPersonalKey() || status.shared);
       const localOk = () => local.configured && local.webgpu && local.downloaded;
@@ -127,7 +144,7 @@ export async function render(ctx) {
       // one line per step: what was looked up, why, and what came of it
       const stepList = (steps) => `<ol>${steps.map((s) => `<li class="${s.skipped ? 'skip' : s.busy ? 'busy' : s.answers ? 'yes' : 'no'}"><b>${esc(s.label)}</b>${s.why ? ` <i>${esc(s.why)}</i>` : ''}${s.detail ? `<span>${raw(renderChat(String(s.detail).slice(0, 220), known())).__raw.replace(/<\/?p>/g, '')}</span>` : ''}</li>`).join('')}</ol>`;
       const bubble = (m, i) => {
-        if (m.role === 'user') return `<div class="msg me"><div class="bub">${(m.pics || []).filter((x) => /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(x)).map((x) => `<img class="bub-pic" src="${x}" alt="Din bild">`).join('')}${raw(renderChat(m.content, known())).__raw}</div></div>`;
+        if (m.role === 'user') return `<div class="msg me"><div class="bub">${(m.pics || []).filter((x) => /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(x)).map((x) => `<img class="bub-pic" src="${x}" alt="Din bild">`).join('')}${m.om ? `<span class="om">Om ${esc(m.om)}</span>` : ''}${raw(renderChat(m.content, known())).__raw}</div></div>`;
         const cites = (m.cites || []).filter((c) => manualCodes.includes(c.model));
         const passages = (m.passages || []).map((p) => `<a class="pcard" href="#/manual/${encodeURIComponent(p.model)}?p=${Number(p.page)}"><b>${esc(p.model)} s.${Number(p.page)}</b><span>${esc(p.snippet)}</span></a>`).join('');
         // what the assistant proposes to DO: each is a card, and nothing happens until "Bekräfta" is pressed
@@ -143,12 +160,19 @@ export async function render(ctx) {
         const done = m.think && m.think.steps ? m.think.steps.filter((s) => !s.skipped).length : 0;
         const thinking = m.think && m.think.steps ? `<details class="think"><summary>Så tänkte jag · ${done} steg</summary><div class="think-sum">${esc(m.think.summary)}</div>${stepList(m.think.steps)}</details>` : '';
         const nexts = i === history.length - 1 && !busy && m.next && m.next.length ? `<div class="chips nexts">${m.next.map((t, j) => `<button class="chip" data-act="next" data-i="${i}" data-j="${j}">${esc(t)}</button>`).join('')}</div>` : '';
+        const last = i === history.length - 1 && !busy;
+        // troubleshooting: the answers to choose from, and the way out when it is solved
+        const choices = last && m.choices && m.choices.length ? `<div class="choices" role="group" aria-label="Svara">${m.choices.map((t, j) => `<button class="btn" data-act="choice" data-i="${i}" data-j="${j}">${esc(t)}</button>`).join('')}</div>` : '';
+        const solved = last && m.fault && !m.solved ? `<button class="btn text" data-act="solved" data-i="${i}">${asHtml(icon('check', 18))} Det löste felet</button>` : '';
+        const line = checkLine(m.check); const doubts = m.check && m.check.bad.length;
+        const checked = line ? `<div class="checked${doubts ? ' doubt' : ''}">${asHtml(icon(doubts ? 'warn' : 'check', 16))}<span>${esc(line)}${doubts && last ? ` <button class="btn text sm" data-act="recheck" data-i="${i}">Kolla igen</button>` : ''}</span></div>` : '';
         const actions = [
+          solved,
           `<button class="btn text" data-act="copy" data-i="${i}">Kopiera</button>`,
           m.items && m.items.length >= 3 ? `<button class="btn text" data-act="tpl" data-i="${i}">Spara som besiktningsmall</button>` : '',
           m.draft ? `<a class="btn text" href="mailto:?subject=${encodeURIComponent('Maskinpark')}&body=${encodeURIComponent(m.content.slice(0, 1500))}">E-post</a><a class="btn text" href="sms:?&body=${encodeURIComponent(m.content.slice(0, 600))}">SMS</a>` : '',
         ].join('');
-        return `<div class="msg${nexts ? ' has-next' : ''}"><div class="bub ai">${m.text ? raw(renderChat(m.content, known())).__raw : esc(m.content)}${m.note || m.via ? `<div class="muted" style="margin-top:6px">${esc([m.via === 'local' ? 'Offline-modell' : m.via === 'groq' ? 'Groq' : '', m.note].filter(Boolean).join(' · '))}</div>` : ''}
+        return `<div class="msg${nexts ? ' has-next' : ''}"><div class="bub ai">${m.step ? `<div class="muted small">Felsökning · steg ${Number(m.step)}</div>` : ''}${m.text ? raw(renderChat(m.content, known(m))).__raw : esc(m.content)}${choices}${checked}${m.note || m.via ? `<div class="muted" style="margin-top:6px">${esc([m.via === 'local' ? 'Offline-modell' : m.via === 'groq' ? 'Groq' : '', m.note].filter(Boolean).join(' · '))}</div>` : ''}
           ${thinking}${passages ? `<div class="pcards">${passages}</div>` : ''}${cites.length ? `<div class="row wrap" style="margin-top:8px">${cites.map((c) => `<a class="chip on" href="#/manual/${encodeURIComponent(c.model)}?p=${c.page}">${esc(c.model)} s.${c.page}</a>`).join('')}</div>` : ''}
           ${cards}
           <div class="row wrap" style="margin-top:4px">${actions}</div></div>${nexts}</div>`;
@@ -157,9 +181,13 @@ export async function render(ctx) {
       const draw = () => {
         const withDays = (m, i) => ((i === 0 || (m.t && history[i - 1].t && m.t - history[i - 1].t > SESSION_GAP_MS) || (i === 0 && m.t)) && m.t ? `<div class="day-sep" title="Äldre samtal minns assistenten i sammanfattad form"><span>${esc(dayLabel(m.t))}</span></div>` : '') + bubble(m, i);
         chat.innerHTML = history.length ? history.map(withDays).join('') : `<div class="empty"><h2>Fråga om maskinerna och manualerna</h2><p>Jag hittar rätt sida i manualen, ser vad som är ledigt eller försenat, säger på vilken hylla en del ligger och räknar åt dig. Skicka gärna en bild på en skylt, en del eller ett fel. Jag ändrar aldrig något utan att du trycker på knappen.</p></div>`;
-        $('#chips', root).innerHTML = history.length ? '' : QUICK_PROMPTS.map((p, i) => `<button class="chip" data-act="quick" data-i="${i}">${esc(p.label)}</button>`).join('');
+        const used = about && history.some((m) => m.om === about.label && m.t > opened);
+        $('#chips', root).innerHTML = about && !used ? about.ask.map((t, i) => `<button class="chip" data-act="topicask" data-i="${i}">${esc(t)}</button>`).join('') : history.length ? '' : QUICK_PROMPTS.map((p, i) => `<button class="chip" data-act="quick" data-i="${i}">${esc(p.label)}</button>`).join('');
+        const box = $('#topic', root); box.classList.toggle('hidden', !about);
+        box.innerHTML = about ? `<span>Vi pratar om <b>${esc(about.label)}</b></span><button type="button" class="icon-btn" data-act="notopic" aria-label="Sluta prata om ${esc(about.label)}" title="Prata om något annat">${asHtml(icon('close', 16))}</button>` : '';
         chat.scrollTop = chat.scrollHeight;
       };
+      const opened = Date.now();
       // while it works: how it read the question, the steps so far, and what it is doing right now
       let live = null;
       const typing = (t) => {
@@ -204,7 +232,8 @@ export async function render(ctx) {
         const images = pics; pics = []; drawPics();
         if (!text) text = images.length > 1 ? 'Vad visar bilderna, och vad behöver jag veta?' : 'Vad visar bilden, och vad behöver jag veta?';
         setBusy(true); q.value = ''; q.style.height = '';
-        const mine = { role: 'user', content: text, t: Date.now(), ...(images.length ? { pics: images.map((x) => x.thumb) } : {}) };
+        const mine = { role: 'user', content: text, t: Date.now(), ...(images.length ? { pics: images.map((x) => x.thumb) } : {}), ...(about ? { om: about.label } : {}) };
+        heard = []; drawHeard();
         history.push(mine); draw();
         const abort = new AbortController(); const stop = new Promise((_, no) => { stopNow = () => { abort.abort(); no(new Stopped()); }; }); stop.catch(() => {});
         const run = { stopped: false };
@@ -235,7 +264,15 @@ export async function render(ctx) {
           say('Läser maskindata…');
           const fleet = await snapshot();
           // PLAN FIRST: what kind of answer is wanted, and where is it found? Only then look - and stop at the first source that answers.
-          const thought = makePlan(text, models, `${read} ${seen}`);
+          const going = faultCase(history, Date.now(), (t) => classify(t).intent === 'fault' && itemsIn(t, models).length > 0);                            // a fault being worked through: this is the answer to its last question
+          const subject = about;                                       // what the person pressed "Fråga om den här" on
+          const readManuals = (codes) => rag.load(codes, (code, p) => say(`Läser in manualen ${code}… ${Math.round(p * 100)} %`));
+          const lookup = createLookups({ api, rag, manualCodes, readManuals, nearManuals: () => (items.items.length ? near() : []) });
+          const topicData = subject && subject.step ? await lookup(subject.step) : null;
+          const topicModel = subject ? subject.model || (await api.machines.list().catch(() => [])).filter((m) => m.number === subject.label).map((m) => m.model_code)[0] || '' : '';
+          const thought = makePlan(text, models, `${read} ${seen} ${topicModel} ${going ? going.problem : ''}`);
+          if (going && thought.intent !== 'status' && thought.intent !== 'action') { Object.assign(thought, { intent: 'fault', steps: ['manual'], summary: `Vi felsöker vidare${thought.models.length ? ' på ' + thought.models.join(', ') : ''}.` }); }
+          const fault = thought.intent === 'fault'; const step = going && fault ? going.steps.length + 1 : 1;
           live = { summary: thought.summary, steps: [...looked0] }; say('Funderar…');
           // the catalogue is optional: an error just means no matches
           const catalogOf = async (words) => { try { return (await api.products.search(words)).exact.slice(0, 4).map(partLine).join('\n'); } catch { return ''; } };
@@ -257,12 +294,11 @@ export async function render(ctx) {
           const factAnswer = run.answeredBy === 'fakta' || run.answeredBy === 'service' ? factText : [];        // what can be shown as THE answer when no AI answers
           const asked = mentionedModels(text, manualCodes);
           // which manuals: those of the item asked about, and its relatives (modules/manual-relations.js). Only a question naming nothing reads all.
-          let about = itemsOfConversation(read ? `${text} ${read}` : text, history.slice(0, -1).filter((m) => m.role === 'user').map((m) => m.content), models);
-          const own = () => manualsOf(about.items, models, docRows);
-          const near = () => manualsOf(family(about.items), models, docRows);
-          const toLoad = about.items.length ? near() : manualCodes;
+          let items = itemsOfConversation([text, read, topicModel].filter(Boolean).join(' '), history.slice(0, -1).filter((m) => m.role === 'user').map((m) => m.content), models);
+          const own = () => manualsOf(items.items, models, docRows);
+          const near = () => manualsOf(family(items.items), models, docRows);
+          const toLoad = items.items.length ? near() : manualCodes;
           const need = toLoad.filter((c) => !rag.has(c));
-          const readManuals = (codes) => rag.load(codes, (code, p) => say(`Läser in manualen ${code}… ${Math.round(p * 100)} %`));
           if (!skipManuals) {
             if (need.length) say(`Läser in manualen ${need.join(', ')}…`);
             await readManuals(toLoad);
@@ -270,7 +306,7 @@ export async function render(ctx) {
           }
           // the item's own manuals first, its relatives' when that was not enough, never the others'
           const find = (words) => {
-            if (!about.items.length) return rag.search(words, { k: 10 });
+            if (!items.items.length) return rag.search(words, { k: 10 });
             const mine = own().filter((c) => rag.has(c)); const group = near().filter((c) => rag.has(c));
             const hit = rag.search(words, { model: mine.length ? mine : group, k: 10 });
             return mine.length && hit.length < 3 ? [...hit, ...rag.search(words, { model: group, k: 10 }).filter((h) => !hit.some((x) => x.doc === h.doc))].slice(0, 10) : hit;
@@ -280,14 +316,22 @@ export async function render(ctx) {
           for (const code of [...mentionedMachines(text, fleet.machines), ...asked]) sq = sq.replace(new RegExp(code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig'), ' ');
           sq = sq.replace(/\s+/g, ' ').trim() || text;
           // a short follow-up ("och den andra?") is searched together with the question before it; a weak result in one manual widens to all of them
-          const sqf = seen ? `${sq} ${read}`.trim() : followUpQuery(sq, history.slice(0, -1));
+          const sqf = seen ? `${sq} ${read}`.trim() : going && fault ? `${going.problem} ${going.steps[going.steps.length - 1].q} ${sq}`.slice(0, 400) : followUpQuery(sq, history.slice(0, -1));
           let hits = skipManuals ? [] : find(sqf);
           // the item was only carried over from an earlier question and its manuals have nothing: the talk has moved on, so look everywhere
-          if (!skipManuals && !hits.length && about.items.length && about.inherited) { about = { items: [], inherited: false }; await readManuals(manualCodes); hits = find(sqf); }
+          if (!skipManuals && !hits.length && items.items.length && items.inherited) { items = { items: [], inherited: false }; await readManuals(manualCodes); hits = find(sqf); }
           let hitsUsed = hits;
           const mt = run.trace.find((x) => x.source === 'manual' && !x.skipped);
-          if (mt) { mt.found = hits.length > 0; mt.answers = hits.length > 0; mt.detail = hits.length ? `${hits.length} träffar${about.items.length ? ' för ' + about.items.join(', ') : ''}.` : about.items.length ? `Inget om det i manualerna för ${about.items.join(', ')}.` : 'Inga träffar i de inlästa manualerna.'; }
+          if (mt) { mt.found = hits.length > 0; mt.answers = hits.length > 0; mt.detail = hits.length ? `${hits.length} träffar${items.items.length ? ' för ' + items.items.join(', ') : ''}.` : items.items.length ? `Inget om det i manualerna för ${items.items.join(', ')}.` : 'Inga träffar i de inlästa manualerna.'; }
           const think = { summary: thought.summary, steps: [...looked0, ...run.trace.filter((x) => !x.skipped).map((x) => ({ label: x.label, detail: x.detail, answers: x.answers || x.found }))] };
+          // a fault: has something like it been solved here before?
+          let solvedBefore = null;
+          if (fault) {
+            const named = mentionedMachines([text, going ? going.problem : '', subject ? subject.label : ''].join(' '), fleet.machines)[0];
+            solvedBefore = await lookup({ verktyg: 'losningar', fraga: going ? `${going.problem} ${text}` : `${text} ${read}`, maskin: named, modell: items.items[0] });
+            think.steps.push({ label: 'Tidigare lösningar', detail: solvedBefore.detail, answers: solvedBefore.ok });
+          }
+          if (topicData) think.steps.unshift({ label: stepLabel(subject.step), detail: topicData.detail, answers: topicData.ok });
           live = think;
           // what goes to the model: the latest part of THIS session word for word, everything older as a short digest, and a hint about now
           const plan = planConversation(history, { now: Date.now() });
@@ -297,12 +341,14 @@ export async function render(ctx) {
           const catalog = looked.catalog !== undefined ? looked.catalog : (run.answeredBy ? '' : await catalogOf(partWords));          // the catalogue is optional: an error just means no matches
 
           // Groq: a first look goes with the question. When that is not enough the model plans lookups; we do them and it goes on from there.
-          const lookup = createLookups({ api, rag, manualCodes, readManuals, nearManuals: () => (about.items.length ? near() : []) });
           const runAgent = async () => {
             const gp = buildPassages(hits, { budget: 2400, perPage: 1 });
             const head = [
               sessionHint(),
               `FRÅGAN TOLKAD SOM: ${thought.summary}`,
+              subject ? `ÄMNE: ${subject.label}${topicData ? '\n' + fitLines(topicData.text, 1700) : ''}` : '',
+              going && fault ? caseText(going) : '',
+              solvedBefore && solvedBefore.ok ? 'TIDIGARE LÖSNINGAR (sparade av kollegor, senaste ordet har manualen):\n' + fitLines(solvedBefore.text, 1100) : '',
               seen ? 'BILDEN (beskriven av en annan modell):\n' + seen : '',
               factText.length ? 'MODELLENS FAKTA (ur Maskinparks modelldata, svara med dessa och nämn modellen):\n' + factText.join('\n') : '',
               plan.summary ? 'TIDIGARE SAMTAL (sammanfattning av det som sagts före meddelandena nedan):\n' + plan.summary : '',
@@ -319,7 +365,7 @@ export async function render(ctx) {
               catch (e) {
                 if (state.stopped || (e && e.name === 'AbortError')) throw new Stopped();
                 if (e && e.quota) { quota = e.quota; drawQuota(); } else loadQuota();
-                return { out: null, note: e.message || 'Assistenten kunde inte nås.', found };
+                return { out: null, note: e.message || 'Assistenten kunde inte nås.', found, data: context };
               }
               if (state.stopped) throw new Stopped();
               if (out.quota) { quota = out.quota; drawQuota(); }
@@ -328,7 +374,7 @@ export async function render(ctx) {
               const p = out.plan || (old ? { tanke: '', steg: [{ verktyg: 'manual', varfor: 'söker vidare', fraga: old }] } : null);
               if (!p || rounds.length >= MAX_ROUNDS) {
                 const info = modelInfo(out.model); if (!out.quota) loadQuota();
-                return { out: old || !out.reply ? { ...out, reply: 'Jag hittar inte svaret i det jag kan slå upp. Prova med andra ord, eller säg vilken modell det gäller.' } : out, found, note: out.fellBack ? `Svarade med ${info ? info.label : out.model} eftersom den först valda modellen inte var tillgänglig eller hade slut på gratiskvot.` : '' };
+                return { out: old || !out.reply ? { ...out, reply: 'Jag hittar inte svaret i det jag kan slå upp. Prova med andra ord, eller säg vilken modell det gäller.' } : out, found, data: [context, ...rounds.map((r) => r.results)].join('\n'), note: out.fellBack ? `Svarade med ${info ? info.label : out.model} eftersom den först valda modellen inte var tillgänglig eller hade slut på gratiskvot.` : '' };
               }
               if (p.tanke) think.summary = p.tanke;
               const rows = p.steg.map((s) => ({ label: stepLabel(s), why: s.varfor, detail: '', busy: true })); think.steps.push(...rows);
@@ -347,7 +393,7 @@ export async function render(ctx) {
             say('Skriver svar…');
             const lp = buildPassages(hits, { budget: LOCAL_LIMITS.passageChars, perPage: 1 });
             const tools = {
-              sok_manual: ({ fraga, modell }) => { const asked1 = modell && rag.has(String(modell).toUpperCase()) ? String(modell).toUpperCase() : null; const group = about.items.length ? near().filter((c) => rag.has(c)) : null; const m = asked1 && (!group || group.includes(asked1)) ? asked1 : group; return buildPassages(rag.search(fraga, { model: m, k: 4 }), { budget: 1600, perPage: 1 }).map((p) => `${p.label} ${p.text}`).join('\n---\n') || 'Inga träffar.'; },
+              sok_manual: ({ fraga, modell }) => { const asked1 = modell && rag.has(String(modell).toUpperCase()) ? String(modell).toUpperCase() : null; const group = items.items.length ? near().filter((c) => rag.has(c)) : null; const m = asked1 && (!group || group.includes(asked1)) ? asked1 : group; return buildPassages(rag.search(fraga, { model: m, k: 4 }), { budget: 1600, perPage: 1 }).map((p) => `${p.label} ${p.text}`).join('\n---\n') || 'Inga träffar.'; },
               sok_artikel: async ({ fraga }) => (await catalogOf(fraga)) || 'Inga träffar.',
               maskinstatus: ({ nummer }) => fleet.lines.get(String(nummer).toUpperCase()) || 'Okänt maskinnummer.',
               visa_sida: ({ modell, sida }) => (manualCodes.includes(String(modell).toUpperCase()) ? `Länk till sidan: [${String(modell).toUpperCase()} s.${sida}]` : 'Okänd manual.'),
@@ -356,20 +402,23 @@ export async function render(ctx) {
             return { out: r.text ? { reply: r.text, model: 'offline' } : null, note: r.text ? (r.trimmed ? 'Svaret bygger på en förkortad bakgrund: den lokala modellen har ett litet fönster.' : '') : 'Offline-modellen gav inget svar.' };
           };
 
-          let out = null; let note = ''; let via = images.length ? 'groq' : pickBackend();          // the on-device model cannot see
+          let out = null; let note = ''; let data = ''; let via = images.length ? 'groq' : pickBackend();          // the on-device model cannot see
           if (via === 'local') {
             try { ({ out, note } = await runLocal()); }
             catch (e) { logger.error('Offline-modellen:', e); note = `Offline-modellen kunde inte köras (${e && e.message ? e.message : 'okänt fel'}).`; }
-            if (!out && groqOk()) { const g = await runAgent(); out = g.out; hitsUsed = [...g.found, ...hits]; note = `${note} Använde Groq i stället.${g.note ? ' ' + g.note : ''}`.trim(); via = 'groq'; }
-          } else if (via === 'groq') { const g = await runAgent(); ({ out, note } = g); hitsUsed = [...hits, ...g.found]; }
+            if (!out && groqOk()) { const g = await runAgent(); out = g.out; data = g.data; hitsUsed = [...g.found, ...hits]; note = `${note} Använde Groq i stället.${g.note ? ' ' + g.note : ''}`.trim(); via = 'groq'; }
+          } else if (via === 'groq') { const g = await runAgent(); ({ out, note, data } = g); hitsUsed = [...hits, ...g.found]; }
           else note = factAnswer.length ? 'Ingen AI är inställd - svaret är hämtat direkt ur modellens fakta.' : 'Ingen AI är inställd - här är de bästa träffarna i manualerna.';
           if (state.stopped) return;
           think.steps.forEach((x) => { delete x.busy; x.detail = String(x.detail || '').slice(0, 220); });
           const passages = buildPassages(hitsUsed, { budget: 4800, perPage: 1 });
 
           const used = passages.slice(0, 5).map((p) => ({ model: p.model, page: p.page, snippet: snippet(p.text, text, 220) }));
-          const parts = out && out.reply ? splitNext(out.reply) : null; const proposed = parts ? extractActions(parts.text) : null;
-          if (out && out.reply) history.push({ role: 'assistant', think, t: Date.now(), content: proposed.text || (proposed.actions.length ? 'Så här kan vi göra:' : 'Jag har inget svar på det.'), text: true, via, next: parts.next, acts: proposed.actions.map((a) => ({ a, state: 'open', msg: '' })), cites: citationsIn(proposed.text), items: wantsChecklist(text) ? listItems(proposed.text) : [], draft: wantsMessage(text), note });
+          const parts = out && out.reply ? splitNext(out.reply) : null; const asked1 = parts ? splitChoices(parts.text) : null; const proposed = asked1 ? extractActions(asked1.text) : null;
+          // what the answer says against what it had to go on: this question's data and what was said before, without what was in doubt already
+          const before = history.slice(-9, -1).map((m) => (m.check ? m.check.bad.reduce((t, b) => t.split(b.text).join(' '), m.content) : m.role === 'user' || m.text ? `${m.content}\n${m.see || ''}` : ''));
+          const check = proposed && data ? checkAnswer(proposed.text, { data, said: [text, ...before], machines: fleet.machines, models: models.map((m) => m.code) }) : null;
+          if (out && out.reply) history.push({ role: 'assistant', think, t: Date.now(), content: proposed.text || (proposed.actions.length ? 'Så här kan vi göra:' : 'Jag har inget svar på det.'), text: true, via, next: asked1.choices.length ? [] : parts.next, choices: asked1.choices, ...(fault ? { fault: { problem: going ? going.problem : text, number: subject && subject.step && subject.step.maskin || '' }, ...(asked1.choices.length || going ? { step } : {}) } : {}), ...(check ? { check } : {}), acts: proposed.actions.map((a) => ({ a, state: 'open', msg: '' })), cites: citationsIn(proposed.text), items: wantsChecklist(text) ? listItems(proposed.text) : [], draft: wantsMessage(text), note });
           else {
             const fleetQ = /maskin|\binne\b|ledig|tillgäng|bokad|försen|service|besiktn|status/i.test(text);
             const lead = via === 'search' ? '' : 'Jag fick inget AI-svar just nu';
@@ -382,6 +431,34 @@ export async function render(ctx) {
 
       // ---- controls -------------------------------------------------------------------------------------------------------------------
       $('#f', root).addEventListener('submit', (e) => { e.preventDefault(); if (busy) { if (stopNow) stopNow(); return; } ask(q.value); });
+      // words the dictation was unsure of: tap to change, X to leave as it was
+      function drawHeard() {
+        const box = $('#heard', root); box.classList.toggle('hidden', !heard.length);
+        box.innerHTML = heard.length ? '<span class="muted small">Menade du:</span>' + heard.map((w, i) => `<span class="heard-w"><button type="button" class="chip" data-act="word-ok" data-i="${i}" title="Byt till ${esc(w.to)}"><s>${esc(w.from)}</s> <b>${esc(w.to)}</b> <small>${Math.round(w.score * 100)} %</small></button><button type="button" class="icon-btn" data-act="word-no" data-i="${i}" aria-label="Behåll ${esc(w.from)}" title="Behåll ${esc(w.from)}">${asHtml(icon('close', 14))}</button></span>`).join('') : '';
+      }
+      // "Det löste felet": which machine, what was wrong, what solved it -> an entry in that machine's service log
+      async function saveFix(i) {
+        const m = history[i]; if (!m || !m.fault) return;
+        const machines = await api.machines.list(); const talk = history.slice(Math.max(0, i - 20), i + 1).map((x) => `${x.om || ''} ${x.role === 'user' ? x.content : ''}`).join(' ');
+        const guess = m.fault.number || mentionedMachines(talk, machines.map((x) => x.number))[0] || ''; const code = itemsOfConversation(talk, [], models).items[0];
+        const sorted = [...machines].sort((a, b) => (b.model_code === code) - (a.model_code === code) || a.number.localeCompare(b.number, 'sv', { numeric: true }));
+        const pick = guess || (sorted.filter((x) => x.model_code === code).length === 1 ? sorted[0].number : '');
+        await openDialog({
+          body: html`<h2>Vad löste felet?</h2><p class="muted" style="margin:0">Det sparas i maskinens servicelogg, och jag tipsar om det nästa gång något liknande händer.</p>
+            <form id="fixf" class="stack" style="gap:14px">
+              <label class="field"><span>Maskin</span><select name="number" required><option value="">Välj maskin</option>${sorted.map((x) => html`<option value="${x.number}" ${x.number === pick ? 'selected' : ''}>${x.number}${x.name ? ' · ' + x.name : ''}</option>`)}</select></label>
+              <label class="field"><span>Felet</span><input type="text" name="problem" maxlength="300" required value="${m.fault.problem}"></label>
+              <label class="field"><span>Det här löste det</span><textarea name="solution" rows="3" maxlength="1500" required autofocus placeholder="t.ex. Bytte kolvtätningen 714.842 och luftade systemet"></textarea></label>
+              <div class="actions"><button type="button" class="btn text" data-act="close">Avbryt</button><button class="btn primary" type="submit">Spara lösningen</button></div></form>`,
+          onSubmit: async (form, c) => {
+            const v = formField(form);
+            try {
+              const msg = await runAction({ action: 'record_fix', number: v.number, problem: v.problem, solution: v.solution }, ctx);
+              m.solved = true; history.push({ role: 'user', content: `Det löste sig: ${v.solution}`, t: Date.now() }, { role: 'assistant', text: true, content: msg, t: Date.now() }); saveChat(history); c.close(); draw();
+            } catch (e) { toast(e.message || 'Det gick inte att spara.', { error: true }); }
+          },
+        });
+      }
       // pictures: from the camera or gallery, pasted, or dropped on the page
       function drawPics() {
         const box = $('#pics', root); box.classList.toggle('hidden', !pics.length);
@@ -424,7 +501,7 @@ export async function render(ctx) {
                 <button class="btn primary" type="submit">Spara</button>${getPersonalKey() ? html`<button type="button" class="btn danger" data-act="rmkey">Ta bort</button>` : ''}</form></div>
             <div class="card flat"><h3>Gratiskvot</h3><p class="muted" style="margin:4px 0 0">Groqs gratisplan ger varje nyckel (Groq-konto) 1 000 frågor per dygn och 10 frågor i minuten, för alla modeller tillsammans, och varje modell 200 000 tokens per dygn. Flera konton läggs ihop. Alla i appen delar på samma kvot. Modell och tänkenivå väljer du ovanför frågefältet; med <b>Auto</b> används den bästa modellen först och nästa tar över när den är full eller inte svarar. En fråga som kräver flera uppslag, eller en bild, använder mer av kvoten, och det gör även mer tankearbete. Mätaren överst visar vad som är kvar idag.</p></div>
             <p class="muted">${status.shared ? 'En delad Groq-nyckel är inställd av en administratör - du behöver ingen egen.' : 'Ingen delad Groq-nyckel är inställd. En administratör kan lägga in en under Admin > AI.'}</p>
-            <p class="muted">Integritet: med Groq skickas din fråga, bilder du lägger till, utdrag ur manualerna, artiklar och maskindata (nummer, status, anteckningar) till Groq. Bilderna sparas inte på servern. Med offline-modellen skickas inget. Skriv inga personuppgifter.</p>
+            <p class="muted">Integritet: med Groq skickas din fråga, bilder du lägger till, utdrag ur manualerna, artiklar och maskindata (nummer, status, anteckningar, servicelogg) till Groq. Bilderna sparas inte på servern. Med offline-modellen skickas inget. Skriv inga personuppgifter.</p>
             <div class="actions"><button class="btn primary" data-act="close">Klar</button></div>`,
           on: {
             rmkey: (el, e, c) => { clearPersonalKey(); toast('Nyckeln är borttagen'); c.close(); loadQuota(); },
@@ -457,6 +534,13 @@ export async function render(ctx) {
       if (SR) $('#mic', root).classList.remove('hidden');
       delegate(root, {
         quick: (el) => ask(QUICK_PROMPTS[Number(el.dataset.i)].text),
+        choice: (el) => ask(history[Number(el.dataset.i)]?.choices?.[Number(el.dataset.j)]),
+        recheck: (el) => { const c = history[Number(el.dataset.i)]?.check; if (c && c.bad.length) ask(recheckQuestion(c)); },
+        solved: (el) => saveFix(Number(el.dataset.i)),
+        topicask: (el) => about && ask(about.ask[Number(el.dataset.i)]),
+        notopic: () => { about = null; window.history.replaceState(window.history.state, '', '#/assistent'); draw(); },
+        'word-ok': (el) => { const w = heard[Number(el.dataset.i)]; const t = w && acceptWord(q.value, w); if (t !== null && t !== undefined) { q.value = t; q.dispatchEvent(new Event('input')); } heard = heard.filter((x) => x !== w); drawHeard(); },
+        'word-no': (el) => { heard.splice(Number(el.dataset.i), 1); drawHeard(); },
         next: (el) => ask(history[Number(el.dataset.i)]?.next?.[Number(el.dataset.j)]),
         pic: () => $('#picfile', root).click(),
         nopic: (el) => { pics.splice(Number(el.dataset.i), 1); drawPics(); },
@@ -477,11 +561,22 @@ export async function render(ctx) {
         },
         mic: () => {
           if (recog) { recog.stop(); return; }
-          recog = new SR(); recog.lang = 'sv-SE'; recog.interimResults = true; recog.continuous = false;
+          recog = new SR(); recog.lang = 'sv-SE'; recog.interimResults = true; recog.continuous = false; recog.maxAlternatives = 4;
+          let results = [];
           const btn = $('#mic', root); btn.classList.add('on');
-          recog.onresult = (ev) => { q.value = [...ev.results].map((r) => r[0].transcript).join(' '); q.dispatchEvent(new Event('input')); };
+          recog.onresult = (ev) => { results = [...ev.results]; q.value = results.map((r) => r[0].transcript).join(' '); q.dispatchEvent(new Event('input')); };
           recog.onerror = () => toast('Mikrofonen kunde inte användas.', { error: true });
-          recog.onend = () => { btn.classList.remove('on'); recog = null; if (alive && q.value.trim().length > 2) q.focus(); };
+          recog.onend = async () => {
+            btn.classList.remove('on'); recog = null;
+            const spoken = q.value;
+            // read again with our machines and words in mind: the certain ones are written right, the doubtful ones are asked about below
+            if (spoken.trim() && results.length) {
+              const machines = snap.machines.length ? snap.machines : (await api.machines.list().catch(() => [])).map((m) => m.number); if (!alive || q.value !== spoken) return;
+              const others = [1, 2, 3].map((k) => results.map((r) => (r[k] || r[0]).transcript).join(' ')).filter((t) => t !== spoken);
+              const r = readDictation(spoken, { codes: models.map((m) => m.code), machines, alternatives: others });
+              q.value = r.text; heard = r.asks; drawHeard(); q.dispatchEvent(new Event('input'));
+            }
+            if (alive && q.value.trim().length > 2) q.focus(); };
           try { recog.start(); } catch { recog = null; btn.classList.remove('on'); }
         },
         settings: () => openSettings(),

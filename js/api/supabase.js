@@ -285,6 +285,12 @@ export function createSupabaseApi(cfg) {
     service: {
       async tasksAll() { return unwrap(await sb.from('service_tasks').select('*').is('archived_at', null)); },
       async recordsAll() { return unwrap(await sb.from('service_records').select('id, machine_id, task_id, task, done_at, operating_hours, corrects_id').order('done_at', { ascending: false }).limit(5000)); },
+      /** what solved earlier faults (modules/assistant-guide.js), newest first, and the corrections of them */
+      async fixes() {
+        const some = () => sb.from('service_records').select('id, machine_id, task, note, done_at, corrects_id').order('done_at', { ascending: false }).limit(600);
+        const [fixes, corrections] = await Promise.all([some().like('task', 'Löst fel: %'), some().not('corrects_id', 'is', null)]);
+        return [...new Map([...unwrap(fixes), ...unwrap(corrections)].map((r) => [r.id, r])).values()];
+      },
       async tasks(modelCode) { return unwrap(await sb.from('service_tasks').select('*').eq('model_code', modelCode).is('archived_at', null).order('created_at')); },
       async records(machineId) {
         const names = await staffNames();                       // a mechanic cannot read other people's profile rows, but may see who signed

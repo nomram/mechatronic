@@ -2,6 +2,13 @@
 // what only an administrator gets - administrator improvements are one general line). Plain Swedish, short, no technical words.
 // To release: put a new entry FIRST with a new `id` (the date, with -2, -3 for another release the same day) - people who have not seen that id get the notice once.
 export const CHANGELOG = [
+  { id: '2026-12-25-3', title: 'Assistenten felsöker och kommer ihåg', items: [
+    'Beskriv ett fel, så går assistenten igenom det med dig: en kontroll i taget, med svar att trycka på.',
+    'Tryck Det löste felet och skriv vad som hjälpte. Det sparas i serviceloggen, och assistenten tipsar om det nästa gång.',
+    'Svaren kontrolleras: sidor, artikelnummer och värden som inte finns i underlaget stryks under.',
+    'Fråga om den: ny knapp på maskiner, delar och manualsidor.',
+    'När du talar in en fråga skrivs modeller och artikelnummer rätt, och osäkra ord kan du byta med ett tryck.',
+  ] },
   { id: '2026-12-25-2', title: 'Smartare assistent', items: [
     'Assistenten gör en plan när frågan har flera delar och visar varje steg medan den arbetar.',
     'Skicka en bild på en skylt, en del eller ett fel, så läser den av bilden och söker vidare.',

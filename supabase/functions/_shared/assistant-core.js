@@ -76,6 +76,7 @@ export const ACTIONS_PROMPT = [
   '{"action":"search_products","query":"..."}  - sök i artikelkatalogen',
   '{"action":"book","number":"IC325-1","kind":"rental|service|reserved","from":"ÅÅÅÅ-MM-DD","to":"ÅÅÅÅ-MM-DD","title":"..."}  - boka en maskin',
   '{"action":"record_service","number":"IC325-1","task":"...","note":"..."}  - registrera utfört service',
+  '{"action":"record_fix","number":"IC325-1","problem":"felet, kort","solution":"vad som löste det"}  - spara lösningen på ett fel när användaren berättat vad som löste det',
   '{"action":"set_location","number":"IC325-1","place":"..."}  - var maskinen står',
   '{"action":"start_inspection","number":"IC325-1"}  - starta en besiktning av maskinen',
   '{"action":"send_message","to":"namn eller alla","body":"..."}  - skriv till en kollega',

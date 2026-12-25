@@ -76,15 +76,18 @@ export function citationsIn(text) {
  * that can appear are to manual pages of models that exist and to machines that exist.
  * Supports: **bold**, "- " / "* " / "1. " lists, ### headings, blank-line paragraphs, [IC325 s.161] citations, machine numbers.
  */
-export function renderChat(text, { machines = [], manuals = [] } = {}) {
+export function renderChat(text, { machines = [], manuals = [], unsure = [] } = {}) {
   const mset = new Set(manuals.filter(Boolean).map((c) => String(c).toUpperCase()));
   const nums = [...machines].sort((a, b) => b.length - a.length);
+  // what the check found no support for (modules/assistant-check.js): marked in the text, never inside a tag
+  const doubt = unsure.length ? new RegExp(`(?<![\\p{L}\\d.,-])(${[...unsure].sort((a, b) => b.length - a.length).map((u) => reEsc(esc(u))).join('|')})(?![\\p{L}\\d])`, 'gu') : null;
+  const mark = (s) => (doubt ? s.split(/(<[^>]*>)/).map((x) => (x.startsWith('<') ? x : x.replace(doubt, '<mark class="unsure" title="Hittades inte i underlaget">$1</mark>'))).join('') : s);
   const inline = (raw) => {
     let s = esc(raw);
     s = s.replace(/\*\*([^*\n]{1,200})\*\*/g, '<strong>$1</strong>');
     s = s.replace(/\[([A-Za-z0-9][A-Za-z0-9._-]*) s\.(\d{1,4})\]/g, (all, code, page) => (mset.has(code.toUpperCase()) ? `<a class="cite" href="#/manual/${encodeURIComponent(code.toUpperCase())}?p=${Number(page)}">${esc(code.toUpperCase())} s.${Number(page)}</a>` : all));
     for (const n of nums) s = s.replace(new RegExp(`(^|[^A-Za-z0-9-/>"])(${reEsc(esc(n))})(?![A-Za-z0-9-])`, 'g'), (all, pre, num) => `${pre}<a href="#/m/${encodeURIComponent(n)}">${num}</a>`);
-    return s;
+    return mark(s);
   };
   const out = []; let list = null;
   const flush = () => { if (list) { out.push(`<${list.tag}>${list.items.join('')}</${list.tag}>`); list = null; } };

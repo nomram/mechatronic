@@ -23,6 +23,7 @@ export function stepLabel(s) {
     case 'bokningar': return `Bokningar ${span(s)}${s.maskin ? ': ' + s.maskin : ''}`;
     case 'service': return `Service: ${s.maskin || s.modell}`;
     case 'bestallningar': return `Beställda delar${s.maskin || s.fraga ? ': ' + [s.fraga, s.maskin].filter(Boolean).join(', ') : ''}`;
+    case 'losningar': return `Tidigare lösningar${s.maskin || s.modell ? ' ' + (s.maskin || s.modell) : ''}: ${s.fraga}`;
     case 'rakna': return `Räknar: ${s.fraga}`;
     default: return 'Slår upp';
   }

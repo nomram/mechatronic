@@ -23,7 +23,7 @@ const has = (re, t) => re.test(t);
 const INTENT_RULES = [
   // order matters: the first rule that matches wins
   ['action', /\b(boka|avboka|boka om|flytta bokningen|ring upp|oppna|starta besiktning|skicka ett|skicka meddelande|sms:a|mejla)\b/],
-  ['fault', /\b(fel|felkod|larm|alarm|error|fungerar inte|funkar inte|strular|karvar|lacker|trasig|stannar|vibrerar|oljud|varfor)\b/],
+  ['fault', /\b(fel|felkod|larm|alarm|error|fungerar inte|funkar inte|strular|krangel|kranglar|karvar|lacker|lackage|trasig|stannar|vibrerar|skakar|knackar|oljud|varfor|tappar|slocknar|fastnar|fastnat|overhettad|overhettas|felsok|felsoka|felsokning|startar inte|gar inte|pumpar inte|gar sonder|inget tryck|for lagt tryck)\b/],
   ['part', /\b(reservdel|reservdelar|artikelnummer|artikelnr|bestall|reservdelsnummer|spare|part number|packning|tatning|kolv|slang|filter)\b|\b\d{3}\.\d{3}\b/],
   ['service', /\b(service|intervall|underhall|byta|smorj|smorja|oljebyte|hur ofta|nar ska|ska servas|servicetimmar|timmar mellan)\b/],
   ['status', /\b(ledig|lediga|uthyrd|uthyrda|bokad|bokade|tillganglig|var star|vilken maskin|vilka maskiner|forsenad|forsenade|nar kommer|nar ar|hyrs ut|retur)\b/],

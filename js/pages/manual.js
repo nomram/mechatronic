@@ -44,6 +44,7 @@ export async function render(ctx) {
         <div class="grow" style="min-width:0"><b class="ell">${info.name || model}</b><div class="muted ell" id="status">Öppnar manualen…</div></div>
         <button class="icon-btn" data-act="toc" aria-label="Innehåll" title="Innehållsförteckning">${icon('list')}</button>
         <button class="icon-btn" data-act="search" aria-label="Sök i manualen" title="Sök (/)">${icon('search')}</button>
+        ${ctx.isStaff ? html`<button class="icon-btn" data-act="askpage" aria-label="Fråga assistenten om sidan" title="Fråga assistenten om sidan">${icon('spark')}</button>` : ''}
         ${canAnnotate ? html`<button class="icon-btn" data-act="annot" id="annbtn" aria-label="Anteckna" aria-pressed="false" title="Anteckna">${icon('edit')}</button>` : ''}
         <button class="icon-btn" data-act="split" id="splitbtn" aria-label="Dela vyn" aria-pressed="false" title="Dela vyn: samma dokument på två ställen (S)">${icon('split')}</button>
         <button class="icon-btn" data-act="focus" aria-label="Helskärm" title="Helskärm (F)">${icon('expand')}</button>
@@ -278,6 +279,7 @@ export async function render(ctx) {
         search: () => { const p = $('#sp', root); p.classList.toggle('hidden'); if (!p.classList.contains('hidden')) p.querySelector('input').focus(); window.dispatchEvent(new Event('resize')); },
         tocat: () => { if (selText) ctx.go(`#/katalog?q=${encodeURIComponent(selText)}`); },
         goto: (el) => { viewer && viewer.goTo(Number(el.dataset.p)); syncJump(); if (matchMedia('(max-width: 860px)').matches) $('#sp', root).classList.add('hidden'); },
+        askpage: () => ctx.go(`#/assistent?manual=${encodeURIComponent(info.model)}&s=${viewer ? viewer.current : 1}`),
         annot: () => setAnnot(!annotOn),
         tool: (el) => annot && annot.setTool(el.dataset.t), color: (el) => annot && annot.setColor(el.dataset.c),
         undo: () => annot && annot.undo(), redo: () => annot && annot.redo(), clearpage: () => annot && viewerA && annot.clearPage(viewerA.current),

@@ -62,6 +62,7 @@ export function validateAction(raw) {
       const part = str(raw.part, 60); const n = number(raw.number);
       return part && Object.hasOwn(PARTS_STATUS, raw.status) ? { action: 'parts_status', part, status: raw.status, ...(n ? { number: n } : {}) } : null;
     }
+    case 'record_fix': { const n = number(raw.number); const problem = str(raw.problem, 300); const solution = str(raw.solution, 1500); return n && problem && solution ? { action: 'record_fix', number: n, problem, solution } : null; }
     case 'record_service': { const n = number(raw.number); const task = str(raw.task, 400); return n && task ? { action: 'record_service', number: n, task, note: str(raw.note, 2000) } : null; }
     case 'send_message': { const to = str(raw.to, 60); const body = str(raw.body, 1000); return to && body ? { action: 'send_message', to, body } : null; }
     case 'order_parts': {
@@ -104,6 +105,7 @@ export function describeAction(a) {
     case 'send_order': return { title: 'Skicka beställning till lagret', lines: a.items.map((i) => `${i.qty} × ${i.part}`).concat(a.note ? [a.note] : []), writes: true, button: 'Skicka till lagret' };
     case 'add_to_basket': return { title: 'Lägg i korgen', lines: a.items.map((i) => `${i.qty} × ${i.part}`), writes: false, button: 'Lägg i korgen' };
     case 'parts_status': return { title: PARTS_STATUS[a.status][0], lines: [`${a.part}${a.number ? ' till ' + a.number : ''}`], writes: true, button: PARTS_STATUS[a.status][1] };
+    case 'record_fix': return { title: `Spara lösningen på ${a.number}`, lines: [`Fel: ${a.problem}`, `Löstes av: ${a.solution}`], writes: true, button: 'Spara lösningen' };
     case 'record_service': return { title: `Registrera service på ${a.number}`, lines: [a.task, a.note].filter(Boolean), writes: true, button: 'Registrera' };
     case 'send_message': return { title: `Skriv till ${a.to}`, lines: [a.body], writes: true, button: 'Skicka' };
     case 'order_parts': return { title: `Lägg delar i beställningslistan (${a.number})`, lines: a.items.map((i) => `${i.qty} × ${i.part}`).concat(a.note ? [a.note] : []), writes: true, button: 'Lägg till' };

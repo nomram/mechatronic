@@ -24,6 +24,8 @@ const UNITS = new Map(Object.entries({
   s: ['tid', 1], sek: ['tid', 1], min: ['tid', 60], h: ['tid', 3600], tim: ['tid', 3600], timmar: ['tid', 3600], dygn: ['tid', 86400], dagar: ['tid', 86400], veckor: ['tid', 604800],
 }));
 const unitKey = (u) => u.toLowerCase().replace(/³/g, '3').replace(/²/g, '2').replace(/\s+/g, '').replace(/lb[-·*]?ft|ft[-·*]?lb/, 'lbft').replace(/^°/, '');
+/** what a unit measures and how many of the base unit it is: ['tryck', 1] for bar; null when it is not known */
+export const unitOf = (u) => UNITS.get(unitKey(String(u || ''))) || null;
 const TEMP = { c: [(x) => x, (x) => x], f: [(x) => (x - 32) / 1.8, (x) => x * 1.8 + 32], k: [(x) => x - 273.15, (x) => x + 273.15] };
 
 const num = (f) => (...a) => { if (a.some((x) => x.date)) fail('Datum kan inte användas där.'); return f(...a.map((x) => x.v)); };

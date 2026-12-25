@@ -1290,6 +1290,22 @@ html.is-m3dmax, html.is-m3dmax body{ overflow: hidden; }
 .tbl th, .tbl td { padding: 6px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
 .tbl th { color: var(--muted); font-weight: 600; white-space: nowrap; }
 .bub-pic { display: block; max-width: min(220px, 100%); max-height: 220px; border-radius: 12px; margin: 2px 0 8px; }
+/* troubleshooting: big answers to tap */
+.choices { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.choices .btn { height: auto; min-height: 44px; white-space: normal; border-color: var(--primary); color: var(--primary); }
+/* the check of the answer */
+.checked { display: flex; align-items: flex-start; gap: 6px; margin-top: 8px; font-size: 12.5px; line-height: 1.4; color: var(--muted); }
+.checked svg { flex: none; margin-top: 1px; color: var(--ok, #3fae72); } .checked.doubt { color: var(--text); } .checked.doubt svg { color: var(--warn, #c77700); }
+.checked .btn { padding: 0 4px; height: auto; min-height: 0; }
+mark.unsure { background: none; color: inherit; text-decoration: underline wavy var(--warn, #c77700); text-underline-offset: 3px; }
+/* what the talk is about, and doubtful words after dictation */
+.topic { display: flex; align-items: center; gap: 6px; align-self: flex-start; margin-top: 6px; padding: 2px 4px 2px 12px; border-radius: 999px; background: var(--primary-soft); font-size: 13px; }
+.topic.hidden, .heard.hidden { display: none; }
+.topic .icon-btn { width: 32px; height: 32px; min-width: 0; min-height: 0; }
+.om { display: block; font-size: 12px; opacity: .75; }
+.heard { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 0 0; }
+.heard-w { display: inline-flex; align-items: center; } .heard-w .icon-btn { width: 34px; height: 34px; min-width: 0; min-height: 0; }
+.heard-w s { opacity: .6; } .heard-w small { opacity: .7; }
 .chat-pics { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 0 0; }
 .chat-pics.hidden { display: none; }
 .chat-pic { position: relative; flex: none; } .chat-pic img { display: block; width: 60px; height: 60px; object-fit: cover; border-radius: 12px; border: 1px solid var(--border); }

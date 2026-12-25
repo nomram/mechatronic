@@ -6,7 +6,7 @@
 //  - other people's changes show up after at most `ttl` (the pages that must be live - a running inspection, messages, calls - are not cached)
 const READS = new Set([
   'machines.list', 'machines.get', 'models.list', 'workshops.list', 'events.list',
-  'service.tasksAll', 'service.recordsAll', 'service.tasks', 'service.records',
+  'service.tasksAll', 'service.recordsAll', 'service.fixes', 'service.tasks', 'service.records',
   'inspections.list', 'inspections.templates', 'inspections.board', 'inspections.notes', 'inspections.itemsFor',
   'parts.list', 'documents.list', 'products.facets', 'products.count', 'settings.orderInfo', 'users.list',
 ]);

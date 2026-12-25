@@ -170,7 +170,7 @@ const dutyMap = () => { helpSync(); return (db.call_duty = db.call_duty || {}); 
 const anyoneOnDuty = () => Object.entries(dutyMap()).some(([uid, d]) => d.on && Date.now() - d.seen < DUTY_TTL && db.users.some((u) => u.id === uid && u.active && ['mechanic', 'admin'].includes(u.role)));
 
 // Reads only. Every method that could change something is refused in emergency mode (the data is a copy; changes would be lost or mislead).
-const READ_ONLY = /^(list|get|search|detail|browse|facets|count|kit|byToken|history|status|quota|init|verify|user|onChange|machine|contact|helpAvailable|helpStatus|images|image|tasksAll|recordsAll|tasks|records|openAll|templates|itemsFor|board|notes|head|people|unread|orderInfo|myPhone|myNotify|duty|logout)$/;
+const READ_ONLY = /^(list|get|search|detail|browse|facets|count|kit|byToken|history|status|quota|init|verify|user|onChange|machine|contact|helpAvailable|helpStatus|images|image|tasksAll|recordsAll|fixes|tasks|records|openAll|templates|itemsFor|board|notes|head|people|unread|orderInfo|myPhone|myNotify|duty|logout)$/;
 function readOnly(api) {
   const refuse = () => { throw new ApiError('readonly', 'Nödläge: det går bara att läsa. Inget kan sparas förrän Supabase fungerar igen.'); };
   const out = {};
@@ -524,6 +524,7 @@ export function createLocalApi(opts = {}) {
     service: {
       async tasksAll() { needStaff(); return clone(db.tasks.filter((t) => !t.archived_at)); },
       async recordsAll() { needStaff(); return clone(db.records); },
+      async fixes() { needStaff(); return clone(db.records.filter((r) => String(r.task).startsWith('Löst fel: ') || r.corrects_id).sort((a, b) => new Date(b.done_at) - new Date(a.done_at))); },
       async tasks(modelCode) { needStaff(); return clone(db.tasks.filter((t) => t.model_code === modelCode && !t.archived_at)); },
       async records(machineId) {
         needStaff();

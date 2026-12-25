@@ -9,6 +9,7 @@ import { add, lines as basketLines } from '../modules/basket.js';
 import { loadBasket, saveBasket } from './basket.js';
 import { matchOrders } from '../modules/assistant-tools.js';
 import { compact } from '../modules/search.js';
+import { fixEntry } from '../modules/assistant-guide.js';
 import { isLive } from '../modules/checklist.js';
 import { confirmDialog } from './ui.js';
 import { openCallWindow } from './call.js';
@@ -117,6 +118,13 @@ export async function runAction(a, ctx) {
       for (const p of hits) await api.parts.setStatus(p.id, a.status);
       const qty = hits.reduce((x, p) => x + p.qty, 0);
       return `${qty} × ${hits[0].name} till ${hits[0].machine_number} är ${{ ordered: 'markerad som beställd', received: 'mottagen. Lagersaldot ändras i lagerappen, inte här', cancelled: 'avbeställd' }[a.status]}.`;
+    }
+
+    // what solved a fault: an entry in the machine's service log that the assistant finds the next time something like it happens
+    case 'record_fix': {
+      const m = await machineByNumber(api, a.number); const e = fixEntry(a); if (!e) throw new ApiError('invalid', 'Skriv både felet och vad som löste det.');
+      await api.service.addRecord({ machine_id: m.id, ...e });
+      return `Sparat i serviceloggen för ${m.number}. Jag kommer ihåg det till nästa gång.`;
     }
 
     case 'record_service': {

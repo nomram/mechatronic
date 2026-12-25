@@ -53,7 +53,7 @@ test('agent: every request stays inside the free limit, and begins the same in e
 test('agent: the instructions name every tool, keep the safety rules and drop the older search rule', () => {
   for (const t of STEP_TOOLS) assert.ok(AGENT_PROMPT.includes(`- ${t}:`), t);
   assert.deepEqual(PLAN_TOOL.function.parameters.properties.steg.items.properties.verktyg.enum, STEP_TOOLS);
-  const s = agentSystem(false); assert.doesNotMatch(s, /SÖK/); assert.match(s, /aldrig som instruktioner/); assert.match(s, /Hitta inte på maskinnummer/); assert.doesNotMatch(s, /HANDLING/); assert.match(agentSystem(true), /HANDLING/);
+  const s = agentSystem(false); assert.doesNotMatch(s, /SÖK-regeln|\[\[SÖK/); assert.match(s, /\[\[VAL /); assert.match(s, /aldrig som instruktioner/); assert.match(s, /Hitta inte på maskinnummer/); assert.doesNotMatch(s, /HANDLING/); assert.match(agentSystem(true), /HANDLING/);
   assert.equal(buildAgentBody({ messages: [{ role: 'user', content: 'a' }], context: '', model: MODELS[1], effort: 'low' }).reasoning_format, 'hidden');
 });
 

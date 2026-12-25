@@ -8,6 +8,8 @@ import { cleanText } from '../modules/sanitize.js';
 import { compact } from '../modules/search.js';
 import { buildEventRange, eventDays, todayStockholm } from '../modules/calendar-range.js';
 import { doCalc, partsText, freeMachines, freeText, bookingLine, orderLine, ordersText, serviceText } from '../modules/assistant-tools.js';
+import { family } from '../modules/manual-relations.js';
+import { findFixes, fixesText } from '../modules/assistant-guide.js';
 import * as logger from './logger.js';
 
 const none = (text, detail = text) => ({ ok: false, text, detail });
@@ -84,6 +86,11 @@ export function createLookups({ api, rag, manualCodes, readManuals, nearManuals 
       return tasks.length ? { ok: true, text: tasks.slice(0, 30).map((t) => `${t.task} | ${interval(t)}`).join('\n'), detail: `${tasks.length} servicepunkter` } : none('Inga servicepunkter är inlagda.');
     },
     async bestallningar(s) { return ordersText(await once('parts', () => api.parts.list()), s); },
+    async losningar({ fraga, maskin, modell }) {
+      const [all, fixes] = await Promise.all([machines(), once('fixes', () => api.service.fixes())]);
+      const m = maskin ? all.find((x) => compact(x.number) === compact(maskin)) : null; const code = m ? m.model_code : modell ? (all.find((x) => compact(x.model_code) === compact(modell)) || {}).model_code : '';
+      return fixesText(findFixes(fixes, all, { fraga, maskin: m ? m.number : '', family: code ? family([code]) : [] }));
+    },
     async rakna({ fraga }) { return doCalc(fraga); },
   };
 
