@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { check, stage, unstage, stale, describe, applyOrder, effective } from '../card-draft.js';
+import { check, stage, unstage, stale, describe, applyOrder, effective, pileOrder, toFront } from '../card-draft.js';
 
 const mk = (id, number, model_code, category, extra = {}) => ({ id, number, model_code, model_category: category, ...extra });
 const a = mk('a', 'IC310-1', 'IC310', 'maskin', { model_manufacturer: 'HÄNY' }), b = mk('b', 'IC325-1', 'IC325', 'maskin', { model_manufacturer: 'HÄNY' });
@@ -40,4 +40,18 @@ test('a change somebody else made meanwhile is noticed, so nothing is sent over 
   assert.deepEqual(stale(all, d), []);
   assert.deepEqual(stale([a, b, { ...d1, host_id: null }, d2], d), ['d1']);
   assert.deepEqual(stale([a, b, d2], d), ['d1'], 'archived or gone');
+});
+
+test('the picked card goes to the front; those in front of it move one place back, those behind stay', () => {
+  assert.deepEqual(toFront(['1', '2', '3'], '3'), ['3', '1', '2']);      // the last card: 1 becomes 2, 2 becomes 3
+  assert.deepEqual(toFront(['1', '2', '3'], '2'), ['2', '1', '3']);      // the middle one: 3 stays last
+  assert.deepEqual(toFront(toFront(['1', '2', '3'], '3'), '2'), ['2', '3', '1']);
+});
+
+test('a pile keeps its order while equipment comes and goes', () => {
+  assert.deepEqual(pileOrder(undefined, ['m', 'a', 'b']), ['m', 'a', 'b']);
+  assert.deepEqual(pileOrder(['b', 'm', 'a'], ['m', 'a', 'b']), ['b', 'm', 'a']);
+  assert.deepEqual(pileOrder(['a', 'm'], ['m', 'a', 'b']), ['a', 'm', 'b']);           // newly connected: at the back
+  assert.deepEqual(pileOrder(['b', 'a', 'm'], ['m', 'a']), ['m', 'a']);                // the top card was taken off: the machine shows
+  assert.deepEqual(pileOrder(['a', 'b', 'm'], ['m', 'a']), ['a', 'm']);                // one behind was taken off: the rest stay
 });

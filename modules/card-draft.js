@@ -70,3 +70,17 @@ export function applyOrder(machines, draft) {
   }
   return ops;
 }
+
+// ---- the order of a pile, front first. The card that is picked goes to the front, the ones that were in front of it each move one
+// place back, and the ones behind it stay where they are.
+export const toFront = (list, id) => [id, ...list.filter((x) => x !== id)];
+
+/**
+ * @param {string[]|undefined} saved the order as last left
+ * @param {string[]} ids what is in the pile now, the machine first
+ */
+export function pileOrder(saved, ids) {
+  const kept = (saved || []).filter((x) => ids.includes(x));
+  const all = [...kept, ...ids.filter((x) => !kept.includes(x))];          // newly connected: at the back
+  return saved && saved.length && !ids.includes(saved[0]) ? toFront(all, ids[0]) : all;   // the top card was taken off: the machine shows
+}

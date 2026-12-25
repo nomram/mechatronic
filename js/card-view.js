@@ -4,7 +4,7 @@
 import { html, asHtml, modelPic } from './util.js';
 import { icon, openDialog, toast } from './ui.js';
 import { fits, takesEquipment, equipmentOn, locked, lockText } from '../modules/equipment.js';
-import { effective, check, stage, unstage, stale, describe, applyOrder } from '../modules/card-draft.js';
+import { effective, check, stage, unstage, stale, describe, applyOrder, pileOrder, toFront } from '../modules/card-draft.js';
 import { stateLabel, daysRemainingLabel } from '../modules/availability.js';
 import { specItems } from '../modules/spec-list.js';
 import { DRILL_UNITS } from '../modules/drill-units.js';
@@ -18,13 +18,13 @@ const KIND = { 'DPV-H': 'en DPV-H', 'FM-H': 'en flödesmätare', ST5VC: 'en våg
 const isGear = (u) => u.model_category === 'utrustning';
 
 // the planned changes stay while you look around in the app (they are gone on a reload, and belong to the one who made them)
-let draft = {}; let front = {}; let owner = null;
+let draft = {}; let order = {}; let owner = null;
 if (typeof addEventListener === 'function') addEventListener('beforeunload', (e) => { if (Object.keys(draft).length) e.preventDefault(); });
 
 /** wire the card view to the list box of the first page; draw(rows) shows the machines that pass the filter */
 export function mountCards(box, { ctx, machines, models, narrowed }) {
   const { api } = ctx;
-  if (owner !== (ctx.user && ctx.user.id)) { draft = {}; front = {}; owner = ctx.user && ctx.user.id; }
+  if (owner !== (ctx.user && ctx.user.id)) { draft = {}; order = {}; owner = ctx.user && ctx.user.id; }
   let rows = machines; let busy = false; let drag = null; let swallow = false;
   const by = (id) => machines.find((m) => m.id === id);
   const now = () => effective(machines, draft);
@@ -33,7 +33,9 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
   // what a machine's pile holds: what is on it, and what is planned to leave it (shown struck out, so it can be taken back)
   const onPile = (m) => [...equipmentOn(now(), m.id).map((g) => g.id), ...Object.entries(draft).filter(([, d]) => d.base === m.id && d.host !== m.id).map(([id]) => id)]
     .sort((a, b) => by(a).number.localeCompare(by(b).number));
-  const frontOf = (m) => (front[m.id] && onPile(m).includes(front[m.id]) ? front[m.id] : m.id);
+  const pile = (m) => pileOrder(order[m.id], [m.id, ...onPile(m)]);      // front first
+  const frontOf = (m) => pile(m)[0];
+  const putFront = (m, id) => { order[m.id] = toFront(pile(m), id); };
   const mode = (g, m) => (hostNow(g) !== m ? 'drop' : draft[g] ? 'add' : 'ok');
   const word = (g, m) => ({ ok: 'Kopplad', add: draft[g] && draft[g].base ? 'Flyttas hit' : 'Läggs till', drop: hostNow(g) ? `Flyttas till ${by(hostNow(g)).number}` : 'Tas bort' }[mode(g, m)]);
 
@@ -90,7 +92,7 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
       ${link('orange', 'besiktning', 'Besikta', `Besiktning av ${u.number}`)}`;
   };
   const stack = (m) => {
-    const f = frontOf(m); const behind = [m.id, ...onPile(m)].filter((x) => x !== f);
+    const [f, ...behind] = pile(m);
     return html`<div class="mk-stack" data-stack="${m.id}" style="--n:${Math.min(behind.length, 3)}"><div class="mk-holder">
       ${behind.map((x, i) => html`<button type="button" class="mk-under ${x === m.id ? 'ok' : mode(x, m.id)}" data-i="${Math.min(i + 1, 3)}" data-act="bring" data-unit="${x}" data-drag="${x === m.id || locked(by(x)) ? '' : x}" style="--c:${tone(by(x))}" aria-label="Lägg ${by(x).number} överst"><b>${by(x).number}</b><small>${x === m.id ? 'Maskinen' : locked(by(x)) ? 'Sitter fast' : word(x, m.id)}</small></button>`)}
       <div class="mk-card" data-card="${f}" data-drag="${isGear(by(f)) && !locked(by(f)) ? f : ''}" style="--c:${tone(by(f))}">${face(m, f)}</div>
@@ -116,7 +118,7 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
   }
 
   // ---- planning changes -----------------------------------------------------------------------------------------------------------
-  const plan = (gearId, hostId) => { draft = stage(machines, draft, gearId, hostId); if (hostId) front[hostId] = null; draw(); };
+  const plan = (gearId, hostId) => { draft = stage(machines, draft, gearId, hostId); if (hostId) putFront(by(hostId), hostId); draw(); };
   async function connect(gearId, hostId) {
     const g = by(gearId); if (hostNow(gearId) === hostId) return;
     if (locked(g)) return toast(lockText(g), { ms: 6000 });
@@ -196,10 +198,13 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
     return a;
   };
   const inert = (el) => { el.querySelectorAll('.mk-x').forEach((x) => x.remove()); [el, ...el.querySelectorAll('*')].forEach((x) => ['data-act', 'data-drag', 'data-card', 'data-unit', 'href'].forEach((a) => x.removeAttribute(a))); el.classList.add('mk-flyer'); el.setAttribute('aria-hidden', 'true'); el.setAttribute('inert', ''); return el; };
+  // the swap, in milliseconds: out until clear of the pile, the whole flight, how long the pile takes to close, and how much of that
+  // happens while the flying card is still landing
+  const CLEAR = 330; const FLIGHT = 760; const SLIP = 320; const OVERLAP = 150;
   async function bring(el) {
     if (busy) return;
     const old = el.closest('.mk-stack'); const m = by(old.dataset.stack); const id = el.dataset.unit; const was = frontOf(m);
-    const swap = () => { front[m.id] = id === m.id ? null : id; draw(); return box.querySelector(`[data-stack="${m.id}"]`); };
+    const swap = () => { putFront(m, id); draw(); return box.querySelector(`[data-stack="${m.id}"]`); };
     const under = old.querySelector(`.mk-under[data-unit="${id}"]`);
     if (!under || still() || !under.animate) return void swap();
     busy = true; quiet = true;
@@ -214,10 +219,27 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
       const fly = inert(tmp.firstElementChild); fly.style.zIndex = at.zIndex;
       holder.appendChild(fly); under.style.visibility = 'hidden'; old.classList.add('moving'); unlight();
       const out = `perspective(1200px) translate(${dx}px,-26px) rotateY(${-16 * dir}deg) rotate(${-7 * dir}deg)`;
-      const first = await play(fly, [{ transform: t0 }, { transform: out }], { duration: 360 });
-      // 2. clear of the pile: now it goes on top and lands. Until it is there, the card that was in front stays where it is with its
+      // it leaves the pile still wearing the tab's name. The name fades away first and only then does the card's own heading show,
+      // so there is never a jump from one to the other, and never both at once
+      const worn = document.createElement('div'); worn.className = under.className.replace('mk-under', 'mk-tab'); worn.innerHTML = under.innerHTML; fly.appendChild(worn);
+      [...worn.children].forEach((c) => play(c, [{ opacity: 1 }, { opacity: 0, offset: 0.45 }, { opacity: 0 }], { duration: 360 }));
+      play(worn, [{ opacity: 1 }, { opacity: 1, offset: 0.45 }, { opacity: 0 }], { duration: 360 });
+      // 1. out and 2. back on top are ONE flight, so it never stands still in between. The tabs behind are scaled from their top edge and
+      // a card from its middle: it starts from the tab's edge, or it would drop some 20px the moment it is pressed
+      const rest = getComputedStyle(old.querySelector('.mk-card:not(.mk-flyer)')).boxShadow;
+      const peak = `perspective(1200px) translate(${dir * 70}px,-44px) rotateY(${-7 * dir}deg) rotate(${3 * dir}deg) scale(1.07)`;
+      const flight = fly.animate([
+        { transform: t0, transformOrigin: '50% 0', boxShadow: at.boxShadow, easing: 'cubic-bezier(.4, 0, .7, .9)' },
+        { transform: out, transformOrigin: '50% 50%', boxShadow: getComputedStyle(fly).boxShadow, offset: CLEAR / FLIGHT, easing: 'cubic-bezier(.3, .1, .7, .8)' },
+        { transform: peak, offset: 0.72, easing: 'cubic-bezier(.3, .2, .4, 1)' },
+        { transform: 'none', boxShadow: rest },
+      ], { duration: FLIGHT, fill: 'both' });
+      const until = (ms) => play(fly, [{ opacity: 1 }, { opacity: 1 }], { duration: ms });      // a moment in the flight, on the animation's own clock
+      await until(CLEAR);
+      worn.remove();
+      // clear of the pile: now it goes on top. Until it has all but landed, the card that was in front stays where it is with its
       // picture and words, and the rest of the pile does not move either
-      const front0 = old.querySelector('.mk-card:not(.mk-flyer)'); const rest = getComputedStyle(front0).boxShadow;
+      const front0 = old.querySelector('.mk-card:not(.mk-flyer)');
       const were = new Map([...old.querySelectorAll('.mk-under')].map((u) => [u.dataset.unit, getComputedStyle(u).transform]));
       const before = inert(front0); before.style.boxShadow = rest; before.style.zIndex = 5;
       st = swap(); st.classList.add('moving');
@@ -225,24 +247,26 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
       const held = [...next.querySelectorAll('.mk-under')].filter((u) => u !== slot && were.has(u.dataset.unit)).map((u) => {
         u.style.transition = 'none'; const to = getComputedStyle(u).transform; u.style.transform = were.get(u.dataset.unit); return [u, to];
       });
-      real.style.visibility = 'hidden'; next.querySelectorAll('img').forEach((i) => { i.loading = 'eager'; }); fly.style.transform = out; first.cancel(); fly.style.zIndex = 20;
+      real.style.visibility = 'hidden'; next.querySelectorAll('img').forEach((i) => { i.loading = 'eager'; }); fly.style.zIndex = 20;
       if (slot) { slot.style.visibility = 'hidden'; next.appendChild(before); }
       next.appendChild(fly);
-      await play(fly, [{ transform: out }, { transform: `perspective(1200px) translate(${dir * 70}px,-44px) rotateY(${-7 * dir}deg) rotate(${3 * dir}deg) scale(1.07)`, offset: 0.55 }, { transform: 'none', boxShadow: getComputedStyle(real).boxShadow }], { duration: 460 });
-      // 3. landed: the real card takes over, and only now does the old one slip back behind it into its place, with a faint light
-      // passing over the new one
-      real.style.visibility = ''; fly.remove();
-      const settle = held.map(([u, to]) => play(u, [{ transform: u.style.transform }, { transform: to }], { duration: 300 }).then((a) => { u.style.transform = ''; a.cancel(); u.style.transition = ''; }));
+      await until(Math.max(0, FLIGHT - OVERLAP - (Number(flight.currentTime) || 0)));      // counted on the flight: redrawing the pile does not delay it
+      // 3. the old one starts slipping back behind while the new one is touching down, so one movement runs into the next
+      const slip = { duration: SLIP, easing: 'cubic-bezier(.35, .1, .3, 1)' };
+      const settle = held.map(([u, to]) => play(u, [{ transform: u.style.transform }, { transform: to }], slip).then((a) => { u.style.transform = ''; a.cancel(); u.style.transition = ''; }));
       if (slot) {
         const to = getComputedStyle(slot); before.style.zIndex = to.zIndex; before.style.transformOrigin = 'top center';
-        const label = document.createElement('div'); label.className = slot.className.replace('mk-under', 'mk-tab'); label.innerHTML = slot.innerHTML; before.appendChild(label);   // its heading turns into the tab's on the way, so nothing snaps at the end
-        play(label, [{ opacity: 0 }, { opacity: 1 }], { duration: 300 });
-        settle.push(play(before, [{ transform: 'none', boxShadow: rest }, { transform: to.transform, boxShadow: to.boxShadow }], { duration: 300 }).then(() => { before.remove(); slot.style.visibility = ''; }));
+        const label = document.createElement('div'); label.className = slot.className.replace('mk-under', 'mk-tab'); label.innerHTML = slot.innerHTML; before.appendChild(label);
+        // it wears the tab's heading from here, at once: the new card covers it, so it rises already looking like the tab. Fading one name into the other showed both, as a blink
+        settle.push(play(before, [{ transform: 'none', boxShadow: rest }, { transform: to.transform, boxShadow: to.boxShadow }], slip).then(() => { before.remove(); slot.style.visibility = ''; }));
       }
+      await Promise.race([flight.finished.catch(() => {}), until(OVERLAP + 150)]);
+      // landed: the real card takes over, with a faint light passing over it
+      real.style.visibility = ''; fly.remove();
       const shine = document.createElement('i'); shine.className = 'mk-shine'; real.appendChild(shine);
       await Promise.all([...settle, play(shine, [{ transform: 'translateX(-160%) skewX(-18deg)' }, { transform: 'translateX(360%) skewX(-18deg)' }], { duration: 650, easing: 'ease-out' })]);
       shine.remove();
-    } catch { front[m.id] = id === m.id ? null : id; draw(); }
+    } catch { putFront(m, id); draw(); }
     st.classList.remove('moving'); busy = false;
   }
 
