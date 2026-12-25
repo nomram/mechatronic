@@ -100,6 +100,21 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
     </div>`;
   };
 
+  // what lies behind is a whole card, not only its heading: the picture is there already when it slides out to the side, and nothing turns
+  // up on the way to the front. It is only to look at - the button around it does the work
+  const headingOf = (under) => {
+    const t = document.createElement('div'); t.className = under.className.replace('mk-under', 'mk-tab');
+    t.innerHTML = [...under.children].filter((c) => !c.classList.contains('mk-peek')).map((c) => c.outerHTML).join(''); return t;
+  };
+  const peek = (under) => {
+    const el = document.createElement('div'); el.className = 'mk-peek'; el.setAttribute('aria-hidden', 'true'); el.setAttribute('inert', '');
+    el.innerHTML = asHtml(face(by(under.closest('.mk-stack').dataset.stack), under.dataset.unit));
+    el.querySelectorAll('.mk-x').forEach((x) => x.remove());
+    el.querySelectorAll('*').forEach((x) => ['data-act', 'data-drag', 'data-unit', 'href'].forEach((a) => x.removeAttribute(a)));
+    el.querySelectorAll('img').forEach((i) => { i.loading = 'eager'; });
+    el.appendChild(headingOf(under)); under.appendChild(el);
+  };
+
   function draw(next) {
     if (next) rows = next;
     const wanted = new Set(rows.map((m) => m.id));
@@ -115,6 +130,7 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
         <ul>${changes.map((c) => html`<li>${c.text} <button type="button" class="btn text sm" data-act="undo" data-unit="${c.id}">Ångra</button></li>`)}</ul></div>
         <button type="button" class="btn" data-act="undoall">Ångra allt</button><button type="button" class="btn primary" data-act="review">Granska och bekräfta</button></div>` : ''}
     </div>`);
+    box.querySelectorAll('.mk-under').forEach(peek);
   }
 
   // ---- planning changes -----------------------------------------------------------------------------------------------------------
@@ -221,7 +237,7 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
       const out = `perspective(1200px) translate(${dx}px,-26px) rotateY(${-16 * dir}deg) rotate(${-7 * dir}deg)`;
       // it leaves the pile still wearing the tab's name. The name fades away first and only then does the card's own heading show,
       // so there is never a jump from one to the other, and never both at once
-      const worn = document.createElement('div'); worn.className = under.className.replace('mk-under', 'mk-tab'); worn.innerHTML = under.innerHTML; fly.appendChild(worn);
+      const worn = headingOf(under); fly.appendChild(worn);
       [...worn.children].forEach((c) => play(c, [{ opacity: 1 }, { opacity: 0, offset: 0.45 }, { opacity: 0 }], { duration: 360 }));
       play(worn, [{ opacity: 1 }, { opacity: 1, offset: 0.45 }, { opacity: 0 }], { duration: 360 });
       // 1. out and 2. back on top are ONE flight, so it never stands still in between. The tabs behind are scaled from their top edge and
@@ -256,7 +272,7 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
       const settle = held.map(([u, to]) => play(u, [{ transform: u.style.transform }, { transform: to }], slip).then((a) => { u.style.transform = ''; a.cancel(); u.style.transition = ''; }));
       if (slot) {
         const to = getComputedStyle(slot); before.style.zIndex = to.zIndex; before.style.transformOrigin = 'top center';
-        const label = document.createElement('div'); label.className = slot.className.replace('mk-under', 'mk-tab'); label.innerHTML = slot.innerHTML; before.appendChild(label);
+        before.appendChild(headingOf(slot));
         // it wears the tab's heading from here, at once: the new card covers it, so it rises already looking like the tab. Fading one name into the other showed both, as a blink
         settle.push(play(before, [{ transform: 'none', boxShadow: rest }, { transform: to.transform, boxShadow: to.boxShadow }], slip).then(() => { before.remove(); slot.style.visibility = ''; }));
       }
