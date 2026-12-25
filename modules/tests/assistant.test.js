@@ -52,6 +52,11 @@ test('a link attribute can never be broken out of', () => {
   assert.ok(!html.includes('"onmouseover'));
 });
 
+test('an answer still draws when a manual code is missing from the list', () => {
+  const html = renderChat('Se [IC325 s.3]', { manuals: [undefined, 'ic325'] });
+  assert.ok(html.includes('href="#/manual/IC325?p=3"'), html);
+});
+
 test('checklist items and message drafts', () => {
   assert.deepEqual(listItems('Förslag:\n- Byt packningar [IC325 s.45]\n* Kontrollera **kulor**\n3. Provkör\nText'), ['Byt packningar', 'Kontrollera kulor', 'Provkör']);
   assert.equal(wantsMessage('Skriv ett SMS till kunden'), true); assert.equal(wantsMessage('vad kostar det'), false);

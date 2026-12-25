@@ -76,7 +76,7 @@ export function citationsIn(text) {
  * Supports: **bold**, "- " / "* " / "1. " lists, ### headings, blank-line paragraphs, [IC325 s.161] citations, machine numbers.
  */
 export function renderChat(text, { machines = [], manuals = [] } = {}) {
-  const mset = new Set(manuals.map((c) => c.toUpperCase()));
+  const mset = new Set(manuals.filter(Boolean).map((c) => String(c).toUpperCase()));
   const nums = [...machines].sort((a, b) => b.length - a.length);
   const inline = (raw) => {
     let s = esc(raw);

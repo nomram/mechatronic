@@ -488,7 +488,10 @@ async function boot() {
   window.addEventListener('mp:session-expired', () => { if (!user) return; user = null; sayAfterRestart('Din inloggning har gått ut. Logga in igen.'); sessionStorage.setItem('mp_return', location.hash); go('#/login'); startOver(); });
   // anything unexpected: one friendly toast (rate limited), the details go to the log console
   let lastErrToast = 0;
-  const oops = () => { if (Date.now() - lastErrToast > 8000) { lastErrToast = Date.now(); toast('Något gick fel. Försök igen - detaljer finns i loggen.', { error: true }); } };
+  const oops = (ev) => {
+    const why = ev && ev.reason;                  // something the server refused, from a button with no handling of its own: say why
+    if (why && why.name === 'ApiError' && why.message) { toast(why.message, { error: true, ms: 7000 }); return; }
+    if (Date.now() - lastErrToast > 8000) { lastErrToast = Date.now(); toast('Något gick fel. Försök igen - detaljer finns i loggen.', { error: true }); } };
   window.addEventListener('unhandledrejection', oops);
   window.addEventListener('error', oops);
   // unsaved changes: a form marked data-warn that was edited asks before a link takes you away (and the browser asks before closing the tab)

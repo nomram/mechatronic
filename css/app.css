@@ -1691,6 +1691,7 @@ form > .form-h:first-child { margin-top: 0; }
 }
 .mk-flyer, .mk-flyer * { pointer-events: none !important; }
 .mk-flyer { backface-visibility: hidden; box-shadow: 0 26px 44px rgba(0, 0, 0, .34); }
+@media (max-width: 760px) { .main:has(.mk-stack.moving) { overflow-x: clip; } }   /* the card pulled out to the side must not let a phone's page slide sideways */
 .mk-shine { position: absolute; top: 0; bottom: 0; left: 0; width: 30%; z-index: 6; pointer-events: none; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .22), transparent); }
 /* dragging */
 .mk-stack.can .mk-card { outline: 3px dashed var(--ok); outline-offset: 3px; } .mk-stack.can.over .mk-card { outline-style: solid; }

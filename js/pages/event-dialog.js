@@ -37,6 +37,10 @@ export async function openEventDialog({ api, machines, event = null, machineId =
   }
   let mode = !event && range && range.weeks ? 'weeks' : 'days';
   if (mode === 'weeks') { v.startDate = weekStart(v.startDate); v.endDate = weekEnd(v.endDate); v.allDay = true; }
+  // a booking that ended over a day ago is the administrator's to change (calendar_events_past_guard): others may read it
+  const me = api.auth && api.auth.user ? api.auth.user() : null;
+  const ended = (x) => !!me && me.role !== 'admin' && Date.parse(x.ends_at) < Date.now() - 86400000;
+  const pastLocked = !!event && ended(event);
   const readOnlyMachine = !event && !!machineId;               // an existing booking can be moved to another machine
   machines = machines.filter((m) => !locked(m) || (event && event.machine_id === m.id));      // built on another machine: it goes with that one
   let machineEvents = [];
@@ -54,6 +58,7 @@ export async function openEventDialog({ api, machines, event = null, machineId =
     wide: true,
     body: html`<div class="row"><h2 class="grow">${icon('calendar', 22)} ${event ? 'Ändra bokning' : 'Ny bokning'}</h2><button class="icon-btn" data-act="close" aria-label="Stäng">${icon('close')}</button></div>
       ${event ? html`<div class="muted ev-sum">${icon(KIND_ICON[event.kind] || 'calendar', 16)} ${KINDS.find((k) => k[0] === event.kind)[1]} · ${(machines.find((m) => m.id === event.machine_id) || {}).number || event.machine_number || ''} · ${formatRange(event)}${event.cancelled_at ? ' · borttagen' : ''}</div>` : ''}
+      ${pastLocked ? html`<div class="banner" role="status">Bokningen är avslutad. Bara en administratör kan ändra den.</div>` : ''}
       <form id="ef" class="stack" style="gap:14px">
         <div class="seg kinds" role="group" aria-label="Typ">${KINDS.map(([k, l]) => html`<button type="button" data-act="kind" data-k="${k}" aria-pressed="${k === v.kind}">${icon(KIND_ICON[k], 18)}<span>${l}</span></button>`)}</div>
         <label class="field"><span>${icon('machine', 16)} Maskin</span><select name="machine_id" ${readOnlyMachine ? 'disabled' : ''}>${machines.map((m) => html`<option value="${m.id}" ${m.id === v.machine_id ? 'selected' : ''}>${m.number}${m.name ? ` - ${m.name}` : ''}</option>`)}</select></label>
@@ -73,8 +78,8 @@ export async function openEventDialog({ api, machines, event = null, machineId =
         ${event ? html`<div id="grp" class="stack hidden" style="gap:8px"></div>` : html`<div class="stack" style="gap:8px"><div id="extras" class="stack" style="gap:8px"></div><div><button type="button" class="btn" data-act="addextra">${icon('add', 18)} Lägg till maskin eller utrustning</button></div></div>`}
         <label class="field"><span>Rubrik (valfritt)</span><input type="text" name="title" maxlength="120" value="${v.title}"></label>
         <label class="field"><span>Anteckning</span><textarea name="note" maxlength="2000">${v.note}</textarea></label>
-        <div class="actions">${event && !event.cancelled_at ? html`<button type="button" class="btn danger" data-act="cancel" style="margin-right:auto">${icon('trash', 18)} Ta bort bokningen</button>` : ''}
-          <button type="button" class="btn text" data-act="close">Stäng</button><button class="btn primary" type="submit">${event ? 'Spara ändringar' : 'Spara'}</button></div>
+        <div class="actions">${event && !event.cancelled_at && !pastLocked ? html`<button type="button" class="btn danger" data-act="cancel" style="margin-right:auto">${icon('trash', 18)} Ta bort bokningen</button>` : ''}
+          <button type="button" class="btn text" data-act="close">Stäng</button>${pastLocked ? '' : html`<button class="btn primary" type="submit">${event ? 'Spara ändringar' : 'Spara'}</button>`}</div>
       </form>
       ${event ? html`<div class="art-sec apart"><h3>Ändringshistorik</h3><div id="hist" class="stack" style="gap:10px"><div class="muted">Läser…</div></div><div class="muted small">Varje ändring sparas med namn och tid och går inte att ta bort.</div></div>` : ''}`,
     on: {
@@ -88,6 +93,7 @@ export async function openEventDialog({ api, machines, event = null, machineId =
       cancelall: async (el, e, c) => {
         const mates = groupMates(machineEvents, event);
         if (await confirmDialog({ title: `Ta bort hela bokningen (${mates.length + 1} st)?`, text: [event, ...mates].map((x) => x.machine_number || (machineOf(x.machine_id) || {}).number).join(', ') + ' tas bort från kalendern. Raderna finns kvar i loggen som avbokade.', ok: 'Ta bort alla', danger: true })) {
+          if (mates.some(ended)) { toast('En del av bokningen är redan avslutad. Bara en administratör kan ta bort hela.', { error: true }); return; }      // before anything is cancelled: all or nothing
           for (const x of [event, ...mates]) await api.events.cancel(x.id);
           saved = true; toast('Bokningen är borttagen'); c.close();
         }
@@ -100,6 +106,7 @@ export async function openEventDialog({ api, machines, event = null, machineId =
     },
     onOpen: (dlg) => {
       const f = dlg.querySelector('#ef');
+      if (pastLocked) for (const part of f.children) if (!part.classList.contains('actions')) { part.inert = true; part.style.opacity = '.65'; }      // to read, not to change
       const machineNow = () => (f.elements.machine_id.value || (event && event.machine_id) || machineId);
       const picker = createRangePicker({
         start: v.startDate, end: v.endDate, mode, ignoreId: event ? event.id : null,
@@ -150,7 +157,7 @@ export async function openEventDialog({ api, machines, event = null, machineId =
         box.classList.toggle('hidden', !mates.length); if (!mates.length) return;
         box.innerHTML = html`<div class="banner"><b>Bokad tillsammans med:</b> ${mates.map((x) => html`<span class="chip">${x.machine_number || (machineOf(x.machine_id) || {}).number}${(x.options || []).length ? ' · ' + x.options.join(', ') : ''}</span>`)}</div>
           <label class="check"><input type="checkbox" name="syncgrp" checked> Ändra datum och typ även för de andra i samma bokning</label>
-          ${event.cancelled_at ? '' : html`<div><button type="button" class="btn danger" data-act="cancelall">${icon('trash', 18)} Ta bort hela bokningen (${mates.length + 1})</button></div>`}`;
+          ${event.cancelled_at || pastLocked ? '' : html`<div><button type="button" class="btn danger" data-act="cancelall">${icon('trash', 18)} Ta bort hela bokningen (${mates.length + 1})</button></div>`}`;
       };
       renderOpts(); renderExtras(); dlg.__renderOpts = renderOpts;
       wireDrill(dlg.querySelector('#mopts'), () => pick.drill);
@@ -242,6 +249,7 @@ export async function openEventDialog({ api, machines, event = null, machineId =
       }
     },
     onSubmit: async (form, c) => {
+      if (pastLocked) return;
       const el = form.elements;
       const r = buildEventRange({ startDate: el.startDate.value, startTime: el.startTime.value, endDate: el.endDate.value, endTime: el.endTime.value, allDay: el.allDay.checked });
       const machine_id = el.machine_id.value || (event && event.machine_id) || machineId;

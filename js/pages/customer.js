@@ -306,7 +306,7 @@ async function assistant(ctx) {
       <div class="card stack" style="gap:10px"><div id="cmsgs" class="chat-scroll" style="max-height:52vh;min-height:140px"></div>
         <form id="cform" class="row" style="gap:8px"><input type="text" name="q" maxlength="500" placeholder="Din fråga" autocomplete="off" required class="grow" aria-label="Din fråga"><button class="btn primary" type="submit">Fråga</button></form></div></div>`,
     mount(root) {
-      let q = quota; draw(root, q);
+      let q = quota;
       root.querySelector('#cform').addEventListener('submit', async (e) => {
         e.preventDefault(); const form = e.target; const text = form.elements.q.value.trim(); if (!text) return;
         const btn = form.querySelector('button'); btn.disabled = true; form.elements.q.value = '';
@@ -323,7 +323,7 @@ async function assistant(ctx) {
             const about = items.length ? groups.filter((g) => family(items).some((c) => c === g.model || g.codes.includes(c) || g.gear.includes(c))) : groups;
             const codes = new Set(about.flatMap((g) => g.codes));
             const rag = sharedRagStore(api); await rag.load([...codes]);
-            const hits = rag.search(text, { model: [...codes], k: 8 }); manuals = [...new Set(hits.map((h) => h.model))];
+            const hits = rag.search(text, { model: [...codes], k: 8 }); manuals = [...new Set(hits.map((h) => h.doc.model))];
             passages = buildPassages(hits, { budget: 4200, perPage: 1 }).map((p) => `[${p.model} s.${p.page}] ${p.text}`).join('\n\n');
           }
           const history = chat.slice(-8).map((m) => ({ role: m.role, content: m.content }));
@@ -334,6 +334,7 @@ async function assistant(ctx) {
         }
         btn.disabled = false; draw(root, q);
       });
+      draw(root, q);                        // after the listener: a form without one submits the plain way, which reloads the app
     },
   };
 }

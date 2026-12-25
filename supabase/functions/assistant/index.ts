@@ -16,6 +16,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.117.3';
 import { corsHeaders, json } from '../_shared/cors.js';
 import { projectKeys } from '../_shared/keys.js';
+import { takePlace, giveBack } from '../_shared/daily-limit.js';
 import { countryFrom, isCountryAllowed, normalizeCountries, DEFAULT_ALLOWED, hashIp } from '../_shared/geo.js';
 import { CUSTOMER_PROMPT, FREE_PLAN, buildGroqBody, replyFrom, tokensFrom, planChain, classifyFailure, finalFailure, quotaSummary, quotaDay, GROQ_URL, MODEL_CATALOG } from '../_shared/assistant-core.js';
 
@@ -109,6 +110,13 @@ Deno.serve(async (req) => {
   catch { return json(400, { error: 'tom eller ogiltig fråga' }, cors); }
 
   await service.from('login_attempts').insert({ key_hash: key, ok: false });
+  // a customer's place for today is taken now, not after the answer: two questions at once must not both be "the last one"
+  let placeId: number | null = null;
+  if (isCustomer) {
+    const place = await takePlace(service, dayKey, customerLeft.limit, (at: string) => stockholmDay(new Date(at)) === stockholmDay(new Date()));
+    if (!place.ok) return json(429, { error: `Du har ställt dina ${customerLeft.limit} frågor för i dag. Försök igen i morgon, eller kontakta oss.`, code: 'dailylimit', customer: { ...customerLeft, used: customerLeft.limit } }, cors);
+    placeId = place.id; customerLeft.used = place.used;
+  }
   const attempts: { kind: string }[] = [];
   const chain = planChain(String(body.model ?? ''));
   // models first (the chosen one, then the catalogue order), and for each model every key that still has room
@@ -138,10 +146,10 @@ Deno.serve(async (req) => {
       const tokens = tokensFrom(data);
       await service.rpc('llm_usage_add', { p_key: k.id, p_model: model, p_tokens: tokens });
       const u = used(k.id, model); if (u) { u.requests = Number(u.requests) + 1; u.tokens = Number(u.tokens) + tokens; } else usage.push({ key_id: k.id, model, requests: 1, tokens });
-      if (isCustomer) { await service.from('login_attempts').insert({ key_hash: dayKey, ok: true }); customerLeft.used += 1; }       // counted when it worked
       return json(200, { reply, model, effort: groqBody.reasoning_effort, fellBack: model !== (first.model), quota: isCustomer ? null : quotaNow(), customer: isCustomer ? customerLeft : undefined }, cors);
     }
   }
+  if (placeId !== null) await giveBack(service, placeId);          // no answer came: it does not count
   const fail = finalFailure(attempts);
   return json(fail.code === 'ratelimit' ? 429 : fail.code === 'badkey' ? 502 : 502, { error: fail.error, code: fail.code, quota: quotaNow() }, cors);
 });

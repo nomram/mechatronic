@@ -18,6 +18,7 @@ import { countryFrom, clientIp, hashIp, isCountryAllowed, normalizeCountries, DE
 import { sendMail, isPlainEmail } from '../_shared/mail.js';
 import { gatewayAddress, smsText } from '../_shared/sms-gateway.js';
 import { cleanOrderItems, orderRef, orderMail, orderSms } from '../_shared/order-parts.js';
+import { subscriptionToken } from '../_shared/sub-token.js';
 
 const env = (k: string) => Deno.env.get(k) ?? '';
 const keys = projectKeys(env);
@@ -71,7 +72,7 @@ Deno.serve(async (req) => {
     if ((count ?? 0) >= 5) return json(429, { error: 'För många förfrågningar. Försök igen senare.' }, cors);
     await service.from('login_attempts').insert({ key_hash: key, ok: false });
 
-    const raw = hex(crypto.getRandomValues(new Uint8Array(24)).buffer);
+    const raw = await subscriptionToken(env('THROTTLE_SALT'), email);
     const { data: existing } = await service.from('subscriptions').select('id, confirmed_at, unsubscribed_at').eq('email', email).maybeSingle();
     if (existing && existing.confirmed_at && !existing.unsubscribed_at) return json(200, { ok: true }, cors);   // already subscribed: same answer, no mail
     if (existing) await service.from('subscriptions').update({ token_hash: await sha256(raw), unsubscribed_at: null, confirmed_at: null }).eq('id', existing.id);
@@ -97,10 +98,10 @@ Deno.serve(async (req) => {
       const text = String(body.text ?? '').slice(0, 5000);
       if (!subject || !text) return json(400, { error: 'ämne och text krävs' }, cors);
       const { data: subs } = await service.from('subscriptions').select('email, token_hash').not('confirmed_at', 'is', null).is('unsubscribed_at', null).limit(200);
-      // each mail carries an unsubscribe link; the stored hash cannot be turned back into a token, so a fresh token is issued per send
+      // each mail carries the person's unsubscribe link - the same one every time, so the link in an older mail still works
       let sent = 0;
       for (const s of subs ?? []) {
-        const raw = hex(crypto.getRandomValues(new Uint8Array(24)).buffer);
+        const raw = await subscriptionToken(env('THROTTLE_SALT'), s.email);
         await service.from('subscriptions').update({ token_hash: await sha256(raw) }).eq('email', s.email);
         try { await sendMail({ to: s.email, subject, text: `${text}\n\n--\nAvsluta prenumerationen: ${env('FUNCTION_URL')}?unsub=${raw}\n` }); sent++; } catch { /* keep going */ }
       }

@@ -4,6 +4,7 @@ import { html, delegate, $, formField } from '../util.js';
 import { icon, openDialog, confirmDialog, toast } from '../ui.js';
 import { fmtDate, modelPic } from '../util.js';
 import { openManualUpload } from '../manual-upload.js';
+import { normalizeModelCode } from '../../modules/machine-number.js';
 
 const TABS = [['', 'Användare'], ['modeller', 'Modeller'], ['verkstader', 'Verkstäder'], ['installningar', 'Inställningar'], ['ai', 'AI'], ['utskick', 'Utskick']];
 const ROLE = { pending: 'Väntar', mechanic: 'Mekaniker', admin: 'Administratör', user: 'Kund' };
@@ -95,6 +96,9 @@ async function modelsTab(ctx) {
       },
       onSubmit: async (form, c) => {
         const f = formField(form);
+        // saving writes over the model with the same code: "Ny modell" must not do that to one that exists
+        const taken = !m && models.find((x) => x.code === normalizeModelCode(f.code));
+        if (taken) { toast(`Modellen ${taken.code} finns redan. Stäng och välj Ändra på den.`, { error: true, ms: 7000 }); return; }
         await api.models.save(f);
         if (m && (f.manual_key || f.manual_path !== (m.manual_path || '') || !!f.manual_public !== !!m.manual_public) && f.manual_path) {
           await api.manuals.set({ model: m.code, key: f.manual_key, path: f.manual_path, isPublic: !!f.manual_public });
