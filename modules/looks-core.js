@@ -30,17 +30,25 @@ export const LISTS = [
   { key: 'minimal', name: 'Minimal', text: 'En tunn rad per maskin, utan bilder. Tar minst plats.' },
 ];
 
-/** the three choices in one table: the page attribute, what is remembered, the address word for a preview, the one that means "as before" */
+// how big the cards of "Kort" are: the three buttons to the right of the filter (js/pages/dashboard.js)
+export const CARD_SIZES = [
+  { key: 'stora', name: 'Vanliga kort', text: 'Kort med beskrivning och tekniska data.' },
+  { key: 'kompakt', name: 'Kompakta kort', text: 'Mindre kort tätare ihop, utan beskrivning.' },
+  { key: 'mini', name: 'Små kort', text: 'Bara nummer, status och en liten bild.' },
+];
+
+/** the choices in one table: the page attribute, what is remembered, the address word for a preview, the one that means "as before" */
 export const SETTINGS = {
   look: { attr: 'data-look', store: 'mp_look', param: 'look', dflt: 'a', items: LOOKS },
   density: { attr: 'data-density', store: 'mp_density', param: 'tathet', dflt: 'normal', items: DENSITIES },
   list: { attr: 'data-list', store: 'mp_list', param: 'lista', dflt: 'kort', items: LISTS },
+  cards: { attr: 'data-cards', store: 'mp_cards', param: 'korten', dflt: 'stora', items: CARD_SIZES },
 };
 const valid = (s, k) => s.items.some((x) => x.key === k);
 const read = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
 const write = (key, v, dflt) => { try { if (v === dflt) localStorage.removeItem(key); else localStorage.setItem(key, v); } catch { /* private mode: the choice just isn't remembered */ } };
 
-/** the saved choice of one kind ('look' | 'density' | 'list') */
+/** the saved choice of one kind ('look' | 'density' | 'list' | 'cards') */
 export function getChoice(kind) { const s = SETTINGS[kind]; const v = read(s.store); return valid(s, v) ? v : s.dflt; }
 /** what is on the page right now (a preview from the address counts) */
 export function activeChoice(kind) { const s = SETTINGS[kind]; return (typeof document !== 'undefined' && document.documentElement.getAttribute(s.attr)) || s.dflt; }

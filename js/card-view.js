@@ -80,15 +80,15 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
   const choices = (m, f) => {
     const u = by(f); const href = `#/m/${encodeURIComponent(u.number)}`;
     // the app's own buttons: filled blue for the main thing, orange for the inspection, soft blue and red for attach and remove
-    const button = (cls, act, word, title) => html`<button type="button" class="btn sm ${cls}" data-act="${act}" data-unit="${f}" title="${title}">${word}</button>`;
+    const button = (cls, act, word, title) => html`<button type="button" class="btn sm ${cls}" data-act="${act}" data-unit="${f}" title="${title}" aria-label="${title}">${word}</button>`;
     const link = (cls, path, word, title) => html`<a class="btn sm ${cls}" href="${href}/${path}" data-native="1" title="${title}">${word}</a>`;
     const book = button('primary', 'book', 'Boka', `Boka ${u.number}`);
     if (isGear(u) && locked(u)) return button('', 'lock', html`${icon('lock', 14)} Sitter fast`, lockText(u));
     if (isGear(u)) return hostNow(f)
       ? html`${button('tonal', 'move', 'Flytta', `Flytta ${u.number} till en annan maskin`)}${button('danger', 'off', 'Ta loss', `Koppla loss ${u.number}`)}`
       : html`${book}${button('tonal', 'move', 'Montera', `Koppla ${u.number} till en maskin`)}`;
-    return html`${book}${takesEquipment(machines, u) ? button('tonal', 'pick', '+ Tillbehör', `Lägg till ett tillbehör på ${u.number}`) : ''}
-      ${equipmentOn(now(), m.id).some((g) => !locked(g)) ? button('danger', 'offany', '− Tillbehör', `Koppla loss ett tillbehör från ${u.number}`) : ''}
+    return html`${book}${takesEquipment(machines, u) ? button('tonal', 'pick', html`+<span class="mk-w"> Tillbehör</span>`, `Lägg till ett tillbehör på ${u.number}`) : ''}
+      ${equipmentOn(now(), m.id).some((g) => !locked(g)) ? button('danger', 'offany', html`−<span class="mk-w"> Tillbehör</span>`, `Koppla loss ett tillbehör från ${u.number}`) : ''}
       ${link('orange', 'besiktning', 'Besikta', `Besiktning av ${u.number}`)}`;
   };
   const stack = (m) => {

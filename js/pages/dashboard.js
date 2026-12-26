@@ -12,7 +12,7 @@ import { todayStockholm } from '../../modules/calendar-range.js';
 import { isoWeek } from '../../modules/holidays-se.js';
 import { equipmentOn, hostOf } from '../../modules/equipment.js';
 import { mountCards } from '../card-view.js';
-import { activeChoice } from '../../modules/looks-core.js';
+import { activeChoice, setChoice, CARD_SIZES } from '../../modules/looks-core.js';
 
 export async function render(ctx) {
   const { api } = ctx;
@@ -73,6 +73,7 @@ export async function render(ctx) {
   // the four tiles are the fleet's state at a glance AND its filter
   const TILES = [['alla', 'Alla', 'all'], ['ledig', 'Lediga', 'ok'], ['uthyrd', 'Uthyrda', 'rental'], ['service', 'Service', 'service']];
   const HEADING = { alla: 'Maskinpark', ledig: 'Lediga maskiner', uthyrd: 'Uthyrda maskiner', service: 'På service' };
+  const SIZE_ICON = { stora: 'cardbig', kompakt: 'cardmid', mini: 'cardsmall' };
   const today = todayStockholm();
   const dateLine = `${new Intl.DateTimeFormat('sv-SE', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/Stockholm' }).format(new Date())} · vecka ${isoWeek(today)}`;
   const num = (id) => { const mm = mById.get(id); return mm ? mm.number : '?'; };
@@ -120,7 +121,8 @@ export async function render(ctx) {
       <div class="section-head" id="fleet"><h2 id="fleettitle">${HEADING[filter]}</h2></div>
       <div class="fleet-filter">
         <label class="field filter"><span class="sr">Sök i maskinparken</span><input type="search" id="q" placeholder="Sök maskin, modell eller tillverkare" value="${q}"></label>
-        <div class="row wrap" id="tiles" role="group" aria-label="Visa">${TILES.map(([k, l, c]) => html`<button type="button" class="chip" data-act="tile" data-k="${k}" aria-pressed="${k === filter}">${k === 'alla' ? '' : html`<span class="dot ${c}"></span>`}${l} <b>${counts[k]}</b></button>`)}</div>
+        <div class="row wrap" id="tiles" role="group" aria-label="Visa">${TILES.map(([k, l, c]) => html`<button type="button" class="chip" data-act="tile" data-k="${k}" aria-pressed="${k === filter}">${k === 'alla' ? '' : html`<span class="dot ${c}"></span>`}${l} <b>${counts[k]}</b></button>`)}
+          <span class="card-size" id="cardsize" role="group" aria-label="Kortens storlek">${CARD_SIZES.map((x) => html`<button type="button" data-act="cardsize" data-size="${x.key}" aria-pressed="${x.key === activeChoice('cards')}" aria-label="${x.name}" title="${x.name}: ${x.text}">${icon(SIZE_ICON[x.key], 18)}</button>`)}</span></div>
       </div>
       <div id="list">${list()}</div>
       ${ctx.isAdmin ? html`<button class="fab only-mobile" data-act="add">${icon('add', 20)} Ny maskin</button>` : ''}
@@ -131,7 +133,7 @@ export async function render(ctx) {
       const drawList = () => { if (asCards()) cards.draw(shown()); else box.innerHTML = list().__raw; };
       if (asCards()) drawList();
       // the choice under Utseende changed while this page is open
-      const onLooks = () => { if (box.isConnected) drawList(); else removeEventListener('mp:looks', onLooks); };
+      const onLooks = () => { if (box.isConnected) { drawList(); root.querySelectorAll('#cardsize button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.size === activeChoice('cards')))); } else removeEventListener('mp:looks', onLooks); };
       addEventListener('mp:looks', onLooks);
       const redraw = () => {
         drawList();
@@ -143,6 +145,7 @@ export async function render(ctx) {
       const insp = (id) => board.find((i) => i.id === id);
       delegate(root, {
         opengear: (el, e) => { e.preventDefault(); e.stopPropagation(); ctx.go(`#/m/${encodeURIComponent(el.dataset.n)}`); },
+        cardsize: (el) => setChoice('cards', el.dataset.size),
         takein: () => takeInMachine(ctx),
         orders: async () => { await openOrderDialog(ctx); ctx.refresh(); },
         'bd-pause': (el) => guard(() => api.inspections.setStatus(el.dataset.id, 'paused')),

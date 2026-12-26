@@ -16,19 +16,19 @@ test('every look, density and list has a stylesheet block, and the words are pla
   const css = read('css/app.css');
   for (const s of Object.values(SETTINGS)) {
     assert.equal(new Set(s.items.map((x) => x.key)).size, s.items.length); assert.equal(s.items[0].key, s.dflt);
-    for (const x of s.items.slice(1)) assert.ok(css.includes(`:root[${s.attr}="${x.key}"]`), s.attr + ' ' + x.key);
+    for (const x of s.items.slice(1)) assert.ok(css.includes(`:root[${s.attr}="${x.key}"]`) || (x.key === 'kompakt' && css.includes(':root[data-cards] .mk-holder')), s.attr + ' ' + x.key);
     for (const x of s.items) {
       assert.ok(x.name.length >= 3 && x.name.length <= 16, x.name); assert.ok(x.text.length > 10 && x.text.length <= 95, x.text);
       assert.doesNotMatch(x.name + ' ' + x.text, /theme|dark|light|css|token|layout|grid|UI\b|preview|default|pixel/i, x.text + ' uses a technical word');
-      assert.ok(css.includes(`.look-sw.${s === SETTINGS.look ? 'look' : s === SETTINGS.density ? 'density' : 'list'}`), 'swatch css');
+      if (s !== SETTINGS.cards) assert.ok(css.includes(`.look-sw.${s === SETTINGS.look ? 'look' : s === SETTINGS.density ? 'density' : 'list'}`), 'swatch css');
     }
   }
   assert.ok(LOOKS.length >= 8 && DENSITIES.length === 3 && LISTS.length >= 6);
 });
 test('the choices are applied, remembered, previewed from the address and put back with one call', () => {
   const { attrs, store } = fakeDom();
-  assert.deepEqual(applyLooks(''), { look: 'a', density: 'normal', list: 'kort' }); assert.equal(attrs.size, 0, 'the standard choices put nothing on the page');
-  setChoice('look', 'g'); setChoice('density', 'mini'); setChoice('list', 'tabell');
+  assert.deepEqual(applyLooks(''), { look: 'a', density: 'normal', list: 'kort', cards: 'stora' }); assert.equal(attrs.size, 0, 'the standard choices put nothing on the page');
+  setChoice('look', 'g'); setChoice('density', 'mini'); setChoice('list', 'tabell'); setChoice('cards', 'mini'); assert.equal(attrs.get('data-cards'), 'mini'); assert.equal(store.get('mp_cards'), 'mini');
   assert.equal(attrs.get('data-look'), 'g'); assert.equal(attrs.get('data-density'), 'mini'); assert.equal(attrs.get('data-list'), 'tabell'); assert.equal(store.get('mp_look'), 'g');
   assert.equal(activeChoice('density'), 'mini');
   setChoice('look', 'zzz'); setChoice('nonsense', 'a'); assert.equal(attrs.get('data-look'), 'g', 'an unknown choice is ignored');
