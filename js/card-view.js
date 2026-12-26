@@ -226,27 +226,28 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
     busy = true; quiet = true;
     let st = old;
     try {
-      // 1. a full copy of the card stands in for it, still behind the others, and is pulled out to the side
-      const holder = old.querySelector('.mk-holder'); const r = holder.getBoundingClientRect();
-      const dir = innerWidth - r.right >= r.left ? 1 : -1; const dx = dir * (r.width + 24);
-      const at = getComputedStyle(under); const t0 = at.transform;
+      // 1. a full copy of the card stands in for it, still behind the others, and is pulled out to the left - the side it peeks out on
+      // when pointed at, and at the size it has there
+      const holder = old.querySelector('.mk-holder'); const dx = -(holder.offsetWidth + 24);
+      const at = getComputedStyle(under); const t0 = at.transform; const size = parseFloat(at.getPropertyValue('--s')) || 1; const y = parseFloat(at.getPropertyValue('--y')) || 0;
       const tmp = document.createElement('div');
       tmp.innerHTML = asHtml(html`<div class="mk-card" style="--c:${tone(by(id))}">${face(m, id)}</div>`);
       const fly = inert(tmp.firstElementChild); fly.style.zIndex = at.zIndex;
       holder.appendChild(fly); under.style.visibility = 'hidden'; old.classList.add('moving'); unlight();
-      const out = `perspective(1200px) translate(${dx}px,-26px) rotateY(${-16 * dir}deg) rotate(${-7 * dir}deg)`;
+      const out = `translate(${dx}px, ${y}px) rotate(-3deg) scale(${size})`;
       // it leaves the pile still wearing the tab's name. The name fades away first and only then does the card's own heading show,
       // so there is never a jump from one to the other, and never both at once
       const worn = headingOf(under); fly.appendChild(worn);
       [...worn.children].forEach((c) => play(c, [{ opacity: 1 }, { opacity: 0, offset: 0.45 }, { opacity: 0 }], { duration: 360 }));
       play(worn, [{ opacity: 1 }, { opacity: 1, offset: 0.45 }, { opacity: 0 }], { duration: 360 });
-      // 1. out and 2. back on top are ONE flight, so it never stands still in between. The tabs behind are scaled from their top edge and
-      // a card from its middle: it starts from the tab's edge, or it would drop some 20px the moment it is pressed
+      // 1. out and 2. back on top are ONE flight, so it never stands still in between. It is scaled from the top edge like the tabs behind,
+      // and grows to full size only on its way down onto the pile
       const rest = getComputedStyle(old.querySelector('.mk-card:not(.mk-flyer)')).boxShadow;
-      const peak = `perspective(1200px) translate(${dir * 70}px,-44px) rotateY(${-7 * dir}deg) rotate(${3 * dir}deg) scale(1.07)`;
+      const peak = `translate(-70px, -30px) rotate(1deg) scale(${(size + 1) / 2})`;
+      fly.style.transformOrigin = '50% 0';
       const flight = fly.animate([
-        { transform: t0, transformOrigin: '50% 0', boxShadow: at.boxShadow, easing: 'cubic-bezier(.4, 0, .7, .9)' },
-        { transform: out, transformOrigin: '50% 50%', boxShadow: getComputedStyle(fly).boxShadow, offset: CLEAR / FLIGHT, easing: 'cubic-bezier(.3, .1, .7, .8)' },
+        { transform: t0, boxShadow: at.boxShadow, easing: 'cubic-bezier(.4, 0, .7, .9)' },
+        { transform: out, boxShadow: getComputedStyle(fly).boxShadow, offset: CLEAR / FLIGHT, easing: 'cubic-bezier(.3, .1, .7, .8)' },
         { transform: peak, offset: 0.72, easing: 'cubic-bezier(.3, .2, .4, 1)' },
         { transform: 'none', boxShadow: rest },
       ], { duration: FLIGHT, fill: 'both' });
@@ -260,8 +261,11 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
       const before = inert(front0); before.style.boxShadow = rest; before.style.zIndex = 5;
       st = swap(); st.classList.add('moving');
       const next = st.querySelector('.mk-holder'); const real = next.querySelector('.mk-card'); const slot = next.querySelector(`.mk-under[data-unit="${was}"]`);
+      // held where they were by an animation alone. Their own style must never change: Firefox then runs the CSS transition when the move
+      // is over, which showed as the card jumping back and sliding into place a second time
       const held = [...next.querySelectorAll('.mk-under')].filter((u) => u !== slot && were.has(u.dataset.unit)).map((u) => {
-        u.style.transition = 'none'; const to = getComputedStyle(u).transform; u.style.transform = were.get(u.dataset.unit); return [u, to];
+        const from = were.get(u.dataset.unit); const to = getComputedStyle(u).transform;
+        return [u, from, to, u.animate([{ transform: from }, { transform: from }], { duration: 1, fill: 'both' })];
       });
       real.style.visibility = 'hidden'; next.querySelectorAll('img').forEach((i) => { i.loading = 'eager'; }); fly.style.zIndex = 20;
       if (slot) { slot.style.visibility = 'hidden'; next.appendChild(before); }
@@ -269,7 +273,7 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
       await until(Math.max(0, FLIGHT - OVERLAP - (Number(flight.currentTime) || 0)));      // counted on the flight: redrawing the pile does not delay it
       // 3. the old one starts slipping back behind while the new one is touching down, so one movement runs into the next
       const slip = { duration: SLIP, easing: 'cubic-bezier(.35, .1, .3, 1)' };
-      const settle = held.map(([u, to]) => play(u, [{ transform: u.style.transform }, { transform: to }], slip).then((a) => { u.style.transform = ''; a.cancel(); u.style.transition = ''; }));
+      const settle = held.map(([u, from, to, hold]) => play(u, [{ transform: from }, { transform: to }], slip).then((a) => { a.cancel(); hold.cancel(); }));
       if (slot) {
         const to = getComputedStyle(slot); before.style.zIndex = to.zIndex; before.style.transformOrigin = 'top center';
         before.appendChild(headingOf(slot));

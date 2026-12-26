@@ -1738,7 +1738,7 @@ form > .form-h:first-child { margin-top: 0; }
 .mk-flyer, .mk-flyer * { pointer-events: none !important; }
 .mk-flyer { backface-visibility: hidden; box-shadow: 0 26px 44px rgba(0, 0, 0, .34); }
 @media (max-width: 760px) { .main:has(.mk-stack.moving) { overflow-x: clip; } }   /* the card pulled out to the side must not let a phone's page slide sideways */
-.mk-shine { position: absolute; top: 0; bottom: 0; left: 0; width: 30%; z-index: 6; pointer-events: none; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .22), transparent); }
+.mk-shine { position: absolute; top: 0; bottom: 0; left: 0; width: 30%; z-index: 6; pointer-events: none; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .09), transparent); }
 /* dragging */
 .mk-stack.can .mk-card { outline: 3px dashed var(--ok); outline-offset: 3px; } .mk-stack.can.over .mk-card { outline-style: solid; }
 .mk-stack.cannot { opacity: .45; }
@@ -1750,7 +1750,6 @@ form > .form-h:first-child { margin-top: 0; }
 .mk-zone { margin-top: 8px; padding: 16px 12px 0; border-top: 2px solid var(--border); border-radius: 18px; background: var(--surface-2); }
 .mk-zone > h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 2px; }
 .mk-zone > p { margin: 0 0 8px; }
-.mk-gears .mk-holder { height: 340px; }
 .mk-zone.over { outline: 3px dashed var(--danger); outline-offset: -3px; }
 .mk-line.mk-warn { color: var(--warn); font-weight: 650; }
 /* the first page: the list of things to do, and the filtering right over the machines */
