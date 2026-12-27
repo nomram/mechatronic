@@ -541,6 +541,13 @@ export function createSupabaseApi(cfg) {
     },
 
     mail: {
+      async answer(kind, token) {
+        const res = await fetch(fnUrl('fleet-mail'), { method: 'POST', headers: { 'Content-Type': 'application/json', ...keyHeaders }, body: JSON.stringify({ action: kind, token }) }).catch(() => null);
+        if (!res) throw new ApiError('network', 'Det går inte att nå servern just nu.');
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new ApiError('invalid', data.error || 'Det gick inte.');
+        return true;
+      },
       async subscribe(email) {
         const res = await fetch(fnUrl('fleet-mail'), { method: 'POST', headers: { 'Content-Type': 'application/json', ...keyHeaders }, body: JSON.stringify({ action: 'subscribe', email }) }).catch(() => null);
         if (!res) throw new ApiError('network', 'Det går inte att nå servern just nu.');

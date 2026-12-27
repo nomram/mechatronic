@@ -7,8 +7,10 @@
 //
 // What it enforces (policy in _shared/lockout.js, geo.js, drag-verify.js - all unit-tested):
 //   1. Country allow-list from the `allowed_countries` setting (default SE + NO); an unknown country is DENIED for logins.
-//   2. Per-account AND per-address attempt counting; every failure makes the next answer slower (it sleeps first), after 3
-//      failures the drag-to-verify slider is required, after 10 the account/address is locked for 15 minutes.
+//   2. Attempts are counted per account, per address and per the two together. Every failure makes the next answer slower (it sleeps first),
+//      after 3 failures the drag-to-verify slider is required. 10 failures lock that address, and that account FROM that address; the account
+//      from everywhere locks only after 50, so that somebody who knows an e-mail address cannot lock its owner out with ten wrong guesses.
+//      An attempt takes its place BEFORE the password is looked at, so guesses sent at the same moment count each other.
 //   3. Failures, lockouts and successful logins are written to the tamper-evident log (hashed identifiers, never passwords).
 //   4. A disabled user (profiles.active = false) is refused even with the right password.
 //
@@ -22,6 +24,7 @@ import { decide, POLICY } from '../_shared/lockout.js';
 import { looksHuman, makeChallenge, checkChallenge, zoneFor } from '../_shared/drag-verify.js';
 import { countryFrom, clientIp, hashIp, isCountryAllowed, normalizeCountries, DEFAULT_ALLOWED } from '../_shared/geo.js';
 import { sendMail, isPlainEmail } from '../_shared/mail.js';
+import { takePlace, giveBack, within } from '../_shared/daily-limit.js';
 
 const env = (k: string) => Deno.env.get(k) ?? '';
 const keys = projectKeys(env);
@@ -34,21 +37,27 @@ async function allowedCountries(): Promise<string[]> {
   return list.length || data?.value?.length === 0 ? list : DEFAULT_ALLOWED;
 }
 
-async function attemptsFor(keyHash: string) {
+const ACCOUNT = { ...POLICY, lockAfter: 50 };
+// what an attempt has to reckon with: everything recorded before its own place (and not what came in after it)
+async function attemptsFor(keyHash: string, before = Infinity) {
   const since = new Date(Date.now() - POLICY.windowMs).toISOString();
-  const { data } = await admin.from('login_attempts').select('ok, at').eq('key_hash', keyHash).gte('at', since).order('at');
-  return (data ?? []).map((r: { ok: boolean; at: string }) => ({ ok: r.ok, at: new Date(r.at).getTime() }));
+  const { data } = await admin.from('login_attempts').select('id, ok, at').eq('key_hash', keyHash).gte('at', since).order('at');
+  return (data ?? []).filter((r: { id: number }) => r.id < before).map((r: { ok: boolean; at: string }) => ({ ok: r.ok, at: new Date(r.at).getTime() }));
 }
-const record = (keyHash: string, ok: boolean) => admin.from('login_attempts').insert({ key_hash: keyHash, ok });
 const audit = (action: string, details: Record<string, unknown>) =>
   admin.rpc('audit_append', { p_action: action, p_entity: 'login', p_entity_id: null, p_details: details });
 
 // the worst of the account's and the address's state decides
-function worst(a: ReturnType<typeof decide>, b: ReturnType<typeof decide>) {
+function worst(...all: ReturnType<typeof decide>[]) {
   return {
-    fails: Math.max(a.fails, b.fails), locked: a.locked || b.locked, retryAfterMs: Math.max(a.retryAfterMs, b.retryAfterMs),
-    needsSlider: a.needsSlider || b.needsSlider, delayMs: Math.max(a.delayMs, b.delayMs),
+    fails: Math.max(...all.map((a) => a.fails)), locked: all.some((a) => a.locked), retryAfterMs: Math.max(...all.map((a) => a.retryAfterMs)),
+    needsSlider: all.some((a) => a.needsSlider), delayMs: Math.max(...all.map((a) => a.delayMs)),
   };
+}
+// the state of the account, the address and the pair; `before` = the places this attempt took, in the same order
+async function stateOf(keys: string[], before: number[] = []) {
+  const [account, address, pair] = await Promise.all(keys.map((k, i) => attemptsFor(k, before[i])));
+  return worst(decide(account, Date.now(), ACCOUNT), decide(address), decide(pair));
 }
 
 Deno.serve(async (req) => {
@@ -61,6 +70,7 @@ Deno.serve(async (req) => {
 
   let body: Record<string, unknown>;
   try { body = await req.json(); } catch { return json(400, { error: 'bad request' }, cors); }
+  if (!body || typeof body !== 'object') return json(400, { error: 'bad request' }, cors);
   const action = String(body.action ?? '');
   const salt = env('THROTTLE_SALT');
   const challengeSecret = env('CHALLENGE_SECRET');
@@ -68,6 +78,10 @@ Deno.serve(async (req) => {
   const country = countryFrom(req.headers);
   const ipKey = 'i:' + await hashIp(clientIp(req.headers), salt);
   const allowed = await allowedCountries();
+  // refusals are logged once a quarter for each caller: the log is never emptied, and anybody can ask over and over
+  const auditOnce = async (mark: string, name: string, details: Record<string, unknown>) => {
+    if ((await takePlace(admin, 'a:' + await hashIp(mark, salt), 1, within(POLICY.windowMs))).ok) await audit(name, details);
+  };
 
   if (action === 'check') {
     return json(200, { country, allowed: isCountryAllowed(country, allowed, { onUnknown: 'allow' }) }, cors);
@@ -75,27 +89,27 @@ Deno.serve(async (req) => {
 
   // everything below handles credentials: an unknown or disallowed country is refused
   if (!isCountryAllowed(country, allowed, { onUnknown: 'deny' })) {
-    await audit('login.blocked_country', { country: country || 'unknown' });
+    await auditOnce(`country|${ipKey}|${country}`, 'login.blocked_country', { country: country || 'unknown' });
     return json(403, { error: 'Åtkomst nekad från den här platsen.' }, cors);
   }
 
   const email = String(body.email ?? '').trim().toLowerCase();
   if (!isPlainEmail(email)) return json(action === 'reset' ? 200 : 401, action === 'reset' ? { ok: true } : { error: 'Fel e-post eller lösenord.' }, cors);
   const emailKey = 'e:' + await hashIp(email, salt);
+  const keysOf = [emailKey, ipKey, 'p:' + await hashIp(`${email}|${clientIp(req.headers)}`, salt)];
 
   if (action === 'status') {
-    const d = worst(decide(await attemptsFor(emailKey)), decide(await attemptsFor(ipKey)));
+    const d = await stateOf(keysOf);
     const challenge = d.needsSlider ? await makeChallenge(challengeSecret) : null;
     return json(200, { needsSlider: d.needsSlider, locked: d.locked, retryAfterSec: Math.ceil(d.retryAfterMs / 1000), challenge }, cors);
   }
 
   if (action === 'reset') {
     // at most 3 reset requests an hour per address and per visitor; always the same answer
-    const resetKey = 'r:' + await hashIp(email, salt);
-    const since = Date.now() - 3600_000;
-    const mine = (await attemptsFor(resetKey)).filter((a: { at: number }) => a.at > since).length + (await attemptsFor('r' + ipKey)).filter((a: { at: number }) => a.at > since).length;
-    if (mine < 6) {
-      await record(resetKey, false); await record('r' + ipKey, false);
+    const forAddress = await takePlace(admin, 'r:' + await hashIp(email, salt), 3, within(3600_000));
+    const forVisitor = forAddress.ok ? await takePlace(admin, 'r' + ipKey, 6, within(3600_000)) : { ok: false };
+    if (forAddress.ok && !forVisitor.ok) await giveBack(admin, forAddress.id);
+    if (forVisitor.ok) {
       const { data } = await admin.auth.admin.generateLink({ type: 'recovery', email, options: { redirectTo: `${env('SITE_URL')}/reset.html` } });
       const link = data?.properties?.action_link;
       if (link) {
@@ -112,9 +126,18 @@ Deno.serve(async (req) => {
   const password = String(body.password ?? '');
   if (!password || password.length > 200) return json(401, { error: 'Fel e-post eller lösenord.' }, cors);
 
-  const d = worst(decide(await attemptsFor(emailKey)), decide(await attemptsFor(ipKey)));
+  // take the places first: what was recorded before them decides, so two hundred guesses at once do not all count zero
+  const places: number[] = [];
+  for (const k of keysOf) {
+    const { data, error } = await admin.from('login_attempts').insert({ key_hash: k, ok: false }).select('id').single();
+    if (error || !data) return json(503, { error: 'Inloggningen svarar inte just nu. Försök igen.' }, cors);
+    places.push(data.id);
+  }
+  const release = () => Promise.all(places.map((id) => giveBack(admin, id)));      // an attempt that never reached the password does not count
+  const d = await stateOf(keysOf, places);
   if (d.locked) {
-    await audit('login.locked', { email_hash: emailKey.slice(2), country });
+    await release();
+    await auditOnce(`locked|${keysOf[2]}`, 'login.locked', { email_hash: emailKey.slice(2), country });
     return json(429, { error: 'För många försök. Vänta en stund och försök igen.', retryAfterSec: Math.ceil(d.retryAfterMs / 1000) }, cors);
   }
   if (d.needsSlider) {
@@ -126,6 +149,7 @@ Deno.serve(async (req) => {
       fresh = !error;
     }
     if (!(c.ok && human.ok && fresh)) {
+      await release();
       const challenge = await makeChallenge(challengeSecret);
       return json(428, { error: 'Dra reglaget för att visa att du är människa.', needsSlider: true, challenge }, cors);
     }
@@ -136,19 +160,23 @@ Deno.serve(async (req) => {
     method: 'POST', headers: { apikey: keys.publishable, 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }),
   });
   const session = await res.json().catch(() => ({}));
+  if (res.status === 429 || res.status >= 500) {                                   // the sign-in service's own trouble is not a wrong password
+    await release();
+    return json(res.status === 429 ? 429 : 502, { error: 'Inloggningen svarar inte just nu. Försök igen om en stund.' }, cors);
+  }
   if (!res.ok || !session.access_token) {
-    await record(emailKey, false); await record(ipKey, false);
     await audit('login.failed', { email_hash: emailKey.slice(2), country, fails: d.fails + 1 });
-    const next = worst(decide(await attemptsFor(emailKey)), decide(await attemptsFor(ipKey)));
+    const next = await stateOf(keysOf);
     return json(401, { error: 'Fel e-post eller lösenord.', needsSlider: next.needsSlider, challenge: next.needsSlider ? await makeChallenge(challengeSecret) : null }, cors);
   }
 
   const { data: profile } = await admin.from('profiles').select('active, role').eq('id', session.user.id).maybeSingle();
   if (!profile || !profile.active) {
+    await release();
     await audit('login.refused_inactive', { user: session.user.id });
     return json(403, { error: 'Kontot är inaktiverat. Kontakta en administratör.' }, cors);
   }
-  await record(emailKey, true); await record(ipKey, true);
+  await Promise.all(places.map((id) => admin.from('login_attempts').update({ ok: true }).eq('id', id)));     // a success starts the count again
   await audit('login.ok', { user: session.user.id, country });
   return json(200, { session: { access_token: session.access_token, refresh_token: session.refresh_token, expires_in: session.expires_in }, role: profile.role }, cors);
 });

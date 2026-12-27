@@ -17,4 +17,7 @@ export async function takePlace(db, key, limit, isToday) {
   return { ok: true, used: ahead + 1, id: mine.id };
 }
 
+/** for takePlace: rows from the last `ms` milliseconds count (a limit per hour or per day rather than per calendar day) */
+export const within = (ms) => (at) => Date.now() - Date.parse(at) < ms;
+
 export const giveBack = (db, id) => db.from('login_attempts').delete().eq('id', id);

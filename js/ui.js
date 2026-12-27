@@ -157,7 +157,20 @@ export function openDialog({ body, wide = false, on = {}, onSubmit = null, onOpe
     const native = typeof dlg.showModal === 'function';
     let backdrop = null;
     let closed = false;
-    const entry = { dismiss: () => finish(null) };
+    const entry = {};
+    // what somebody has typed into a form here; leaving by Esc, Back or a click beside the dialog asks before it is thrown away
+    let typed = false;
+    let asking = false;
+    dlg.addEventListener('input', (e) => { const t = e.target; if (t.closest && t.closest('form') && t.matches('textarea, input:not([type=search]):not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]):not([type=hidden])')) typed = true; });
+    async function leave(viaBack) {
+      if (!typed) { entry.viaBack = viaBack; return finish(null); }
+      if (viaBack) history.pushState({ mpDialog: true }, '');           // Back took our step: put it back while we ask
+      if (asking) return;
+      asking = true;
+      const yes = await confirmDialog({ title: 'Stänga utan att spara?', text: 'Det du har skrivit går förlorat.', ok: 'Stäng', cancel: 'Skriv vidare', danger: true });
+      asking = false;
+      if (yes) { entry.viaBack = false; finish(null); }
+    }
 
     function finish(value) {
       if (closed) return;
@@ -173,11 +186,14 @@ export function openDialog({ body, wide = false, on = {}, onSubmit = null, onOpe
     history.pushState({ mpDialog: true }, '');
     openStack.push(entry);
     // Back pressed: the browser already moved history, so only close (do not go back again)
-    const origDismiss = entry.dismiss;
-    entry.dismiss = () => { entry.viaBack = true; origDismiss(); };
+    entry.dismiss = () => { leave(true); };
+    entry.force = () => { entry.viaBack = true; finish(null); };        // the page changed underneath: nothing to ask
 
-    dlg.addEventListener('cancel', (e) => { e.preventDefault(); entry.viaBack = false; finish(null); });   // Esc
-    dlg.addEventListener('click', (e) => { if (e.target === dlg) { entry.viaBack = false; finish(null); } });
+    dlg.addEventListener('cancel', (e) => { e.preventDefault(); leave(false); });   // Esc
+    // only a press that both starts and ends beside the dialog: selecting text and letting go outside is not a wish to close
+    let beside = false;
+    dlg.addEventListener('pointerdown', (e) => { beside = e.target === dlg; });
+    dlg.addEventListener('click', (e) => { if (e.target === dlg && beside) leave(false); beside = false; });
     delegate(dlg, {
       close: () => { entry.viaBack = false; finish(null); },
       ...Object.fromEntries(Object.entries(on).map(([k, f]) => [k, (el, e) => f(el, e, { close: (v) => { entry.viaBack = false; finish(v); }, dlg })])),
@@ -211,7 +227,7 @@ export async function confirmDialog({ title, text = '', ok = 'OK', cancel = 'Avb
 
 /** Close every open dialog without touching history - used when the page changes underneath them. */
 export function closeAllDialogs() {
-  for (const e of [...openStack]) { e.viaBack = true; e.dismiss(); }
+  for (const e of [...openStack]) { if (e.force) e.force(); else { e.viaBack = true; e.dismiss(); } }
   document.querySelectorAll('dialog, .dialog-backdrop').forEach((d) => d.remove());
 }
 

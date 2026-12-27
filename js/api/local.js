@@ -24,6 +24,7 @@ import * as pics from '../../modules/machine-images.js';
 import { planConnect, connectNotes, noteChange, locked, lockText, followHost } from '../../modules/equipment.js';
 import { decide } from '../../supabase/functions/_shared/lockout.js';
 import { createCustomerApi, ensureDemoCustomers } from './local-customer.js';
+import { HELD_STAGES } from '../../modules/customer-state.js';
 import { looksHuman, zoneFor } from '../../supabase/functions/_shared/drag-verify.js';
 
 const KEY = 'mp_local_v1';
@@ -135,6 +136,9 @@ const pastGuard = (e, next = {}) => {
   if (Date.parse(e.ends_at) < edge) throw new ApiError('forbidden', 'Bara en administratör kan ändra en bokning som redan har avslutats.');
   if ((Date.parse(starts) < edge && Math.abs(Date.parse(starts) - Date.parse(e.starts_at)) > 864e5) || (Date.parse(ends) < edge && ends !== e.ends_at)) throw new ApiError('forbidden', 'Bara en administratör kan flytta en bokning bakåt i tiden.');
 };
+// the same limits as the calendar's guard in the database
+const sensibleTime = (e) => { if (Date.parse(e.starts_at) < Date.parse('2020-01-01') || Date.parse(e.ends_at) > Date.now() + 6 * 365.25 * 864e5) throw new ApiError('invalid', 'Ange ett rimligt datum för bokningen.'); };
+const heldByRequest = (test) => (db.requests || []).some((r) => HELD_STAGES.includes(r.status) && test(r));
 const needAdmin = () => { if (!me || !me.active || me.role !== 'admin') throw new ApiError('forbidden', 'Det här kräver administratörsrättigheter.'); };
 const REACTIONS = ['👍', '❤️', '😂', '😊', '🎉', '🙏', '👏'];
 // can the signed-in person read this message (their own chats, the announcements, the groups they are in)? Never true for other people's chats.
@@ -394,6 +398,7 @@ export function createLocalApi(opts = {}) {
       async archive(id, on = true) {
         needAdmin();
         const m = db.machines.find((x) => x.id === id); if (!m) return;
+        if (on && heldByRequest((r) => r.machine_id === id)) throw new ApiError('invalid', 'Maskinen har en pågående bokning från en kund. Avsluta eller avbryt den under Förfrågningar först.');
         m.archived_at = on ? (m.archived_at || new Date().toISOString()) : null;
         await audit('update', 'machines', id, { changes: { archived_at: { to: m.archived_at } } });
       },
@@ -496,6 +501,7 @@ export function createLocalApi(opts = {}) {
         if (!db.machines.some((m) => m.id === p.machine_id)) throw new ApiError('notfound', 'Välj en maskin.');
         if (!['rental', 'service', 'reserved'].includes(p.kind)) throw new ApiError('invalid', 'Välj typ.');
         if (!(new Date(p.ends_at) > new Date(p.starts_at))) throw new ApiError('invalid', 'Slutet måste vara efter starten.');
+        sensibleTime(p);
         const e = { id: uid(), machine_id: p.machine_id, kind: p.kind, title: cleanText(p.title, { max: 120 }), note: cleanText(p.note, { max: 2000, multiline: true }), starts_at: p.starts_at, ends_at: p.ends_at, all_day: !!p.all_day, group_id: p.group_id || null, options: cleanOptions(p.options), created_by: me.id, created_at: new Date().toISOString(), cancelled_at: null };
         db.events.push(e); await audit('insert', 'calendar_events', e.id, { new: e }); return clone(e);
       },
@@ -503,6 +509,7 @@ export function createLocalApi(opts = {}) {
         needStaff();
         const e = db.events.find((x) => x.id === id); if (!e) throw new ApiError('notfound', 'Händelsen finns inte.');
         pastGuard(e, p);
+        if (('starts_at' in p && p.starts_at !== e.starts_at) || ('ends_at' in p && p.ends_at !== e.ends_at)) sensibleTime({ starts_at: p.starts_at ?? e.starts_at, ends_at: p.ends_at ?? e.ends_at });
         const changes = {};
         if ('machine_id' in p && p.machine_id !== e.machine_id) { if (!db.machines.some((m) => m.id === p.machine_id)) throw new ApiError('notfound', 'Välj en maskin.'); changes.machine_id = { from: e.machine_id, to: p.machine_id }; e.machine_id = p.machine_id; }
         for (const k of ['kind', 'title', 'note', 'starts_at', 'ends_at', 'all_day']) if (k in p && p[k] !== e[k]) { changes[k] = { from: e[k], to: p[k] }; e[k] = k === 'title' ? cleanText(p[k], { max: 120 }) : k === 'note' ? cleanText(p[k], { max: 2000, multiline: true }) : p[k]; }
@@ -518,7 +525,9 @@ export function createLocalApi(opts = {}) {
           return { id: a.id, ts: a.ts, actor_name: nameOf(a.actor) || 'okänd användare', action: a.action, details: d };
         }));
       },
-      async cancel(id) { needStaff(); const e = db.events.find((x) => x.id === id); if (!e) return; pastGuard(e); e.cancelled_at = new Date().toISOString(); await audit('update', 'calendar_events', id, { changes: { cancelled_at: { to: e.cancelled_at } } }); },
+      async cancel(id) { needStaff(); const e = db.events.find((x) => x.id === id); if (!e) return; pastGuard(e);
+        if (!e.cancelled_at && heldByRequest((r) => r.event_id === (e.group_id || e.id))) throw new ApiError('invalid', 'Den här bokningen hör till en kunds förfrågan. Avbryt eller avsluta den under Förfrågningar.');
+        e.cancelled_at = new Date().toISOString(); await audit('update', 'calendar_events', id, { changes: { cancelled_at: { to: e.cancelled_at } } }); },
     },
 
     service: {
@@ -538,6 +547,7 @@ export function createLocalApi(opts = {}) {
           if (!db.records.some((x) => x.id === p.corrects_id && x.machine_id === p.machine_id)) throw new ApiError('invalid', 'En rättelse måste gälla en post på samma maskin.');
           if (db.records.some((x) => x.corrects_id === p.corrects_id)) throw new ApiError('conflict', 'Posten är redan rättad.');
         }
+        if (p.done_at && Date.parse(p.done_at) > Date.now() + 86400000) throw new ApiError('invalid', 'Datumet ligger framåt i tiden. Ange när det gjordes.');
         const r = { id: uid(), machine_id: p.machine_id, task_id: p.task_id || null, task, done_at: p.done_at || new Date().toISOString(), done_by: me.id, operating_hours: p.operating_hours ?? null, note: cleanText(p.note, { max: 2000, multiline: true }), corrects_id: p.corrects_id || null, created_at: new Date().toISOString() };
         db.records.push(r); await audit('insert', 'service_records', r.id, { new: r }); return clone(r);
       },
@@ -808,6 +818,8 @@ export function createLocalApi(opts = {}) {
           if (to) { if (to === me.id) throw new ApiError('invalid', 'Du kan inte skriva till dig själv.'); if (!db.users.some((u) => u.id === to && u.active && ['mechanic', 'admin'].includes(u.role))) throw new ApiError('invalid', 'Den personen kan inte ta emot meddelanden.'); }
         }
         db.messages = db.messages || [];
+        if (!pic && !b.replace(/[\s\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFEFF\uFFA0]+/g, '')) throw new ApiError('invalid', 'Meddelandet är tomt.');
+        if (db.messages.filter((m) => m.sender_id === me.id && Date.now() - Date.parse(m.created_at) < 60000).length >= 30) throw new ApiError('invalid', 'Du skickar många meddelanden just nu. Vänta en stund.');
         const id = db.messages.reduce((n, m) => Math.max(n, m.id), 0) + 1;
         db.messages.push({ id, sender_id: me.id, recipient_id: to || null, chat_id: opts.chat || null, machine_id: machineId || null, body: b, image: pic, image_removed_at: null, created_at: new Date().toISOString() });
         if (pic) db.msgImages[id] = { photo: opts.photo, thumb: opts.thumb, created_at: new Date().toISOString(), removed_at: null };
@@ -878,6 +890,7 @@ export function createLocalApi(opts = {}) {
     },
 
     mail: {
+      async answer() { throw new ApiError('invalid', 'Länken är ogiltig eller har redan använts.'); },
       async subscribe(email) { if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || ''))) throw new ApiError('invalid', 'Ogiltig e-postadress.'); return true; },
       async broadcast() { needStaff(); throw new ApiError('unknown', 'Mejl skickas inte i demoläge.'); },
       async sms() { needStaff(); throw new ApiError('unknown', 'SMS skickas inte i demoläge.'); },

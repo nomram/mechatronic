@@ -1,7 +1,9 @@
 // fleet-mail - subscriptions to fleet / calendar updates, and sending updates.
 //
 //   POST { action: 'subscribe', email }            (public)  double opt-in: sends a confirmation link; nothing is sent to the address until it is used
-//   GET  ?confirm=<token>  /  ?unsub=<token>       (the links in the mails) small Swedish confirmation page
+//   GET  ?confirm=<token>  /  ?unsub=<token>       (the links in the mails) on to a page in the app with a button - opening the link does
+//                                                      nothing by itself, since mail scanners open every link there is
+//   POST { action: 'confirm' | 'unsubscribe', token }  (public) what that button sends
 //   POST { action: 'broadcast', subject, text }    (staff)   mail every confirmed subscriber, each with its own unsubscribe link
 //   POST { action: 'sms_me' }                     (staff)   a test text to the caller's own saved number
 //   POST { action: 'sms_staff', text }            (admin)   a text to every staff member who opted in (max 50)
@@ -19,6 +21,7 @@ import { sendMail, isPlainEmail } from '../_shared/mail.js';
 import { gatewayAddress, smsText } from '../_shared/sms-gateway.js';
 import { cleanOrderItems, orderRef, orderMail, orderSms } from '../_shared/order-parts.js';
 import { subscriptionToken } from '../_shared/sub-token.js';
+import { takePlace, within } from '../_shared/daily-limit.js';
 
 const env = (k: string) => Deno.env.get(k) ?? '';
 const keys = projectKeys(env);
@@ -37,13 +40,7 @@ Deno.serve(async (req) => {
     const unsub = url.searchParams.get('unsub');
     const token = confirm ?? unsub ?? '';
     if (!/^[0-9a-f]{48}$/.test(token)) return back('invalid');
-    const h = await sha256(token);
-    if (confirm) {
-      const { data } = await service.from('subscriptions').update({ confirmed_at: new Date().toISOString(), unsubscribed_at: null }).eq('token_hash', h).select('id');
-      return back(data?.length ? 'confirmed' : 'invalid');
-    }
-    const { data } = await service.from('subscriptions').update({ unsubscribed_at: new Date().toISOString() }).eq('token_hash', h).select('id');
-    return back(data?.length ? 'unsubscribed' : 'invalid');
+    return back(`${confirm ? 'confirm' : 'unsubscribe'}/${token}`);
   }
 
   const cors = corsHeaders(req.headers.get('origin') ?? '', env('ALLOWED_ORIGINS'));
@@ -54,7 +51,17 @@ Deno.serve(async (req) => {
 
   let body: Record<string, unknown>;
   try { body = await req.json(); } catch { return json(400, { error: 'bad request' }, cors); }
+  if (!body || typeof body !== 'object') return json(400, { error: 'bad request' }, cors);
   const action = String(body.action ?? '');
+
+  // the button on the page the mail links lead to. Holding the token is the proof; this also works from abroad.
+  if (action === 'confirm' || action === 'unsubscribe') {
+    const token = String(body.token ?? '');
+    if (!/^[0-9a-f]{48}$/.test(token)) return json(400, { error: 'Länken är ogiltig.' }, cors);
+    const change = action === 'confirm' ? { confirmed_at: new Date().toISOString(), unsubscribed_at: null } : { unsubscribed_at: new Date().toISOString() };
+    const { data } = await service.from('subscriptions').update(change).eq('token_hash', await sha256(token)).select('id');
+    return data?.length ? json(200, { ok: true }, cors) : json(400, { error: 'Länken är ogiltig eller har redan använts.' }, cors);
+  }
 
   const { data: cs } = await service.from('settings').select('value').eq('key', 'allowed_countries').maybeSingle();
   const allowed = normalizeCountries(cs?.value).length ? normalizeCountries(cs?.value) : (cs?.value?.length === 0 ? [] : DEFAULT_ALLOWED);
@@ -67,14 +74,14 @@ Deno.serve(async (req) => {
     if (!isPlainEmail(email)) return json(400, { error: 'Ogiltig e-postadress.' }, cors);
     // 5 requests an hour per visitor, so the form cannot be used to spam strangers
     const key = 's:' + await hashIp(clientIp(req.headers), env('THROTTLE_SALT') || 'change-me');
-    const since = new Date(Date.now() - 3600_000).toISOString();
-    const { count } = await service.from('login_attempts').select('id', { count: 'exact', head: true }).eq('key_hash', key).gte('at', since);
-    if ((count ?? 0) >= 5) return json(429, { error: 'För många förfrågningar. Försök igen senare.' }, cors);
-    await service.from('login_attempts').insert({ key_hash: key, ok: false });
+    if (!(await takePlace(service, key, 5, within(3600_000))).ok) return json(429, { error: 'För många förfrågningar. Försök igen senare.' }, cors);
 
     const raw = await subscriptionToken(env('THROTTLE_SALT'), email);
     const { data: existing } = await service.from('subscriptions').select('id, confirmed_at, unsubscribed_at').eq('email', email).maybeSingle();
     if (existing && existing.confirmed_at && !existing.unsubscribed_at) return json(200, { ok: true }, cors);   // already subscribed: same answer, no mail
+    // and at most 3 confirmation mails a day to one address, whoever asks
+    const addressKey = 'sa:' + await hashIp(email, env('THROTTLE_SALT') || 'change-me');
+    if (!(await takePlace(service, addressKey, 3, within(86400_000))).ok) return json(200, { ok: true }, cors);
     if (existing) await service.from('subscriptions').update({ token_hash: await sha256(raw), unsubscribed_at: null, confirmed_at: null }).eq('id', existing.id);
     else await service.from('subscriptions').insert({ email, token_hash: await sha256(raw) });
     try {
@@ -124,9 +131,7 @@ Deno.serve(async (req) => {
     if (action === 'order_parts') {
       // a brake so that one account cannot flood the warehouse (or the phone gateways) with orders: 12 an hour per person
       const okey = 'o:' + await hashIp(who!.user!.id, env('THROTTLE_SALT') || 'change-me');
-      const { count: placed } = await service.from('login_attempts').select('id', { count: 'exact', head: true }).eq('key_hash', okey).gte('at', new Date(Date.now() - 3600_000).toISOString());
-      if ((placed ?? 0) >= 12) return json(429, { error: 'Många beställningar den senaste timmen. Vänta en stund.', code: 'ratelimit' }, cors);
-      await service.from('login_attempts').insert({ key_hash: okey, ok: false });
+      if (!(await takePlace(service, okey, 12, within(3600_000))).ok) return json(429, { error: 'Många beställningar den senaste timmen. Vänta en stund.', code: 'ratelimit' }, cors);
       const items = cleanOrderItems(body.items);
       if (!items.length) return json(400, { error: 'Beställningen är tom.' }, cors);
       const { data: se } = await service.from('settings').select('value').eq('key', 'stock_email').maybeSingle();

@@ -55,6 +55,7 @@ Deno.serve(async (req) => {
 
   let body: Record<string, unknown>;
   try { body = await req.json(); } catch { return json(400, { error: 'bad request' }, cors); }
+  if (!body || typeof body !== 'object') return json(400, { error: 'bad request' }, cors);
   const action = String(body.action ?? '');
 
   try {
@@ -87,6 +88,7 @@ Deno.serve(async (req) => {
 
     type Item = { machine: { number: string; name: string; assigned_to: string | null }; kind: string; outcome?: Record<string, unknown> };
     const items: Item[] = [];
+    const reverts: { id: string; flags: { inspecting: boolean; rented: boolean; service: boolean } }[] = [];
     for (const m of machines.data ?? []) {
       const cur = flagsOf({ events: evOf.get(m.id) ?? [], inspecting: inspecting.has(m.id) }, now);
       const old = stateOf.get(m.id);
@@ -94,6 +96,7 @@ Deno.serve(async (req) => {
       const kinds = diffFlags(old, cur);
       if (!kinds.length && old.inspecting === cur.inspecting && old.rented === cur.rented && old.service === cur.service) continue;
       await service.from('machine_status_state').update({ ...cur, updated_at: iso }).eq('machine_id', m.id);
+      if (kinds.length) reverts.push({ id: m.id, flags: { inspecting: old.inspecting, rented: old.rented, service: old.service } });
       for (const kind of kinds) {
         let outcome: Record<string, unknown> | undefined;
         if (kind === 'inspection_done') {
@@ -124,6 +127,8 @@ Deno.serve(async (req) => {
       const phone = phoneOf.get(p.id);
       if (phone) for (const t of templates) { const a = gatewayAddress(t, phone); if (!a) continue; try { await sendMail({ to: a, subject: '', text: msg.sms }); texts++; } catch { failed++; } }
     }
+    // nothing at all got out (the mail service is down): forget that these changes were seen, so a later round tells about them
+    if (failed && !mails && !texts) for (const r of reverts) await service.from('machine_status_state').update({ ...r.flags, updated_at: iso }).eq('machine_id', r.id);
     await service.rpc('audit_append', { p_action: 'notify.sent', p_entity: 'machines', p_entity_id: null, p_details: { changes: items.length, mails, texts, failed } });
     return json(200, { ok: true, changes: items.length, mails, texts, failed, customer }, cors);
   } catch (_e) {

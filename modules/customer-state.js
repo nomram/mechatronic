@@ -1,6 +1,7 @@
 // What a CUSTOMER (användare / partner) may know about a machine: available, rented or reserved - and nothing about who, why in detail, or what for.
 // The database does this in supabase/schema.sql (customer_state, customer_calendar); the demo backend uses this same file, and the two are tested against each other's rules.
 import { availability } from './availability.js';
+import { isoToStockholm, stockholmToIso } from './calendar-range.js';
 
 const DAY = 86400000;
 export const DEFAULT_BUFFER_DAYS = 3;
@@ -12,8 +13,10 @@ export function addWorkingDays(from, days) {
   while (n < Math.max(0, Number(days) || 0)) { d.setUTCDate(d.getUTCDate() + 1); const w = d.getUTCDay(); if (w !== 0 && w !== 6) n++; }
   return d;
 }
-const endOfBuffer = (endsAt, buffer) => new Date(addWorkingDays(new Date(endsAt), buffer).getTime() + DAY);   // the whole last day counts
-const ts = (v) => (v instanceof Date ? v.getTime() : Date.parse(v));
+const ts = (v) => (v instanceof Date ? v.getTime() : typeof v === 'number' ? v : Date.parse(v));
+// days are days in Sweden: an end at midnight belongs to the day before, and the whole last day of the inspection counts
+const bufferUntil = (endsAt, buffer) => addWorkingDays(new Date(`${isoToStockholm(new Date(ts(endsAt) - 1000).toISOString()).date}T00:00:00Z`), buffer);
+const endOfBuffer = (endsAt, buffer) => new Date(stockholmToIso(new Date(bufferUntil(endsAt, buffer).getTime() + DAY).toISOString().slice(0, 10), '00:00'));
 
 /** Short, neutral explanations of the words a customer sees. */
 export const TERMS = {
@@ -52,7 +55,7 @@ export function customerState({ events = [], requests = [], inspecting = false, 
     const last = Math.max(...ended);
     if (!releasedAt || ts(releasedAt) < last) {
       const buf = bufferDays ?? defaultBuffer;
-      if (t < endOfBuffer(last, buf).getTime()) return { state: 'reserverad', why: 'kontroll', until: addWorkingDays(new Date(last), buf).toISOString().slice(0, 10), open: false, nextStart };
+      if (t < endOfBuffer(last, buf).getTime()) return { state: 'reserverad', why: 'kontroll', until: bufferUntil(last, buf).toISOString().slice(0, 10), open: false, nextStart };
     }
   }
   return { state: 'ledig', why: null, until: null, open: false, nextStart };
@@ -96,5 +99,11 @@ export const NEXT_STAGES = {
 };
 // a booking in these steps gives the customer the manual (and, later, the position of the machine)
 export const ACCESS_STAGES = ['godkand', 'kontroll_klar', 'skickad', 'uthyrd'];
+// approved and not yet finished: the booking belongs to a request, and is only changed through it
+export const HELD_STAGES = ['godkand', 'kontroll_klar', 'skickad', 'uthyrd', 'aterlamnad', 'pa_kontroll'];
+// out on a job: the account cannot be removed by its owner
+export const OUT_STAGES = ['kontroll_klar', 'skickad', 'uthyrd', 'aterlamnad', 'pa_kontroll'];
+// names only an administrator may carry
+export const RESERVED_NAMES = ['admin', 'administratör', 'administrator', 'system'];
 export const RENT_TYPES = { dag: 'Dag', vecka: 'Vecka', tillsvidare: 'Tillsvidare' };
 export const PHONE_RE = /^\+?[0-9][0-9 ()-]{6,18}$/;

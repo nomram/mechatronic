@@ -280,3 +280,16 @@ test('findings: unsigned, signed and who may change them', () => {
   assert.equal(maySign(items[0], { id: 'u2', role: 'admin' }), true);
   assert.equal(maySign(items[2], { id: 'u2', role: 'mechanic' }), true);
 });
+
+test('booking dates: an end before the start is refused, and so are unreasonable years and lengths', async () => {
+  const { checkBookingDates, shortDay, lastShortDay } = await import('../calendar-range.js');
+  assert.throws(() => buildEventRange({ startDate: '2026-12-10', endDate: '2026-12-09', allDay: true }), /efter starten/);
+  assert.doesNotThrow(() => checkBookingDates('2026-12-10', '2027-03-01', '2026-12-27'));
+  assert.throws(() => checkBookingDates('1900-01-01', '2026-12-10', '2026-12-27'), /mellan 2020 och 2031/);
+  assert.throws(() => checkBookingDates('2026-12-10', '2099-01-01', '2026-12-27'), /mellan 2020 och 2031/);
+  assert.throws(() => checkBookingDates('2026-12-10', '2029-12-10', '2026-12-27'), /högst 800 dagar/);
+  // a whole day that ends at Swedish midnight is shown as the day it was, and another year is written out
+  assert.match(lastShortDay('2026-12-31T23:00:00.000Z', '2026-12-27'), /31 dec/);
+  assert.doesNotMatch(shortDay('2026-12-10', '2026-12-27'), /2026/);
+  assert.match(shortDay('2027-01-10', '2026-12-27'), /2027/);
+});

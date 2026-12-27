@@ -12,17 +12,14 @@ import { countryOfIp } from './ipcountry.js';
 
 export const DEFAULT_ALLOWED = ['SE', 'NO', 'DK', 'FI'];
 
-const COUNTRY_HEADERS = ['cf-ipcountry', 'x-vercel-ip-country', 'x-country-code', 'x-appengine-country', 'cloudfront-viewer-country'];
-
 export function countryFrom(headers) {
-  const get = (n) => (typeof headers.get === 'function' ? headers.get(n) : headers[n]);
-  for (const name of COUNTRY_HEADERS) {
-    const v = String(get(name) || '').trim().toUpperCase();
-    if (/^[A-Z]{2}$/.test(v) && v !== 'XX' && v !== 'T1') return v;   // XX = unknown, T1 = Tor (Cloudflare codes)
-  }
-  // Supabase's edge sends no country header: compare the address with the public registry ranges instead (in memory, nothing stored)
+  // The address decides (Supabase's edge sends no country header): it is compared with the public registry ranges, in memory, nothing stored.
+  // A country HEADER is something a caller can simply type, so it is only looked at when there is no address at all.
   const ip = clientIp(headers);
-  return ip === 'unknown' ? '' : countryOfIp(ip);
+  if (ip !== 'unknown') return countryOfIp(ip);
+  const get = (n) => (typeof headers.get === 'function' ? headers.get(n) : headers[n]);
+  const v = String(get('cf-ipcountry') || '').trim().toUpperCase();
+  return /^[A-Z]{2}$/.test(v) && v !== 'XX' && v !== 'T1' ? v : '';     // XX = unknown, T1 = Tor (Cloudflare codes)
 }
 
 export function clientIp(headers) {

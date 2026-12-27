@@ -75,7 +75,7 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
       ${draft[u.id] && !hostNow(u.id) ? html`<div class="mk-line mk-warn">Tas bort, inte skickat</div>` : ''}
       <div class="mk-art ${tiles.length ? 'has' : ''}">${picture(u, 120)}${tiles.length ? html`<div class="mk-tiles">${tiles}</div>` : ''}</div>
       <p class="mk-text">${intro}</p>
-      ${facts.length ? html`<div class="mk-facts">${facts.map((x) => html`<div><small>${x.label}</small><b>${x.value}</b></div>`)}</div>` : ''}`;
+      ${facts.length ? html`<div class="mk-facts">${facts.map((x) => html`<div><small>${x.label}</small><b title="${x.value}">${x.value}</b></div>`)}</div>` : ''}`;
   };
   const choices = (m, f) => {
     const u = by(f); const href = `#/m/${encodeURIComponent(u.number)}`;
@@ -313,6 +313,16 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
     g.innerHTML = asHtml(html`${picture(u, 40)}<b>${u.number}</b>`);
     g.style.left = `${drag.x}px`; g.style.top = `${drag.y}px`; document.body.appendChild(g); drag.ghost = g; unlight();
     for (const st of box.querySelectorAll('.mk-machines .mk-stack')) { const h = by(st.dataset.stack); st.classList.add(fits(u, h) ? 'can' : 'cannot'); }
+    drag.scroll = setInterval(edgeScroll, 30);        // held still near an edge the page keeps scrolling, not only while the pointer moves
+  };
+  const mark = () => {
+    box.querySelectorAll('.over').forEach((x) => x.classList.remove('over'));
+    const t = under({ clientX: drag.x, clientY: drag.y }); if (t) t.classList.add('over');
+  };
+  const edgeScroll = () => {
+    if (!drag || !drag.ghost || !drag.moved) return;
+    const step = drag.y < 90 ? -14 : drag.y > innerHeight - 110 ? 14 : 0;
+    if (step) { scrollBy(0, step); mark(); }
   };
   const under = (e) => { const el = document.elementFromPoint(e.clientX, e.clientY); return el && (el.closest('.mk-machines .mk-stack') || el.closest('[data-drop="tray"]')); };
   const move = (e) => {
@@ -322,14 +332,12 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
     if (!drag.ghost) { if (far && !drag.touch) lift(); else if (far) end(); return; }        // a finger that moves before the hold is scrolling
     drag.moved = drag.moved || far;
     drag.ghost.style.left = `${drag.x}px`; drag.ghost.style.top = `${drag.y}px`;
-    box.querySelectorAll('.over').forEach((x) => x.classList.remove('over'));
-    const t = under(e); if (t) t.classList.add('over');
-    if (e.clientY < 90) scrollBy(0, -14); else if (e.clientY > innerHeight - 110) scrollBy(0, 14);
+    mark();
   };
   const hold = (e) => { if (drag && drag.ghost) e.preventDefault(); };                       // a lifted card must not scroll the page
   function end() {
     if (!drag) return;
-    clearTimeout(drag.timer); if (drag.ghost) drag.ghost.remove(); drag = null;
+    clearTimeout(drag.timer); clearInterval(drag.scroll); if (drag.ghost) drag.ghost.remove(); drag = null;
     box.querySelectorAll('.over, .can, .cannot').forEach((x) => x.classList.remove('over', 'can', 'cannot'));
     removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', end); removeEventListener('touchmove', hold);
   }

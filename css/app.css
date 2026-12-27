@@ -1718,6 +1718,8 @@ form > .form-h:first-child { margin-top: 0; }
 .mk-x:hover { background: #9a524d; }
 .mk-tile.near .mk-x, .mk-tile:focus-within .mk-x { opacity: 1; pointer-events: auto; }
 @media (hover: hover) { .mk-tile:hover .mk-x { opacity: 1; pointer-events: auto; } }
+:root[data-cards="mini"] .mk-x { width: 20px; height: 20px; top: -8px; right: -8px; }                  /* the small marks: the cross stays clear of their middle */
+@media (pointer: coarse) { .mk-x { width: 28px; height: 28px; top: -8px; right: -8px; } :root[data-cards="mini"] .mk-x { width: 24px; height: 24px; top: -11px; right: -11px; } }   /* a finger needs more to hit */
 /* the choices under a card come when it is pointed at (or reached with Tab). One row, so it fits in the space between the rows and never covers the next card */
 .mk-menu { position: absolute; top: 100%; left: -9px; right: -9px; z-index: 9; display: flex; justify-content: center; padding-top: 5px; visibility: hidden; opacity: 0; transform: translateY(-3px); transition: opacity .15s, transform .15s, visibility .15s; }
 .mk-stack:has(:focus-visible) .mk-menu { visibility: visible; opacity: 1; transform: none; }

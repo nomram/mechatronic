@@ -36,7 +36,7 @@ test('the Edge Functions: outward mail and free-form SMS are administrator only,
   const fm = read('supabase/functions/fleet-mail/index.ts');
   assert.match(fm, /if \(action === 'broadcast'\) \{\s*\n\s*if \(me\.role !== 'admin'\)/);
   assert.match(fm, /if \(action === 'sms'\) \{\s*\n\s*if \(me\.role !== 'admin'\)/);
-  assert.match(fm, /if \(\(placed \?\? 0\) >= 12\)/);
+  assert.match(fm, /takePlace\(service, okey, 12, within\(3600_000\)\)/);
   const lg = read('supabase/functions/login-gate/index.ts');
   assert.doesNotMatch(lg, /\|\| 'change-me'/); assert.doesNotMatch(lg, /CHALLENGE_SECRET'\) \|\| salt/);
   const mail = read('supabase/functions/_shared/mail.js');

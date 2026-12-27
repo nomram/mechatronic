@@ -1,6 +1,6 @@
 // Maskiner: the fleet at a glance - filter by state, search, add a machine (admin).
 import { html, delegate, $, formField, fmtDateTime, modelPic } from '../util.js';
-import { icon, openDialog, toast } from '../ui.js';
+import { icon, openDialog, confirmDialog, toast } from '../ui.js';
 import { stateLabel, daysRemainingLabel } from '../../modules/availability.js';
 import { nextMachineNumber } from '../../modules/machine-number.js';
 import { dueTasks } from '../../modules/service-due.js';
@@ -11,6 +11,7 @@ import { matches } from '../../modules/fleet-search.js';
 import { todayStockholm } from '../../modules/calendar-range.js';
 import { isoWeek } from '../../modules/holidays-se.js';
 import { equipmentOn, hostOf } from '../../modules/equipment.js';
+import { sameSerial } from '../../modules/machine-edit.js';
 import { mountCards } from '../card-view.js';
 import { activeChoice, setChoice, CARD_SIZES } from '../../modules/looks-core.js';
 
@@ -180,6 +181,8 @@ export async function render(ctx) {
             },
             onSubmit: async (form, c) => {
               const f = formField(form);
+              const twins = sameSerial(machines, f.serial);
+              if (twins.length && !(await confirmDialog({ title: 'Serienumret finns redan', text: `${twins.map((x) => x.number).join(', ')} har samma serienummer. Skapa ändå?`, ok: 'Skapa ändå', cancel: 'Avbryt' }))) return;
               const m = await api.machines.create({ model_code: f.model_code, name: f.name, serial: f.serial, order_number: f.order_number, workshop_id: f.workshop_id, notes: f.notes, accessories: f.dl ? ['Datalogger DPV-H'] : [] });
               toast(`${m.number} skapad`); c.close(); ctx.go(`#/m/${encodeURIComponent(m.number)}`);
             },

@@ -254,3 +254,9 @@ test('the prompts describe the new things: asking to look again, the new actions
   assert.match(_ACT, /Antaganden:/);
   assert.match(_SYS, /TIDIGARE SAMTAL/);
 });
+
+test('a country header typed by the caller does not beat the address', () => {
+  assert.equal(countryFrom(new Headers({ 'x-forwarded-for': '203.0.113.9', 'cf-ipcountry': 'SE' })), 'ZZ');
+  assert.equal(countryFrom(new Headers({ 'x-forwarded-for': '203.0.113.9', 'x-vercel-ip-country': 'SE', 'x-country-code': 'SE' })), 'ZZ');
+  assert.equal(countryFrom(new Headers({ 'x-country-code': 'SE' })), '');
+});

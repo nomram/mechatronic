@@ -68,7 +68,7 @@ Deno.serve(async (req) => {
   if (!isCountryAllowed(countryFrom(req.headers), allowed, { onUnknown: 'deny' })) return json(403, { error: 'Åtkomst nekad från den här platsen.' }, cors);
 
   let body: { check?: unknown; stage?: unknown; from?: unknown } = {};
-  try { body = await req.json(); } catch { /* an empty body is fine */ }
+  try { body = (await req.json()) || {}; } catch { /* an empty body is fine */ }
   const ITEM_COLS = 'btk,manufacturer,itemnumber,itemname_en,itemname_sv,itemnumber2,itemnumber3,numberofitems,inventorylocation,location_code,comments,link,image_full_url,image_thumb_url';
   const BATCH = 300;                                   // small steps: each request is quick, and the page can show how far it got
   const add = (t: Record<string, number>, r: Record<string, number> | null) => { if (r) for (const k of Object.keys(t)) t[k] += Number(r[k] ?? 0); };

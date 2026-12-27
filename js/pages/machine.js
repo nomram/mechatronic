@@ -3,7 +3,7 @@
 import { html, raw, delegate, $, formField, labelUrl, modelPic, fmtDate, fmtDateTime } from '../util.js';
 import { icon, openDialog, confirmDialog, toast } from '../ui.js';
 import { stateLabel, daysRemainingLabel } from '../../modules/availability.js';
-import { formatRange, isoToStockholm, stockholmToIso } from '../../modules/calendar-range.js';
+import { formatRange, isoToStockholm, stockholmToIso, todayStockholm } from '../../modules/calendar-range.js';
 import { rentalDays } from '../../modules/range-pick.js';
 import { dueTasks, sortDue, latestHours, oddHours, STATUS_LABEL } from '../../modules/service-due.js';
 import { describeInterval } from '../../modules/seed-service.js';
@@ -15,6 +15,7 @@ import { openEventDialog } from './event-dialog.js';
 import { optionsOf } from '../../modules/booking-extras.js';
 import { equipmentOn, hostOf, takesEquipment, gearManuals, connectNotes, locked, lockText } from '../../modules/equipment.js';
 import { openConnectDialog, disconnect } from '../equipment-ui.js';
+import { changedFields, clashing, sameSerial } from '../../modules/machine-edit.js';
 import { galleryPanel } from '../machine-gallery.js';
 import { modelStrip } from '../model-strip.js';
 import { specCard } from '../spec-card.js';
@@ -193,11 +194,27 @@ async function overview(ctx, m, fleet = []) {
           }
         },
       });
+      // only what was changed here is sent: a colleague may have written something else in the meantime
+      const FIELDS = { name: 'Namn', serial: 'Serienummer', order_number: 'Ordernummer', notes: 'Anteckningar', ...(ctx.isAdmin ? { assigned_to: 'Ansvarig mekaniker' } : {}) };
+      const opened = Object.fromEntries(Object.keys(FIELDS).map((k) => [k, m[k] ?? '']));
       $('#mf', root).addEventListener('submit', async (e) => {
         e.preventDefault();
-        const v = formField(e.target);
-        try { await api.machines.update(m.id, { name: v.name, serial: v.serial, order_number: v.order_number, notes: v.notes, ...(ctx.isAdmin ? { assigned_to: v.assigned_to || null } : {}) }); toast('Sparat'); }
-        catch (err) { toast(err.message, { error: true }); }
+        const form = e.target;
+        const v = formField(form);
+        const after = Object.fromEntries(Object.keys(FIELDS).map((k) => [k, v[k] ?? '']));
+        const changed = changedFields(opened, after);
+        if (!changed.length) return toast('Inget är ändrat.');
+        try {
+          api.cache?.clear();
+          const now = await api.machines.get(m.number);
+          const clash = now ? clashing(opened, now, after) : [];
+          if (clash.length && !(await confirmDialog({ title: 'Någon annan har ändrat under tiden', text: `${clash.map((k) => FIELDS[k]).join(', ')} har ändrats av någon annan sedan du öppnade sidan. Vill du skriva över det?`, ok: 'Skriv över', cancel: 'Avbryt', danger: true }))) { form.dataset.dirty = '1'; return; }
+          const twins = changed.includes('serial') ? sameSerial(await api.machines.list(), after.serial, m.id) : [];
+          if (twins.length && !(await confirmDialog({ title: 'Serienumret finns redan', text: `${twins.map((x) => x.number).join(', ')} har samma serienummer. Spara ändå?`, ok: 'Spara ändå', cancel: 'Avbryt' }))) { form.dataset.dirty = '1'; return; }
+          await api.machines.update(m.id, Object.fromEntries(changed.map((k) => [k, k === 'assigned_to' ? after[k] || null : after[k]])));
+          for (const k of changed) opened[k] = after[k];
+          toast('Sparat');
+        } catch (err) { form.dataset.dirty = '1'; toast(err.message, { error: true }); }
       });
       delegate(root, {
         incoming: async () => {
@@ -297,7 +314,7 @@ async function serviceRecordDialog(ctx, m, task, { records = [], correct = null 
       ${correct ? html`<p class="muted" style="margin:0">Den gamla posten finns kvar, markerad som rättad.</p>` : ''}
       <form id="rf" class="stack" style="gap:14px">
         <label class="field"><span>Vad gjordes?</span><input type="text" name="task" maxlength="400" value="${correct ? correct.task : task ? task.task : ''}" required ${task ? 'readonly' : ''}></label>
-        <div class="row wrap"><label class="field grow"><span>Datum och tid</span><input type="datetime-local" name="when" value="${stamp.date + 'T' + stamp.time}"></label>
+        <div class="row wrap"><label class="field grow"><span>Datum och tid</span><input type="datetime-local" name="when" value="${stamp.date + 'T' + stamp.time}" min="2000-01-01T00:00" max="${todayStockholm()}T23:59"></label>
           <label class="field grow"><span>Driftstimmar (valfritt)</span><input type="number" name="hours" min="0" max="1000000" inputmode="numeric" value="${correct && correct.operating_hours != null ? correct.operating_hours : ''}"></label></div>
         <label class="field"><span>Anteckning</span><textarea name="note" maxlength="2000">${correct ? correct.note : ''}</textarea></label>
         <div class="actions"><button type="button" class="btn text" data-act="close">Avbryt</button><button class="btn primary" type="submit">Spara</button></div>
@@ -305,6 +322,8 @@ async function serviceRecordDialog(ctx, m, task, { records = [], correct = null 
     onSubmit: async (form, c) => {
       const v = formField(form);
       const hours = v.hours === '' ? null : Number(v.hours);
+      // something done cannot have been done later than now: a mistyped year would put off the next service by decades
+      if (v.when && Date.parse(stockholmToIso(v.when.slice(0, 10), v.when.slice(11, 16))) > Date.now() + 5 * 60000) return toast('Datumet ligger framåt i tiden. Ange när det gjordes.', { error: true });
       const prev = oddHours(hours, correct ? records.filter((r) => r.id !== correct.id) : records);
       if (prev !== null && !await confirmDialog({ title: 'Stämmer timmarna?', text: `Du skrev ${hours} h. Senast registrerat är ${prev} h.`, ok: 'Ja, spara', cancel: 'Ändra' })) return;
       await ctx.api.service.addRecord({ machine_id: m.id, task_id: correct ? correct.task_id : task ? task.id : null, corrects_id: correct ? correct.id : null,

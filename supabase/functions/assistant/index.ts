@@ -19,7 +19,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.117.3';
 import { corsHeaders, json } from '../_shared/cors.js';
 import { projectKeys } from '../_shared/keys.js';
-import { takePlace, giveBack } from '../_shared/daily-limit.js';
+import { takePlace, giveBack, within } from '../_shared/daily-limit.js';
 import { countryFrom, isCountryAllowed, normalizeCountries, DEFAULT_ALLOWED, hashIp } from '../_shared/geo.js';
 import { buildAgentBody, buildLookBody, cleanRounds, planFrom, VISION_MODEL } from '../_shared/assistant-agent.js';
 import { CUSTOMER_PROMPT, FREE_PLAN, buildGroqBody, replyFrom, tokensFrom, planChain, classifyFailure, finalFailure, quotaSummary, quotaDay, GROQ_URL, MODEL_CATALOG } from '../_shared/assistant-core.js';
@@ -124,7 +124,8 @@ Deno.serve(async (req) => {
   try { first = build(String(body.model ?? '')); }
   catch { return json(400, { error: look ? 'Bilden kunde inte användas. Prova en annan bild.' : 'tom eller ogiltig fråga' }, cors); }
 
-  await service.from('login_attempts').insert({ key_hash: key, ok: false });
+  // taken before the question is asked: questions sent at the same moment count each other
+  if (!(await takePlace(service, key, step ? HOURLY_STEPS : HOURLY_LIMIT, within(3600_000))).ok) return json(429, { error: 'Du har ställt många frågor den senaste timmen. Vänta en stund.', code: 'ratelimit' }, cors);
   // a customer's place for today is taken now, not after the answer: two questions at once must not both be "the last one"
   let placeId: number | null = null;
   if (isCustomer) {

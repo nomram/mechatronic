@@ -188,6 +188,8 @@ begin
   if not public.is_staff() then raise exception 'not allowed' using errcode = '42501'; end if;
   if p_action is null or p_action !~ '^[a-z][a-z_.]{0,39}$' then raise exception 'bad action'; end if;
   if pg_column_size(coalesce(p_details, '{}'::jsonb)) > 4000 then raise exception 'details too large'; end if;
+  -- the log is never emptied: more than this in an hour from one person is dropped, without an error the app would have to handle
+  if (select count(*) from public.audit_log where entity = 'client' and actor = auth.uid() and ts > now() - interval '1 hour') >= 120 then return; end if;
   perform public.audit_append('client.' || p_action, 'client', null, p_details);
 end $$;
 
@@ -379,6 +381,7 @@ create or replace function public.archive_machine(p_id uuid, p_archive boolean d
 returns void language plpgsql security definer set search_path = public, pg_temp as $$
 begin
   if not public.is_admin() then raise exception 'admin only' using errcode = '42501'; end if;
+  if p_archive and public.machine_has_open_request(p_id) then raise exception 'Maskinen har en pågående bokning från en kund. Avsluta eller avbryt den under Förfrågningar först.' using errcode = 'P0001'; end if;
   update public.machines set archived_at = case when p_archive then coalesce(archived_at, now()) else null end where id = p_id;
 end $$;
 
@@ -1129,6 +1132,8 @@ declare b text := trim(coalesce(p_body, '')); new_id bigint; pic boolean := p_ph
 begin
   if not public.is_staff() then raise exception 'staff only' using errcode = '42501'; end if;
   if char_length(b) > 2000 or (char_length(b) < 1 and not pic) then raise exception 'a message is 1 to 2000 characters'; end if;
+  if not pic and regexp_replace(b, '[[:space:]\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFEFF\uFFA0]+', '', 'g') = '' then raise exception 'Meddelandet är tomt.' using errcode = '22023'; end if;
+  if (select count(*) from public.messages where sender_id = auth.uid() and created_at > now() - interval '1 minute') >= 30 then raise exception 'Du skickar många meddelanden just nu. Vänta en stund.' using errcode = 'P0001'; end if;
   if pic and (p_thumb is null or p_photo !~ '^data:image/jpeg;base64,[A-Za-z0-9+/=]+$' or p_thumb !~ '^data:image/jpeg;base64,[A-Za-z0-9+/=]+$'
               or char_length(p_photo) > 400000 or char_length(p_thumb) > 40000) then raise exception 'the picture is not a small JPEG'; end if;
   if p_chat is not null then
@@ -1787,6 +1792,7 @@ begin
   if not public.help_available() then raise exception 'nobody is available' using errcode = 'P0001'; end if;
   -- a flood brake: a few open requests per machine, and a cap per hour overall
   if (select count(*) from public.help_requests r where r.machine_id = m and r.status in ('waiting', 'ringing') and r.created_at > now() - public.help_ttl()) >= 3
+     or (select count(*) from public.help_requests r where r.machine_id = m and r.created_at > now() - interval '1 hour') >= 12
      or (select count(*) from public.help_requests r where r.created_at > now() - interval '1 hour') >= 60
   then raise exception 'too many requests' using errcode = 'P0001'; end if;
   insert into public.help_requests (machine_id) values (m) returning id into new_id;
@@ -1915,6 +1921,7 @@ grant execute on function public.event_history(uuid), public.can_see_item_locati
 -- Performance for a handful of people using the app at the same time. Safe to run more than once.
 -- The history of one booking (and any other "what happened to this row") looked through the whole audit log; now it is an index lookup.
 create index if not exists audit_log_entity_idx on public.audit_log (entity, entity_id, id desc);
+create index if not exists audit_log_client_idx on public.audit_log (actor, ts) where entity = 'client';
 -- the calendar and machine pages ask for "not cancelled, ends later than now": a partial index keeps that small as old bookings pile up
 create index if not exists calendar_events_live_idx on public.calendar_events (ends_at) where cancelled_at is null;
 -- messages: the unread counter and the thread list
@@ -2101,6 +2108,18 @@ begin
 end $$;
 revoke all on function public.add_working_days(date, integer) from public, anon, authenticated;          -- only the functions below use it (they run as their owner)
 
+-- a booking day is a day in Sweden: where it starts, which day an end belongs to (an end at midnight belongs to the day before), and today
+create or replace function public.day_start(p_day date) returns timestamptz language sql stable set search_path = public, pg_temp as $$
+  select p_day::timestamp at time zone 'Europe/Stockholm'
+$$;
+create or replace function public.end_day(p_end timestamptz) returns date language sql stable set search_path = public, pg_temp as $$
+  select ((p_end - interval '1 second') at time zone 'Europe/Stockholm')::date
+$$;
+create or replace function public.local_today() returns date language sql stable set search_path = public, pg_temp as $$
+  select (now() at time zone 'Europe/Stockholm')::date
+$$;
+revoke all on function public.day_start(date), public.end_day(timestamptz), public.local_today() from public, anon, authenticated;
+
 -- ---- tables (no grants to anyone: only the functions below read and write them) ------------------------------------------
 create table if not exists public.booking_requests (
   id uuid primary key default gen_random_uuid(),
@@ -2178,6 +2197,7 @@ create table if not exists public.customer_outbox (
   check (to_user is not null or to_admins)
 );
 create index if not exists customer_outbox_pending_idx on public.customer_outbox (id) where sent_at is null;
+alter table public.customer_outbox add column if not exists next_try timestamptz not null default now();   -- a failed mail waits longer each time
 
 create table if not exists public.customer_state_memo (
   machine_id uuid primary key references public.machines (id) on delete cascade,
@@ -2226,8 +2246,8 @@ begin
   select max(ends_at) into last_end from public.calendar_events where machine_id = p_machine and cancelled_at is null and kind = 'rental' and ends_at <= t;
   if last_end is not null and (m.released_at is null or m.released_at < last_end) then
     buf := coalesce(m.buffer_days, (select nullif(value #>> '{}', '')::integer from public.settings where key = 'inspection_buffer_days'), 3);
-    if t < (public.add_working_days(last_end::date, buf) + 1)::timestamptz then
-      return jsonb_build_object('state', 'reserverad', 'why', 'kontroll', 'until', public.add_working_days(last_end::date, buf), 'open', false, 'next_start', nxt);
+    if t < public.day_start(public.add_working_days(public.end_day(last_end), buf) + 1) then
+      return jsonb_build_object('state', 'reserverad', 'why', 'kontroll', 'until', public.add_working_days(public.end_day(last_end), buf), 'open', false, 'next_start', nxt);
     end if;
   end if;
   return jsonb_build_object('state', 'ledig', 'why', null, 'until', null, 'open', false, 'next_start', nxt);
@@ -2313,11 +2333,11 @@ begin
      where e.cancelled_at is null and m.archived_at is null and m.host_id is null and e.starts_at < p_to and e.ends_at > p_from
     union all
     select jsonb_build_object('machine_id', m.id, 'number', m.number, 'model_name', mo.name, 'kind', 'reserverad', 'why', 'kontroll',
-             'starts_at', e.ends_at, 'ends_at', (public.add_working_days(e.ends_at::date, coalesce(m.buffer_days, buf_default)) + 1)::timestamptz, 'open', false)
+             'starts_at', e.ends_at, 'ends_at', public.day_start(public.add_working_days(public.end_day(e.ends_at), coalesce(m.buffer_days, buf_default)) + 1), 'open', false)
       from public.calendar_events e join public.machines m on m.id = e.machine_id join public.machine_models mo on mo.code = m.model_code
      where e.kind = 'rental' and e.cancelled_at is null and not e.open_ended and m.archived_at is null and m.host_id is null
        and (m.released_at is null or m.released_at < e.ends_at)
-       and e.ends_at < p_to and (public.add_working_days(e.ends_at::date, coalesce(m.buffer_days, buf_default)) + 1)::timestamptz > p_from
+       and e.ends_at < p_to and public.day_start(public.add_working_days(public.end_day(e.ends_at), coalesce(m.buffer_days, buf_default)) + 1) > p_from
   ) s), '[]'::jsonb);
 end $$;
 
@@ -2326,22 +2346,27 @@ create or replace function public.create_booking_request(
   p_machine uuid, p_kind text, p_rent_type text, p_start date, p_end date, p_location text, p_details text,
   p_name text, p_company text, p_phone text, p_email text, p_preferred text, p_consent boolean)
 returns uuid language plpgsql security definer set search_path = public, pg_temp as $$
-declare uid uuid := auth.uid(); rid uuid; m record; ph text := trim(coalesce(p_phone, '')); em text := lower(trim(coalesce(p_email, ''))); nm text := left(trim(coalesce(p_name, '')), 80);
+declare uid uuid := auth.uid(); rid uuid; m record; ph text := trim(coalesce(p_phone, '')); em text := lower(trim(coalesce(p_email, ''))); nm text := left(public.one_line(p_name), 80);
         who text; txt text;
 begin
+  -- cut to length before anything is built from them: the mail to the admins has its own limits
+  p_company := left(public.one_line(p_company), 80); p_location := left(public.one_line(p_location), 200); p_details := left(trim(coalesce(p_details, '')), 2000); em := left(em, 254);
   if not public.is_customer() then raise exception 'inte behörig' using errcode = '42501'; end if;
   if not coalesce(p_consent, false) then raise exception 'Du måste godkänna att vi sparar uppgifterna för att kunna behandla förfrågan.' using errcode = '22023'; end if;
   if p_kind not in ('quote', 'book') or p_rent_type not in ('dag', 'vecka', 'tillsvidare') then raise exception 'ogiltig förfrågan' using errcode = '22023'; end if;
-  if p_start is null or p_start < current_date - 1 or p_start > current_date + 730 then raise exception 'Startdatumet måste vara från och med i dag.' using errcode = '22023'; end if;
-  if p_rent_type <> 'tillsvidare' and (p_end is null or p_end < p_start or p_end > p_start + 800) then raise exception 'Slutdatumet måste vara efter startdatumet.' using errcode = '22023'; end if;
+  if p_start is null or p_start < public.local_today() then raise exception 'Startdatumet måste vara från och med i dag.' using errcode = '22023'; end if;
+  if p_start > public.local_today() + 730 then raise exception 'Startdatumet kan vara högst två år framåt.' using errcode = '22023'; end if;
+  if p_rent_type <> 'tillsvidare' and (p_end is null or p_end < p_start) then raise exception 'Slutdatumet måste vara efter startdatumet.' using errcode = '22023'; end if;
+  if p_rent_type <> 'tillsvidare' and p_end > p_start + 730 then raise exception 'En bokning kan vara högst två år.' using errcode = '22023'; end if;
   if ph <> '' and ph !~ '^\+?[0-9][0-9 ()-]{6,18}$' then raise exception 'Mobilnumret ser inte rätt ut (ange gärna landskod, t.ex. +46).' using errcode = '22023'; end if;
   if em <> '' and em !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then raise exception 'E-postadressen ser inte rätt ut.' using errcode = '22023'; end if;
   if em = '' then select lower(email) into em from public.profiles where id = uid; end if;
   if ph = '' and coalesce(p_preferred, 'email') = 'phone' then raise exception 'Ange ett nummer om vi ska ringa dig.' using errcode = '22023'; end if;
   if (select count(*) from public.booking_requests where user_id = uid and created_at > now() - interval '1 hour') >= 8 then raise exception 'Du har skickat många förfrågningar nyligen. Vänta en stund.' using errcode = 'P0001'; end if;
-  select ma.id, ma.number, ma.model_code, mo.name as model_name, mo.category into m from public.machines ma join public.machine_models mo on mo.code = ma.model_code where ma.id = p_machine and ma.archived_at is null;
+  select ma.id, ma.number, ma.model_code, ma.host_id, mo.name as model_name, mo.category into m from public.machines ma join public.machine_models mo on mo.code = ma.model_code where ma.id = p_machine and ma.archived_at is null;
   if not found then raise exception 'Maskinen finns inte.' using errcode = 'P0002'; end if;
   if public.built_on(m.model_code) is not null then raise exception '% hyrs ut ihop med % - fråga efter %.', m.model_name, public.built_on_name(m.model_code), public.built_on_name(m.model_code) using errcode = '22023'; end if;
+  if m.host_id is not null then raise exception 'Utrustningen sitter på en maskin - fråga efter maskinen.' using errcode = '22023'; end if;
   insert into public.booking_requests (user_id, machine_id, model_code, kind, rent_type, start_date, end_date, location, details, contact_name, contact_phone, contact_email, company, preferred, consent_at)
   values (uid, m.id, m.model_code, p_kind, p_rent_type, p_start, case when p_rent_type = 'tillsvidare' then null else p_end end, left(trim(coalesce(p_location, '')), 200), left(trim(coalesce(p_details, '')), 2000),
           nm, ph, left(em, 254), left(trim(coalesce(p_company, '')), 80), case when p_preferred = 'phone' then 'phone' else 'email' end, now())
@@ -2356,7 +2381,7 @@ begin
          coalesce(nullif(trim(p_location), ''), '-'), coalesce(nullif(em, ''), '-'), case when ph <> '' then ', ' || ph else '' end,
          case when p_preferred = 'phone' then 'telefon' else 'e-post' end, coalesce(nullif(trim(p_details), ''), '(inget meddelande)'));
   insert into public.customer_outbox (to_admins, subject, body, sms)
-  values (true, case when p_kind = 'book' then 'Ny bokningsförfrågan: ' else 'Ny offertförfrågan: ' end || m.number || ' (' || who || ')', txt,
+  values (true, left(case when p_kind = 'book' then 'Ny bokningsförfrågan: ' else 'Ny offertförfrågan: ' end || m.number || ' (' || who || ')', 200), txt,
           left(case when p_kind = 'book' then 'Bokningsförfrågan ' else 'Offertförfrågan ' end || m.number || ' från ' || who || case when ph <> '' then ', ' || ph else '' end, 300));
   perform public.audit_append('request.created', 'booking_requests', rid::text, jsonb_build_object('machine', m.number, 'kind', p_kind, 'rent_type', p_rent_type));
   return rid;
@@ -2439,8 +2464,8 @@ declare ph text := trim(coalesce(p_phone, ''));
 begin
   if not public.is_customer() then raise exception 'inte behörig' using errcode = '42501'; end if;
   if ph <> '' and ph !~ '^\+?[0-9][0-9 ()-]{6,18}$' then raise exception 'Mobilnumret ser inte rätt ut (ange gärna landskod, t.ex. +46).' using errcode = '22023'; end if;
-  update public.profiles set display_name = left(trim(coalesce(p_name, '')), 60) where id = auth.uid();
-  insert into public.customer_info (user_id, phone, company, email_optin, sms_optin) values (auth.uid(), ph, left(trim(coalesce(p_company, '')), 80), coalesce(p_email_optin, true), coalesce(p_sms_optin, false) and ph <> '')
+  update public.profiles set display_name = left(public.one_line(p_name), 60) where id = auth.uid();
+  insert into public.customer_info (user_id, phone, company, email_optin, sms_optin) values (auth.uid(), ph, left(public.one_line(p_company), 80), coalesce(p_email_optin, true), coalesce(p_sms_optin, false) and ph <> '')
   on conflict (user_id) do update set phone = excluded.phone, company = excluded.company, email_optin = excluded.email_optin, sms_optin = excluded.sms_optin, updated_at = now();
 end $$;
 
@@ -2450,11 +2475,21 @@ end $$;
 -- name, number, e-mail, company, place or message - unless an administrator has switched on customer_full_removal.
 create or replace function public.delete_my_account() returns void
 language plpgsql security definer set search_path = public, pg_temp as $$
-declare uid uuid := auth.uid(); wipe boolean := coalesce((select (value #>> '{}') = 'true' from public.settings where key = 'customer_full_removal'), false); iat bigint;
+declare uid uuid := auth.uid(); wipe boolean := coalesce((select (value #>> '{}') = 'true' from public.settings where key = 'customer_full_removal'), false); iat bigint; waiting int;
 begin
   if uid is null or not public.is_customer() then raise exception 'Bara ett kundkonto kan tas bort här.' using errcode = '42501'; end if;
   begin iat := (auth.jwt() ->> 'iat')::bigint; exception when others then iat := null; end;
   if iat is null or iat < extract(epoch from now())::bigint - 600 then raise exception 'Logga in igen för att ta bort kontot.' using errcode = 'P0001'; end if;
+  if exists (select 1 from public.booking_requests where user_id = uid and status in ('kontroll_klar', 'skickad', 'uthyrd', 'aterlamnad', 'pa_kontroll')) then
+    raise exception 'Du har en pågående hyra. Kontakta oss innan kontot tas bort.' using errcode = 'P0001';
+  end if;
+  -- what has not started yet is cancelled with the account, and the machine is free again
+  with gone as (update public.booking_requests set status = 'avbruten', updated_at = now() where user_id = uid and status in ('ny', 'godkand') returning event_id),
+       freed as (update public.calendar_events c set cancelled_at = now() from gone where (c.id = gone.event_id or c.group_id = gone.event_id) and c.cancelled_at is null returning c.id)
+  select count(*) into waiting from gone;
+  if waiting > 0 then
+    insert into public.customer_outbox (to_admins, subject, body, sms) values (true, 'Kundkonto borttaget', 'En kund har tagit bort sitt konto. Förfrågningar som inte hade börjat är avbrutna. Se Förfrågningar i appen.', 'Kundkonto borttaget, förfrågan avbruten');
+  end if;
   if wipe then
     delete from public.booking_requests where user_id = uid;
   else
@@ -2511,7 +2546,7 @@ begin
   if p_stage = 'godkand' then
     if not found then raise exception 'Välj vilken maskin bokningen gäller.' using errcode = '22023'; end if;
     if m.model_code <> r.model_code then raise exception 'Den valda maskinen är av en annan modell än den som efterfrågades.' using errcode = '22023'; end if;
-    is_open := r.rent_type = 'tillsvidare'; s := r.start_date::timestamptz; e := case when is_open then s + interval '799 days' else (r.end_date + 1)::timestamptz end;
+    is_open := r.rent_type = 'tillsvidare'; s := public.day_start(r.start_date); e := case when is_open then s + interval '799 days' else public.day_start(r.end_date + 1) end;
     if exists (select 1 from public.calendar_events c where c.machine_id = m.id and c.cancelled_at is null and c.kind in ('rental', 'service', 'reserved') and c.starts_at < e and c.ends_at > s) then
       raise exception 'Maskinen är redan upptagen under den tiden.' using errcode = 'P0001';
     end if;
@@ -2545,6 +2580,12 @@ begin
   elsif p_stage = 'skickad' then
     perform public.notice_for(r.user_id, 'sent', 'Din maskin är skickad', format('%s har lämnat verkstaden.', coalesce(m.number, 'Maskinen')), case when m.number is not null then '#/m/' || m.number else '' end, 'sent:' || p_id);
   elsif p_stage = 'uthyrd' then
+    -- handed out before the booked day: the period then starts now, which must not run over a booking that lies in between
+    if r.event_id is not null and exists (select 1 from public.calendar_events mine join public.calendar_events c on c.machine_id = mine.machine_id and c.id <> mine.id
+         where (mine.id = r.event_id or mine.group_id = r.event_id) and mine.cancelled_at is null and mine.starts_at > now()
+           and c.cancelled_at is null and c.kind in ('rental', 'service', 'reserved') and coalesce(c.group_id, c.id) <> r.event_id and c.starts_at < mine.starts_at and c.ends_at > now()) then
+      raise exception 'Maskinen har en annan bokning före den här. Ändra eller ta bort den först.' using errcode = 'P0001';
+    end if;
     if r.event_id is not null then update public.calendar_events set kind = 'rental', starts_at = least(starts_at, now() - interval '1 minute'), all_day = false where (id = r.event_id or group_id = r.event_id) and cancelled_at is null; end if;       -- the machine is out now, whatever day was booked
   elsif p_stage = 'aterlamnad' then
     if r.event_id is not null then update public.calendar_events set starts_at = least(starts_at, now() - interval '1 minute'), ends_at = now(), open_ended = false, all_day = false where (id = r.event_id or group_id = r.event_id) and cancelled_at is null; end if;
@@ -2593,7 +2634,11 @@ language plpgsql security definer set search_path = public, pg_temp as $$
 declare m record; st text; old text; n integer := 0; w record;
 begin
   delete from public.customer_notices where expires_at <= now();
-  delete from public.customer_outbox where (sent_at is not null and sent_at < now() - interval '30 days') or tries >= 5;
+  delete from public.customer_outbox where sent_at is not null and sent_at < now() - interval '30 days';
+  -- ten tries over about seventeen hours: then it is given up, and the log says so
+  with lost as (delete from public.customer_outbox where sent_at is null and tries >= 10 returning 1) select count(*) into n from lost;
+  if n > 0 then perform public.audit_append('mail.dropped', 'customer_outbox', null, jsonb_build_object('count', n)); end if;
+  n := 0;
   for m in select ma.id, ma.number, mo.name as model_name, ma.model_code from public.machines ma join public.machine_models mo on mo.code = ma.model_code where ma.archived_at is null and ma.host_id is null loop
     st := public.customer_state(m.id) ->> 'state';
     select state into old from public.customer_state_memo where machine_id = m.id;
@@ -2629,7 +2674,7 @@ begin
            else coalesce((select jsonb_build_array(p.email) from public.profiles p left join public.customer_info ci on ci.user_id = p.id where p.id = o.to_user and p.active and coalesce(ci.email_optin, true)), '[]'::jsonb) end as emails,
       case when o.to_admins then case when sms_admin then coalesce((select jsonb_agg(sp.phone) from public.staff_phones sp join public.profiles p on p.id = sp.user_id where p.active and p.role::text = 'admin' and sp.sms_optin), '[]'::jsonb) else '[]'::jsonb end
            else coalesce((select jsonb_build_array(ci.phone) from public.customer_info ci where ci.user_id = o.to_user and ci.sms_optin and ci.phone <> ''), '[]'::jsonb) end as phones
-    from public.customer_outbox o where o.sent_at is null and o.tries < 5 order by o.id limit least(greatest(coalesce(p_limit, 40), 1), 100)) x), '[]'::jsonb);
+    from public.customer_outbox o where o.sent_at is null and o.tries < 10 and o.next_try <= now() order by o.id limit least(greatest(coalesce(p_limit, 40), 1), 100)) x), '[]'::jsonb);
 end $$;
 revoke all on function public.outbox_pending(integer) from public, anon, authenticated;
 grant execute on function public.outbox_pending(integer) to service_role;
@@ -2637,7 +2682,8 @@ create or replace function public.outbox_done(p_ids bigint[], p_failed bigint[] 
 language plpgsql security definer set search_path = public, pg_temp as $$
 begin
   update public.customer_outbox set sent_at = now() where id = any (coalesce(p_ids, '{}')) and sent_at is null;
-  update public.customer_outbox set tries = tries + 1 where id = any (coalesce(p_failed, '{}')) and sent_at is null;
+  -- 1, 2, 4, 8 ... 512 minutes: a mail service that is down for a while loses nothing
+  update public.customer_outbox set tries = tries + 1, next_try = now() + make_interval(mins => (2 ^ least(tries, 9))::int) where id = any (coalesce(p_failed, '{}')) and sent_at is null;
 end $$;
 revoke all on function public.outbox_done(bigint[], bigint[]) from public, anon, authenticated;
 grant execute on function public.outbox_done(bigint[], bigint[]) to service_role;
@@ -2712,9 +2758,15 @@ create trigger machines_assign_guard_trg before update on public.machines for ea
 create or replace function public.profiles_name_guard() returns trigger
 language plpgsql security definer set search_path = public, pg_temp as $$
 begin
-  if new.id = auth.uid() and public.is_staff() and trim(new.display_name) <> '' and lower(trim(new.display_name)) <> lower(trim(old.display_name))
-     and exists (select 1 from public.profiles p where p.id <> new.id and p.role in ('mechanic', 'admin') and lower(trim(p.display_name)) = lower(trim(new.display_name))) then
-    raise exception 'Det namnet används redan av en kollega.' using errcode = '42501';
+  if new.id = auth.uid() and not old.active then raise exception 'Kontot är inaktiverat.' using errcode = '42501'; end if;
+  new.display_name := left(public.one_line(new.display_name), 60);
+  if new.id = auth.uid() and new.display_name <> '' and public.name_key(new.display_name) <> public.name_key(old.display_name) then
+    if not public.is_admin() and public.name_key(new.display_name) in ('admin', 'administratör', 'administrator', 'system') then
+      raise exception 'Det namnet går inte att använda.' using errcode = '42501';
+    end if;
+    if public.is_staff() and exists (select 1 from public.profiles p where p.id <> new.id and p.role in ('mechanic', 'admin') and public.name_key(p.display_name) = public.name_key(new.display_name)) then
+      raise exception 'Det namnet används redan av en kollega.' using errcode = '42501';
+    end if;
   end if;
   return new;
 end $$;
@@ -2723,6 +2775,110 @@ create trigger profiles_name_guard_trg before update of display_name on public.p
 revoke execute on function public.calendar_events_past_guard(), public.machines_assign_guard(), public.profiles_name_guard() from public, anon, authenticated;
 -- the contact details are handed out with a scanned label (public_machine) or to a customer's own booking, not to whoever holds the public key
 revoke execute on function public.public_contact() from public, anon;
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- LIMITS on what may be written (also in live-hardening.sql). The column grants say which columns; these say what may go in them.
+-- They are triggers, not constraints, so that an old row that breaks a rule does not stop anything else from being saved.
+-- ---------------------------------------------------------------------------------------------------------------------
+-- one line of plain text: no line breaks, no invisible characters
+create or replace function public.one_line(p text) returns text language sql immutable set search_path = public, pg_temp as $$
+  select trim(regexp_replace(regexp_replace(coalesce(p, ''), '[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFEFF\uFFA0]+', '', 'g'), '[[:space:][:cntrl:]\u00A0]+', ' ', 'g'))
+$$;
+-- two names that read the same: capitals, spacing, invisible characters and Cyrillic or Greek letters that look like ours
+create or replace function public.name_key(p text) returns text language sql immutable set search_path = public, pg_temp as $$
+  select translate(lower(public.one_line(normalize(coalesce(p, ''), NFKC))),
+                   U&'\0430\0435\043E\0440\0441\0445\0443\0456\043A\043C\0442\043D\0432\0455\0458\03BF\03B1\03B5\03B9\03BA\03C1\03C5\03BD', 'aeopcxyikmthbsjoaeikpuv')
+$$;
+revoke all on function public.one_line(text), public.name_key(text) from public, anon, authenticated;
+
+-- is a customer's booking of this calendar entry (or of this machine) approved and not yet finished?
+create or replace function public.event_has_open_request(p_event uuid) returns boolean
+language sql stable security definer set search_path = public, pg_temp as $$
+  select exists (select 1 from public.booking_requests where event_id = p_event and status in ('godkand', 'kontroll_klar', 'skickad', 'uthyrd', 'aterlamnad', 'pa_kontroll'))
+$$;
+create or replace function public.machine_has_open_request(p_machine uuid) returns boolean
+language sql stable security definer set search_path = public, pg_temp as $$
+  select exists (select 1 from public.booking_requests where machine_id = p_machine and status in ('godkand', 'kontroll_klar', 'skickad', 'uthyrd', 'aterlamnad', 'pa_kontroll'))
+$$;
+revoke all on function public.event_has_open_request(uuid), public.machine_has_open_request(uuid) from public, anon, authenticated;
+grant execute on function public.event_has_open_request(uuid) to authenticated;          -- the calendar's guard runs as the person writing
+
+create or replace function public.calendar_events_write_guard() returns trigger
+language plpgsql set search_path = public, pg_temp as $$
+begin
+  if current_user <> 'authenticated' then return new; end if;
+  if tg_op = 'UPDATE' then
+    if new.cancelled_at is not null and old.cancelled_at is null and public.event_has_open_request(coalesce(old.group_id, old.id)) then
+      raise exception 'Den här bokningen hör till en kunds förfrågan. Avbryt eller avsluta den under Förfrågningar.' using errcode = 'P0001';
+    end if;
+    if new.starts_at is not distinct from old.starts_at and new.ends_at is not distinct from old.ends_at then return new; end if;
+  end if;
+  if new.starts_at < '2020-01-01' or new.ends_at > now() + interval '6 years' then raise exception 'Ange ett rimligt datum för bokningen.' using errcode = '22023'; end if;
+  return new;
+end $$;
+drop trigger if exists calendar_events_write_guard_trg on public.calendar_events;
+create trigger calendar_events_write_guard_trg before insert or update on public.calendar_events for each row execute function public.calendar_events_write_guard();
+
+-- a service record says what HAS been done: a date in the future would put off the next service
+create or replace function public.service_records_guard() returns trigger
+language plpgsql set search_path = public, pg_temp as $$
+begin
+  if current_user <> 'authenticated' then return new; end if;
+  if new.done_at > now() + interval '1 day' then raise exception 'Datumet ligger framåt i tiden. Ange när det gjordes.' using errcode = '22023'; end if;
+  new.created_at := now();
+  return new;
+end $$;
+drop trigger if exists service_records_guard_trg on public.service_records;
+create trigger service_records_guard_trg before insert on public.service_records for each row execute function public.service_records_guard();
+
+-- checklist templates: real points, the time of creation is the database's (the 24 hour lock counts from it), and only an administrator puts one away
+create or replace function public.inspection_templates_guard() returns trigger
+language plpgsql set search_path = public, pg_temp as $$
+begin
+  if current_user <> 'authenticated' then return new; end if;
+  if tg_op = 'INSERT' then
+    new.created_at := now(); new.created_by := auth.uid(); new.archived_at := null;
+  else
+    new.created_at := old.created_at; new.created_by := old.created_by;
+    if new.archived_at is distinct from old.archived_at and not public.is_admin() then raise exception 'Bara en administratör kan ta bort en mall.' using errcode = '42501'; end if;
+    if new.items is not distinct from old.items then return new; end if;
+  end if;
+  if jsonb_typeof(new.items) = 'array' and exists (select 1 from jsonb_array_elements(new.items) i where jsonb_typeof(i) <> 'string' or char_length(trim(i #>> '{}')) not between 1 and 200) then
+    raise exception 'Varje punkt i mallen ska vara en text på 1 till 200 tecken.' using errcode = '22023';
+  end if;
+  return new;
+end $$;
+drop trigger if exists inspection_templates_guard_trg on public.inspection_templates;
+create trigger inspection_templates_guard_trg before insert or update on public.inspection_templates for each row execute function public.inspection_templates_guard();
+
+create or replace function public.machines_text_guard() returns trigger
+language plpgsql set search_path = public, pg_temp as $$
+begin
+  if (tg_op = 'INSERT' or new.accessories is distinct from old.accessories) and exists (select 1 from unnest(new.accessories) a where char_length(a) > 80) then
+    raise exception 'Ett tillbehör får vara högst 80 tecken.' using errcode = '22023';
+  end if;
+  return new;
+end $$;
+drop trigger if exists machines_text_guard_trg on public.machines;
+create trigger machines_text_guard_trg before insert or update on public.machines for each row execute function public.machines_text_guard();
+
+-- settings are read by the database itself: a value of the wrong kind would break the customers' pages
+create or replace function public.settings_guard() returns trigger
+language plpgsql set search_path = public, pg_temp as $$
+declare kind text := jsonb_typeof(new.value); ok boolean := true;
+begin
+  if new.key in ('inspection_buffer_days', 'customer_assistant_limit', 'partner_assistant_limit') then
+    ok := kind = 'number' and (new.value #>> '{}') ~ '^[0-9]{1,3}$' and (new.value #>> '{}')::int <= case when new.key = 'inspection_buffer_days' then 30 else 200 end;
+  elsif new.key in ('customer_full_removal', 'request_sms', 'mechanics_see_location') then ok := kind = 'boolean';
+  elsif new.key in ('allowed_countries', 'sms_gateways', 'hidden_manufacturers') then ok := kind = 'array';
+  end if;
+  if not coalesce(ok, false) then raise exception 'Ogiltigt värde för inställningen.' using errcode = '22023'; end if;
+  return new;
+end $$;
+drop trigger if exists settings_guard_trg on public.settings;
+create trigger settings_guard_trg before insert or update on public.settings for each row execute function public.settings_guard();
+
+revoke execute on function public.calendar_events_write_guard(), public.service_records_guard(), public.inspection_templates_guard(), public.machines_text_guard(), public.settings_guard() from public, anon, authenticated;
 
 -- ---------------------------------------------------------------------------------------------------------------------
 -- equipment that is built on one machine model: it never moves, and it is rented together with that machine (the same list is in modules/equipment.js)

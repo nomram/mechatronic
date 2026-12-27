@@ -55,12 +55,20 @@ export function normalizeRange(a, b) {
  */
 export function buildEventRange({ startDate, startTime = '08:00', endDate, endTime = '16:00', allDay = false }) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate || '') || !/^\d{4}-\d{2}-\d{2}$/.test(endDate || '')) throw new Error('Ange datum');
+  if (endDate < startDate) throw new Error('Slutet måste vara efter starten');
   if (allDay) return { starts_at: stockholmToIso(startDate, '00:00'), ends_at: stockholmToIso(addDays(endDate, 1), '00:00'), all_day: true };
   if (!/^\d{2}:\d{2}$/.test(startTime || '') || !/^\d{2}:\d{2}$/.test(endTime || '')) throw new Error('Ange tid');
   const starts_at = stockholmToIso(startDate, startTime);
   const ends_at = stockholmToIso(endDate, endTime);
   if (new Date(ends_at) <= new Date(starts_at)) throw new Error('Slutet måste vara efter starten');
   return { starts_at, ends_at, all_day: false };
+}
+
+/** What a booking made by hand may span: a sensible year, and at most what the database takes. Throws with a Swedish sentence. */
+export function checkBookingDates(startDate, endDate, today = todayStockholm()) {
+  const last = Number(today.slice(0, 4)) + 5;
+  for (const d of [startDate, endDate]) { const y = Number(String(d).slice(0, 4)); if (!(y >= 2020 && y <= last)) throw new Error(`Ange ett datum mellan 2020 och ${last}.`); }
+  if ((Date.parse(endDate) - Date.parse(startDate)) / 864e5 > 798) throw new Error('En bokning kan vara högst 800 dagar.');
 }
 
 /** Weeks (Monday first) covering a month: array of arrays of 7 'YYYY-MM-DD' strings. */
@@ -101,6 +109,13 @@ export function prettyDate(iso, { year = false } = {}) {
   const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
   return `${d} ${SHORT[m - 1]}${year ? ` ${y}` : ''}`;
 }
+
+/** the Stockholm day of a date or a timestamp */
+export const dayOf = (v) => (String(v).length > 10 ? isoToStockholm(v).date : String(v));
+/** '3 dec', with the year when it is not this one */
+export const shortDay = (v, today = todayStockholm()) => (v ? prettyDate(dayOf(v), { year: dayOf(v).slice(0, 4) !== today.slice(0, 4) }) : '');
+/** the same for where a period ends: an end at midnight belongs to the day before */
+export const lastShortDay = (v, today = todayStockholm()) => shortDay(v && String(v).length > 10 ? new Date(Date.parse(v) - 1000).toISOString() : v, today);
 
 /** '3 dec 08:00 – 5 dec 16:00' (or '3–5 dec' for all-day events), Stockholm time. */
 export function formatRange(ev) {

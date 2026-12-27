@@ -11,21 +11,21 @@ import { renderChat } from '../../modules/assistant.js';
 import { buildPassages } from '../../modules/rag.js';
 import { icon, openDialog, confirmDialog, toast } from '../ui.js';
 import { TERMS, STAGES, STAGE_LABEL, STAGE_TEXT, ACCESS_STAGES, RENT_TYPES } from '../../modules/customer-state.js';
-import { monthGrid, monthName, eventOnDay, todayStockholm, prettyDate } from '../../modules/calendar-range.js';
+import { monthGrid, monthName, eventOnDay, todayStockholm, shortDay, lastShortDay } from '../../modules/calendar-range.js';
 import { addDays, dayInfo } from '../../modules/holidays-se.js';
 import { DRILL_HOST, DRILL_PREFIX, drillChoice } from '../../modules/drill-units.js';
 import { drillFields, wireDrill } from '../drill-fields.js';
 
 const WHY = { bokad: 'Bokad', transport: 'Transport', kontroll: 'Kontroll', service: 'Service' };
 const ORDER = { ledig: 0, reserverad: 1, uthyrd: 2 };
-const dShort = (iso) => (iso ? prettyDate(String(iso).slice(0, 10)) : '');
+const dShort = (iso) => shortDay(iso);
 const cal = { anchor: null, machine: '' };
 
 /** One badge: "Ledig", "Uthyrd till 12 jan", "Uthyrd tillsvidare", "Reserverad · Kontroll". */
 function stateBadge(s) {
   if (s.state === 'ledig') return html`<span class="badge ok"><span class="dot"></span>Ledig</span>`;
-  if (s.state === 'uthyrd') return html`<span class="badge rental"><span class="dot"></span>Uthyrd${s.open ? ' tillsvidare' : s.until ? ` till ${dShort(s.until)}` : ''}</span>`;
-  return html`<span class="badge service"><span class="dot"></span>Reserverad${s.why ? ` · ${WHY[s.why] || ''}` : ''}${s.until ? ` till ${dShort(s.until)}` : ''}</span>`;
+  if (s.state === 'uthyrd') return html`<span class="badge rental"><span class="dot"></span>Uthyrd${s.open ? ' tillsvidare' : s.until ? ` till ${lastShortDay(s.until)}` : ''}</span>`;
+  return html`<span class="badge service"><span class="dot"></span>Reserverad${s.why ? ` · ${WHY[s.why] || ''}` : ''}${s.until ? ` till ${lastShortDay(s.until)}` : ''}</span>`;
 }
 function explain(s) {
   const key = s.state === 'reserverad' ? (s.why || 'reserverad') : s.state === 'uthyrd' ? 'uthyrd' : 'ledig';
@@ -103,7 +103,7 @@ async function machine(ctx) {
       ${specCard({ code: m.model_code, name: m.model_name, notes: m.notes }, { title: 'Teknisk information', empty: 'Ingen teknisk beskrivning är inlagd ännu. Fråga oss gärna om du undrar något.' })}
       ${m.accessories.length ? html`<div class="row wrap" style="gap:6px"><span class="muted">Tillbehör:</span>${m.accessories.map((x) => html`<span class="badge">${x}</span>`)}</div>` : ''}
       <div class="card stack" style="gap:8px"><div class="row"><h2 class="grow">Kalender</h2><button class="btn text" data-act="togglecal" aria-expanded="false">Visa</button></div>
-        <div id="machcal" class="hidden">${periods.length ? html`<ul class="plain-list">${periods.map((p) => html`<li><b>${dShort(p.starts_at)}${p.open ? ' och tills vidare' : ` - ${dShort(new Date(Date.parse(p.ends_at) - 1000).toISOString())}`}</b> <span class="badge ${p.kind === 'uthyrd' ? 'rental' : 'service'}">${p.kind === 'uthyrd' ? 'Uthyrd' : 'Reserverad' + (p.why ? ' · ' + (WHY[p.why] || '') : '')}</span></li>`)}</ul>` : html`<p class="muted">Inga kommande uthyrningar eller reservationer. Maskinen är ledig att boka.</p>`}
+        <div id="machcal" class="hidden">${periods.length ? html`<ul class="plain-list">${periods.map((p) => html`<li><b>${dShort(p.starts_at)}${p.open ? ' och tills vidare' : ` - ${lastShortDay(p.ends_at)}`}</b> <span class="badge ${p.kind === 'uthyrd' ? 'rental' : 'service'}">${p.kind === 'uthyrd' ? 'Uthyrd' : 'Reserverad' + (p.why ? ' · ' + (WHY[p.why] || '') : '')}</span></li>`)}</ul>` : html`<p class="muted">Inga kommande uthyrningar eller reservationer. Maskinen är ledig att boka.</p>`}
           <p class="muted small">Efter en uthyrning kontrollerar en mekaniker maskinen, och den är reserverad några arbetsdagar innan den är ledig igen.</p></div></div>
       ${termsHelp()}</div>`,
     mount(root) {
@@ -133,8 +133,8 @@ async function openRequest(ctx, m, kind, info, periods) {
       <form class="stack" style="gap:12px" data-warn>
         <h3 class="form-h">1. När behöver du maskinen?</h3>
         <div class="row wrap" style="gap:12px"><label class="field grow"><span>Typ av hyra</span><select name="rent_type">${Object.entries(RENT_TYPES).map(([k, l]) => html`<option value="${k}">${l}</option>`)}</select></label>
-          <label class="field grow"><span>Från och med</span><input type="date" name="start_date" value="${today}" min="${today}" required></label>
-          <label class="field grow" id="endf"><span>Till och med</span><input type="date" name="end_date" value="${addDays(today, 6)}" min="${today}"></label></div>
+          <label class="field grow"><span>Från och med</span><input type="date" name="start_date" value="${today}" min="${today}" max="${addDays(today, 730)}" required></label>
+          <label class="field grow" id="endf"><span>Till och med</span><input type="date" name="end_date" value="${addDays(today, 6)}" min="${today}" max="${addDays(today, 1460)}"></label></div>
         ${rig ? html`<h3 class="form-h">2. Rotator eller borrhammare</h3><div id="drillbox">${drillFields(drill, on)}</div>` : ''}
         <h3 class="form-h">${n(2)}. Var och till vad?</h3>
         <label class="field"><span>Plats (adress eller ort där maskinen ska användas)</span><input type="text" name="location" maxlength="200" autocomplete="street-address"></label>
@@ -151,7 +151,7 @@ async function openRequest(ctx, m, kind, info, periods) {
     onOpen: (dlg) => {
       const sel = dlg.querySelector('[name="rent_type"]'); const end = dlg.querySelector('#endf'); const start = dlg.querySelector('[name="start_date"]'); const endIn = dlg.querySelector('[name="end_date"]');
       const sync = () => { const open = sel.value === 'tillsvidare'; end.classList.toggle('hidden', open); endIn.required = !open; if (!open && sel.value === 'dag') endIn.value = start.value; else if (!open && sel.value === 'vecka') endIn.value = addDays(start.value, 6); };
-      sel.addEventListener('change', sync); start.addEventListener('change', () => { endIn.min = start.value; sync(); }); sync();
+      sel.addEventListener('change', sync); start.addEventListener('change', () => { endIn.min = start.value; if (start.value) endIn.max = addDays(start.value, 730); sync(); }); sync();
       if (rig) wireDrill(dlg.querySelector('#drillbox'), drill);
     },
     onSubmit: async (form, c) => {

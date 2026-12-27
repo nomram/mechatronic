@@ -28,8 +28,26 @@ export async function render(ctx) {
 
 async function msgPage(ctx) {
   const code = ctx.parts[1];
-  const m = { confirmed: ['Prenumerationen är bekräftad', 'Du får nu uppdateringar om maskinparken. Varje mejl har en länk för att avsluta.'],
-    unsubscribed: ['Prenumerationen är avslutad', 'Du får inga fler uppdateringar.'] }[code] || ['Länken fungerar inte', 'Länken är ogiltig eller har redan använts.'];
+  const ask = { confirm: ['Bekräfta prenumerationen', 'Tryck på knappen för att få uppdateringar om maskinparken.', 'Ja, jag vill prenumerera', 'confirmed'],
+    unsubscribe: ['Avsluta prenumerationen', 'Tryck på knappen för att inte få fler uppdateringar.', 'Avsluta prenumerationen', 'unsubscribed'] };
+  if (Object.hasOwn(ask, code) && ctx.parts[2]) {
+    const [title, text, button, done] = ask[code];
+    return {
+      html: html`<div class="landing"><div class="box stack"><h1 style="font-size:28px">${title}</h1><p class="muted">${text}</p><button type="button" class="btn primary" data-act="answer">${button}</button></div></div>`,
+      mount(root) {
+        delegate(root, {
+          answer: async (el) => {
+            el.disabled = true;
+            try { await ctx.api.mail.answer(code, ctx.parts[2]); ctx.go(`#/msg/${done}`); }
+            catch (e) { el.disabled = false; toast(e.message, { error: true }); }
+          },
+        });
+      },
+    };
+  }
+  const known = { confirmed: ['Prenumerationen är bekräftad', 'Du får nu uppdateringar om maskinparken. Varje mejl har en länk för att avsluta.'],
+    unsubscribed: ['Prenumerationen är avslutad', 'Du får inga fler uppdateringar.'] };
+  const m = Object.hasOwn(known, code) ? known[code] : ['Länken fungerar inte', 'Länken är ogiltig eller har redan använts.'];   // the code comes from the address
   return { html: html`<div class="landing"><div class="box stack"><h1 style="font-size:28px">${m[0]}</h1><p class="muted">${m[1]}</p><a class="btn" href="#/">Till startsidan</a></div></div>` };
 }
 

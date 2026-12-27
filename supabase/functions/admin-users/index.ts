@@ -41,6 +41,7 @@ Deno.serve(async (req) => {
 
   let body: Record<string, unknown>;
   try { body = await req.json(); } catch { return json(400, { error: 'bad request' }, cors); }
+  if (!body || typeof body !== 'object') return json(400, { error: 'bad request' }, cors);
   const action = String(body.action ?? '');
 
   const mailReset = async (email: string, why: string) => {
@@ -71,8 +72,9 @@ Deno.serve(async (req) => {
         const { error: pErr } = await asUser.rpc('admin_set_partner', { p_user: created.user.id, p_partner: true });
         if (pErr) return json(500, { error: 'kontot skapades men partnerstatus kunde inte sättas' }, cors);
       }
-      await mailReset(email, 'Ditt konto i Maskinpark är skapat');
       await asUser.rpc('log_client_event', { p_action: 'admin.invite', p_details: { user: created.user.id, role } });
+      try { await mailReset(email, 'Ditt konto i Maskinpark är skapat'); }
+      catch { return json(502, { error: 'Kontot är skapat, men mejlet gick inte att skicka. Tryck på Återställ lösenord vid personen i listan om en stund.' }, cors); }
       return json(200, { ok: true, user_id: created.user.id }, cors);
     }
 
@@ -83,7 +85,8 @@ Deno.serve(async (req) => {
       if (!UUID.test(id) || !ROLES.includes(role)) return json(400, { error: 'ogiltig begäran' }, cors);
       const { error } = await asUser.rpc('admin_set_role', { p_user: id, p_role: role, p_active: active, p_workshop: null });
       if (error) return json(400, { error: error.message }, cors);
-      await service.auth.admin.updateUserById(id, { ban_duration: active ? 'none' : '876000h' });
+      const { error: banErr } = await service.auth.admin.updateUserById(id, { ban_duration: active ? 'none' : '876000h' });
+      if (banErr) return json(500, { error: 'Rollen är ändrad, men inloggningen kunde inte spärras eller öppnas. Försök igen.' }, cors);
       return json(200, { ok: true }, cors);
     }
 

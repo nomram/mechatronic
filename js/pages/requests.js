@@ -3,7 +3,7 @@
 import { html, delegate, fmtDateTime } from '../util.js';
 import { icon, confirmDialog, openDialog, toast } from '../ui.js';
 import { STAGE_LABEL, NEXT_STAGES, RENT_TYPES } from '../../modules/customer-state.js';
-import { prettyDate } from '../../modules/calendar-range.js';
+import { shortDay } from '../../modules/calendar-range.js';
 
 // the button text for moving a request to a step
 const DO = {
@@ -12,7 +12,7 @@ const DO = {
 };
 const PRIMARY = new Set(['godkand', 'kontroll_klar', 'skickad', 'uthyrd', 'aterlamnad', 'avslutad']);
 const WHY = { bokad: 'Bokad', transport: 'Transport', kontroll: 'Kontroll', service: 'Service' };
-const d = (iso) => (iso ? prettyDate(String(iso).slice(0, 10)) : '');
+const d = (iso) => shortDay(iso);
 let showAll = false;
 
 export async function render(ctx) {

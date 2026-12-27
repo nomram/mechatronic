@@ -3,7 +3,7 @@
 import { locked } from '../../modules/equipment.js';
 import { html } from '../util.js';
 import { openDialog, toast, confirmDialog, icon } from '../ui.js';
-import { buildEventRange, formatRange, isoToStockholm, todayStockholm, stockholmToIso } from '../../modules/calendar-range.js';
+import { buildEventRange, checkBookingDates, formatRange, isoToStockholm, todayStockholm, stockholmToIso } from '../../modules/calendar-range.js';
 import { addDays, dayInfo } from '../../modules/holidays-se.js';
 import { createRangePicker } from '../range-picker.js';
 import { weekEnd, weekStart } from '../../modules/range-pick.js';
@@ -70,9 +70,9 @@ export async function openEventDialog({ api, machines, event = null, machineId =
           <label class="check"><input type="checkbox" name="allDay" ${v.allDay ? 'checked' : ''}> Hela dagar</label></div>
         <div id="calc" class="calc hidden" role="region" aria-label="Så räknas dagarna"></div>
         <div class="dt-grid">
-          <label class="field"><span>Startdatum</span><input type="date" name="startDate" value="${v.startDate}" required></label>
+          <label class="field"><span>Startdatum</span><input type="date" name="startDate" value="${v.startDate}" min="2020-01-01" max="${Number(todayStockholm().slice(0, 4)) + 5}-12-31" required></label>
           <label class="field" data-time><span>Starttid</span><input type="time" name="startTime" value="${v.startTime}"></label>
-          <label class="field"><span>Slutdatum</span><input type="date" name="endDate" value="${v.endDate}" required></label>
+          <label class="field"><span>Slutdatum</span><input type="date" name="endDate" value="${v.endDate}" min="2020-01-01" max="${Number(todayStockholm().slice(0, 4)) + 5}-12-31" required></label>
           <label class="field" data-time><span>Sluttid</span><input type="time" name="endTime" value="${v.endTime}"></label></div>
         ${event ? html`<div id="diff" class="banner hidden" role="status" aria-live="polite"></div>` : ''}
         ${event ? html`<div id="grp" class="stack hidden" style="gap:8px"></div>` : html`<div class="stack" style="gap:8px"><div id="extras" class="stack" style="gap:8px"></div><div><button type="button" class="btn" data-act="addextra">${icon('add', 18)} Lägg till maskin eller utrustning</button></div></div>`}
@@ -221,7 +221,7 @@ export async function openEventDialog({ api, machines, event = null, machineId =
         dlg.querySelector('#modehint').textContent = wk ? 'hela veckor, måndag-söndag' : '';
         dlg.querySelectorAll('[data-time]').forEach((x) => x.classList.toggle('hidden', f.elements.allDay.checked));
         const sd = f.elements.startDate.value; const ed = f.elements.endDate.value;
-        const notes = [sd, ed].filter(Boolean).map((d) => dayInfo(d)).filter((i) => i.red || i.kind === 'eve').map((i) => `${i.iso}: ${i.name || 'söndag'}`);
+        const notes = [...new Set([sd, ed].filter(Boolean))].map((d) => dayInfo(d)).filter((i) => i.red || i.kind === 'eve').map((i) => `${i.iso}: ${i.name || 'söndag'}`);
         dlg.querySelector('#hint').textContent = notes.length ? `Obs: ${notes.join(' · ')}` : '';
         daysText();
         showDiff();
@@ -252,6 +252,7 @@ export async function openEventDialog({ api, machines, event = null, machineId =
       if (pastLocked) return;
       const el = form.elements;
       const r = buildEventRange({ startDate: el.startDate.value, startTime: el.startTime.value, endDate: el.endDate.value, endTime: el.endTime.value, allDay: el.allDay.checked });
+      checkBookingDates(el.startDate.value, el.endDate.value);
       const machine_id = el.machine_id.value || (event && event.machine_id) || machineId;
       if (!machine_id) throw new Error('Välj en maskin.');
       // already taken at that time: it can still be booked (a service visit during a rental is real), but only after a yes

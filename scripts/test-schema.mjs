@@ -1245,5 +1245,112 @@ await ok('connect_equipment: staff only; equipment goes on a machine; asks befor
   });
 }
 
+// --- limits on what may be written (the break test of 2026-12-27) ----------------------------------------------------------------------
+{
+  const one = async (q, p) => (await db.query(q, p)).rows[0];
+  const person = async (email, role, name) => {
+    const id = (await one(`insert into auth.users (id, email, email_confirmed_at) values (gen_random_uuid(), $1, now()) returning id`, [email])).id;
+    await db.query(`update public.profiles set role = $2, active = true, display_name = $3 where id = $1`, [id, role, name]); return id;
+  };
+  const boss = await person('lim-adm@test.se', 'admin', 'Lim Admin'), mech = await person('lim-mek@test.se', 'mechanic', 'Lim Mekaniker');
+  const kund = await person('lim-kund@test.se', 'user', 'Lim Kund'), other = await person('lim-kund2@test.se', 'user', 'Lim Kund Två');
+  const shop = (await one('select id from public.workshops limit 1')).id;
+  const machine = async (model, seq) => (await one(`insert into public.machines (workshop_id, model_code, seq, number) values ($1, $2, $3, $4) returning id, public_token`, [shop, model, seq, `${model}-${seq}`]));
+  const rig = await machine('IC310', 71), rig2 = await machine('IC310', 72), rig3 = await machine('IC310', 73);
+  const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+  const ask = (u, m, o = {}) => as('authenticated', u, `select public.create_booking_request($1,'book','vecka',$2,$3,$4,'',$5,$6,'','x@test.se','email', true) as id`,
+    [m, o.start || day(20), o.end || day(23), o.location || '', o.name || 'Namn', o.company || '']).then((r) => r.rows[0].id);
+  const stage = (id, to, m = null) => as('authenticated', boss, `select public.set_booking_stage($1, $2, $3, null)`, [id, to, m]);
+  const eventOf = async (id) => (await one('select event_id from public.booking_requests where id = $1', [id])).event_id;
+  const statusOf = async (id) => (await one('select status from public.booking_requests where id = $1', [id])).status;
+
+  await denied('a request cannot start in the past', () => ask(kund, rig.id, { start: day(-2), end: day(2) }), /från och med i dag/);
+  await denied('a request cannot start more than two years ahead', () => ask(kund, rig.id, { start: day(800), end: day(803) }), /två år framåt/);
+  await denied('a request cannot run longer than two years', () => ask(kund, rig.id, { start: day(10), end: day(900) }), /högst två år/);
+  await ok('names and places in a request are one clean line', async () => {
+    const id = await ask(kund, rig.id, { name: 'Kalle\n\u202EKund', company: 'AB\u200B\tFirma', location: 'Väg 1\r\nLund' });
+    const r = await one('select contact_name, company, location from public.booking_requests where id = $1', [id]);
+    assert.deepEqual(r, { contact_name: 'Kalle Kund', company: 'AB Firma', location: 'Väg 1 Lund' });
+    await as('authenticated', kund, `select public.cancel_my_request($1)`, [id]);
+  });
+
+  await ok('over-long details are cut, not refused with a database error', async () => {
+    const id = await ask(kund, rig.id, { name: ' ', company: 'x'.repeat(5000), location: 'y'.repeat(100000) });
+    const r = await one('select length(company) c, length(location) l from public.booking_requests where id = $1', [id]);
+    assert.deepEqual([r.c, r.l], [80, 200]);
+    await as('authenticated', kund, `select public.cancel_my_request($1)`, [id]);
+  });
+
+  await ok('an approved booking is only changed through its request, not by a direct write', async () => {
+    const id = await ask(kund, rig.id); await stage(id, 'godkand', rig.id);
+    const ev = await eventOf(id);
+    await assert.rejects(() => as('authenticated', boss, `update public.calendar_events set cancelled_at = now() where id = $1`, [ev]), /under Förfrågningar/);
+    await assert.rejects(() => as('authenticated', boss, `select public.archive_machine($1)`, [rig.id]), /pågående bokning/);
+    await stage(id, 'avbruten');
+    await as('authenticated', boss, `select public.archive_machine($1)`, [rig.id]);
+    await as('authenticated', boss, `select public.archive_machine($1, false)`, [rig.id]);
+  });
+  await denied('the calendar refuses a year long gone', () => as('authenticated', boss, `insert into public.calendar_events (machine_id, kind, starts_at, ends_at, created_by) values ($1, 'reserved', '2001-01-01', '2001-01-02', $2)`, [rig2.id, boss]), /rimligt datum/);
+  await denied('... and one far off', () => as('authenticated', boss, `insert into public.calendar_events (machine_id, kind, starts_at, ends_at, created_by) values ($1, 'reserved', now(), now() + interval '20 years', $2)`, [rig2.id, boss]), /rimligt datum/);
+  await denied('a rental cannot be started past another booking that comes first', async () => {
+    const id = await ask(kund, rig2.id, { start: day(60), end: day(63) }); await stage(id, 'godkand', rig2.id); await stage(id, 'kontroll_klar');
+    await db.query(`insert into public.calendar_events (machine_id, kind, starts_at, ends_at, created_by) values ($1, 'rental', now() + interval '30 days', now() + interval '33 days', $2)`, [rig2.id, boss]);
+    await stage(id, 'uthyrd');
+  }, /annan bokning före/);
+
+  await ok('deleting an account: not during a rental; what has not started is cancelled and the machine is free', async () => {
+    await db.query(`select set_config('request.jwt.claim.iat', extract(epoch from now())::bigint::text, false)`);
+    const running = await ask(other, rig3.id, { start: day(0), end: day(3) }); await stage(running, 'godkand', rig3.id); await stage(running, 'skickad');
+    await assert.rejects(() => as('authenticated', other, `select public.delete_my_account()`), /pågående hyra/);
+    await stage(running, 'aterlamnad'); await stage(running, 'avslutad');
+    const later = await ask(other, rig3.id, { start: day(90), end: day(93) }); await stage(later, 'godkand', rig3.id);
+    const ev = await eventOf(later);
+    const told = async () => (await one(`select count(*)::int n from public.customer_outbox where subject = 'Kundkonto borttaget'`)).n;
+    const before = await told();
+    await as('authenticated', other, `select public.delete_my_account()`);
+    assert.equal(await statusOf(later), 'avbruten');
+    assert.ok((await one('select cancelled_at from public.calendar_events where id = $1', [ev])).cancelled_at);
+    assert.equal(await told(), before + 1);                                     // the admins hear about it
+  });
+
+  await denied('a customer cannot call themselves Admin', () => as('authenticated', kund, `select public.save_my_customer_info('Admin', '', '', true, false)`), /går inte att använda/);
+  await denied("a look-alike of a colleague's name is the same name", () => as('authenticated', mech, `update public.profiles set display_name = $2 where id = $1`, [mech, 'Lim \u0410dmin']), /redan av en kollega/);
+
+  await denied('a future date on a service record is refused', () => as('authenticated', mech, `insert into public.service_records (machine_id, task, done_at, done_by) values ($1, 'x', now() + interval '30 days', $2)`, [rig2.id, mech]), /framåt i tiden/);
+  await ok("a checklist template: the database sets when it was made, and only an admin puts it away", async () => {
+    const id = (await as('authenticated', mech, `insert into public.inspection_templates (kind, name, items, created_by, created_at) values ('other', 'Lim', '["a"]', $1, '2099-01-01') returning id`, [mech])).rows[0].id;
+    assert.ok((await one('select created_at from public.inspection_templates where id = $1', [id])).created_at < new Date(Date.now() + 60000));
+    await assert.rejects(() => as('authenticated', mech, `update public.inspection_templates set archived_at = now() where id = $1`, [id]), /administratör|permission denied/);
+  });
+  await denied('... and its points are real text', () => as('authenticated', mech, `insert into public.inspection_templates (kind, name, items, created_by) values ('other', 'Lim2', '["", 5]', $1)`, [mech]), /1 till 200 tecken/);
+  await denied('an accessory is a short text', () => as('authenticated', boss, `update public.machines set accessories = array[repeat('a', 81)] where id = $1`, [rig2.id]), /högst 80/);
+  await denied('a setting of the wrong kind is refused', () => db.query(`update public.settings set value = '"tre"' where key = 'inspection_buffer_days'`), /Ogiltigt värde/);
+
+  await denied('a message of only invisible characters is empty', () => as('authenticated', mech, `select public.send_message($1, $2, null)`, [boss, '\u200B\u3164 ']), /tomt/);
+  await ok('the 31st message in a minute is refused', async () => {
+    for (let i = 0; i < 30; i++) await as('authenticated', mech, `select public.send_message($1, 'hej', null)`, [boss]);
+    await assert.rejects(() => as('authenticated', mech, `select public.send_message($1, 'hej', null)`, [boss]), /många meddelanden/);
+  });
+  await ok('one person can only add so much to the log in an hour', async () => {
+    for (let i = 0; i < 130; i++) await as('authenticated', mech, `select public.log_client_event('log.copied')`);
+    assert.equal((await one(`select count(*)::int n from public.audit_log where entity = 'client' and actor = $1`, [mech])).n, 120);
+  });
+
+  await ok('a mail that fails waits longer each time and is only given up after ten tries', async () => {
+    await db.query('update public.customer_outbox set sent_at = now() where sent_at is null');
+    const id = Number((await one(`insert into public.customer_outbox (to_admins, subject, body) values (true, 'x', 'y') returning id`)).id);
+    const pending = async () => (await as('service_role', '', 'select public.outbox_pending(10) as o')).rows[0].o.length;
+    assert.equal(await pending(), 1);
+    await as('service_role', '', `select public.outbox_done('{}', array[$1]::bigint[])`, [id]);
+    assert.equal(await pending(), 0);
+    await db.query(`update public.customer_outbox set next_try = now() - interval '1 second', tries = 9 where id = $1`, [id]);
+    assert.equal(await pending(), 1);
+    await as('service_role', '', `select public.outbox_done('{}', array[$1]::bigint[])`, [id]);
+    await db.query('select public.customer_tick()');
+    assert.equal((await one('select count(*)::int n from public.customer_outbox where id = $1', [id])).n, 0);
+    assert.equal((await one(`select count(*)::int n from public.audit_log where action = 'mail.dropped'`)).n, 1);
+  });
+}
+
 console.log(`\n${pass} passed, ${fails.length} failed`);
 if (fails.length) { console.log('FAILED:\n - ' + fails.join('\n - ')); process.exit(1); }
