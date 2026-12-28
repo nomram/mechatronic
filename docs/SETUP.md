@@ -78,6 +78,8 @@ npx supabase@latest functions deploy assistant
 - If a deploy asks for Docker, add `--use-api` to the command.
 - If `npx` will not run the tool, install it with [Scoop](https://scoop.sh) instead: `scoop bucket add supabase https://github.com/supabase/scoop-bucket.git`, then `scoop install supabase`, and write `supabase` instead of `npx supabase@latest`.
 
+Optional, after `login-gate` is deployed: **CAPTCHA protection**, so that nobody can sign in, sign up or ask for password mail by calling Supabase directly. Add a free [Cloudflare Turnstile](https://dash.cloudflare.com/?to=/:account/turnstile) widget with your site's host name, then in Supabase under **Authentication > Attack Protection** enable CAPTCHA, choose Turnstile and paste the widget's **secret key**. The app itself needs no site key. Sign in once afterwards to check; switching it off again undoes it.
+
 ## 5. Publish the app connected to your project
 
 On GitHub, in the repository:

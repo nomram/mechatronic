@@ -39,6 +39,9 @@ test('the Edge Functions: outward mail and free-form SMS are administrator only,
   assert.match(fm, /takePlace\(service, okey, 12, within\(3600_000\)\)/);
   const lg = read('supabase/functions/login-gate/index.ts');
   assert.doesNotMatch(lg, /\|\| 'change-me'/); assert.doesNotMatch(lg, /CHALLENGE_SECRET'\) \|\| salt/);
+  // the password check must get past Supabase's captcha protection, and that secret key must not travel back to the browser
+  assert.match(lg, /grant_type=password`, \{\s*\n\s*method: 'POST', headers: \{ apikey: keys\.secret, Authorization: `Bearer \$\{keys\.secret\}`/);
+  assert.doesNotMatch(lg, /json\([^\n]*keys\.secret/);
   const mail = read('supabase/functions/_shared/mail.js');
   assert.match(mail, /const oneLine = /); assert.match(mail, /isPlainEmail\(to\)/);
   for (const f of ['admin-users', 'assistant', 'fleet-mail']) assert.match(read(`supabase/functions/${f}/index.ts`), /role !== 'admin'|\['mechanic', 'admin'\]\.includes\(me\.role\)/, f);

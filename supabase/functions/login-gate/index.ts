@@ -156,11 +156,13 @@ Deno.serve(async (req) => {
   }
   await sleep(d.delayMs);                                     // the slowdown: before the password is even looked at
 
+  // With the secret key, so that CAPTCHA protection can be on in Supabase: it refuses everybody who signs in around this function
   const res = await fetch(`${env('SUPABASE_URL')}/auth/v1/token?grant_type=password`, {
-    method: 'POST', headers: { apikey: keys.publishable, 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }),
+    method: 'POST', headers: { apikey: keys.secret, Authorization: `Bearer ${keys.secret}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }),
   });
   const session = await res.json().catch(() => ({}));
-  if (res.status === 429 || res.status >= 500) {                                   // the sign-in service's own trouble is not a wrong password
+  // the sign-in service's own trouble, or its refusing us (key, captcha), is not a wrong password
+  if (res.status === 429 || res.status >= 500 || res.status === 401 || res.status === 403 || session.error_code === 'captcha_failed') {
     await release();
     return json(res.status === 429 ? 429 : 502, { error: 'Inloggningen svarar inte just nu. Försök igen om en stund.' }, cors);
   }
