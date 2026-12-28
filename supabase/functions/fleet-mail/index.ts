@@ -5,7 +5,7 @@
 //                                                      nothing by itself, since mail scanners open every link there is
 //   POST { action: 'confirm' | 'unsubscribe', token }  (public) what that button sends
 //   POST { action: 'broadcast', subject, text }    (staff)   mail every confirmed subscriber, each with its own unsubscribe link
-//   POST { action: 'sms_me' }                     (staff)   a test text to the caller's own saved number
+//   POST { action: 'sms_me' }                     (staff)   a test text to the caller's own saved number (3 an hour, 10 a day)
 //   POST { action: 'sms_staff', text }            (admin)   a text to every staff member who opted in (max 50)
 //   POST { action: 'order_parts', items: [{qty, part_number, name, machine?, note?}], note? }  (staff)  mail the order to the warehouse (settings.stock_email)
 //                                                      and text the mechanic a confirmation (their saved number, email-to-SMS gateway)
@@ -151,7 +151,7 @@ Deno.serve(async (req) => {
       try { await sendMail({ to, subject: mail.subject, text: mail.text, replyTo: prof?.email }); }
       catch { return json(502, { error: 'Det gick inte att skicka e-posten till lagret. Försök igen om en stund.', code: 'upstream' }, cors); }
       let sms = false;
-      if (ph?.phone) { const r = await sendSms(ph.phone, orderSms(items)); sms = r.sent > 0; }
+      if (ph?.phone) { const r = await sendSms(ph.phone, orderSms(items, new Set(Object.keys(stock)))); sms = r.sent > 0; }
       await asUser.rpc('log_client_event', { p_action: 'parts.order', p_details: { ref, lines: items.length, sms } });
       return json(200, { ok: true, ref, mailed: true, sms }, cors);
     }
@@ -168,6 +168,12 @@ Deno.serve(async (req) => {
     if (action === 'sms_me') {
       const { data: ph } = await service.from('staff_phones').select('phone').eq('user_id', who!.user!.id).maybeSingle();
       if (!ph) return json(400, { error: 'Spara ditt mobilnummer först.' }, cors);
+      // a brake: the number is whatever the person typed in, and every text is a mail from the app's own account, which has a
+      // daily quota that all its other mail shares. 3 an hour and 10 a day per person, whatever the number.
+      const tkey = await hashIp(who!.user!.id, env('THROTTLE_SALT') || 'change-me');
+      if (!(await takePlace(service, 't:' + tkey, 3, within(3600_000))).ok || !(await takePlace(service, 'td:' + tkey, 10, within(86_400_000))).ok) {
+        return json(429, { error: 'Många test-SMS på kort tid. Vänta en stund.', code: 'ratelimit' }, cors);
+      }
       const r = await sendSms(ph.phone, smsText('', 'Maskinpark: testmeddelande. SMS fungerar.'));
       if (!r.addresses) return json(400, { error: 'ingen SMS-gateway är inställd för det här numret' }, cors);
       await asUser.rpc('log_client_event', { p_action: 'sms.test', p_details: { delivered_to_gateway: r.sent } });

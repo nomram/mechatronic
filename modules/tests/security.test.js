@@ -37,6 +37,10 @@ test('the Edge Functions: outward mail and free-form SMS are administrator only,
   assert.match(fm, /if \(action === 'broadcast'\) \{\s*\n\s*if \(me\.role !== 'admin'\)/);
   assert.match(fm, /if \(action === 'sms'\) \{\s*\n\s*if \(me\.role !== 'admin'\)/);
   assert.match(fm, /takePlace\(service, okey, 12, within\(3600_000\)\)/);
+  // a text to the number the person typed in: limited, and the order confirmation is given the catalogue's numbers, never free text
+  const smsMe = fm.slice(fm.indexOf("if (action === 'sms_me')"), fm.indexOf("if (action === 'sms_staff')"));
+  assert.ok(smsMe.indexOf('takePlace(service') > 0 && smsMe.indexOf('takePlace(service') < smsMe.indexOf('sendSms('), 'the limit comes before the send');
+  assert.match(fm, /orderSms\(items, new Set\(Object\.keys\(stock\)\)\)/);
   const lg = read('supabase/functions/login-gate/index.ts');
   assert.doesNotMatch(lg, /\|\| 'change-me'/); assert.doesNotMatch(lg, /CHALLENGE_SECRET'\) \|\| salt/);
   // the password check must get past Supabase's captcha protection, and that secret key must not travel back to the browser
@@ -83,4 +87,12 @@ test("the database's own Swedish reason reaches the screen", async () => {
   assert.equal(fromSupabase({ code: '42501', message: 'Bara en administratör kan godkänna en bokning.' }).code, 'forbidden');
   assert.equal(fromSupabase({ code: '42501', message: 'inte behörig' }).message, 'Du har inte behörighet till det här.');
   assert.equal(fromSupabase({ code: 'P0001', message: 'unknown template' }).message, 'Något gick fel. Försök igen.');
+});
+
+test('no SQL file can put back the account deletion that trusts the age of the token', () => {
+  for (const f of fs.readdirSync(new URL('../../supabase/', import.meta.url)).filter((n) => n.endsWith('.sql'))) {
+    const fn = read('supabase/' + f).match(/create or replace function public\.delete_my_account\(\)[\s\S]*?\nend \$\$;/)?.[0];
+    if (!fn) continue;
+    assert.match(fn, /a ->> 'method' = 'password'/, f); assert.doesNotMatch(fn, />> 'iat'/, f);
+  }
 });

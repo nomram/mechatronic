@@ -48,17 +48,23 @@ export function orderMail({ ref, from, phone = '', items, note = '', stock = {} 
 }
 
 const SMS_TAIL = ' Lagerpersonal kommer bearbeta ordern så fort de kan.';
-/** The confirmation SMS (160 characters): the order in short, then the promise. The list is cut, never the promise. */
-export function orderSms(items, max = 160) {
+/**
+ * The confirmation SMS (160 characters): the order in short, then the promise. The list is cut, never the promise.
+ * It goes to a number the account holder typed in themselves, so it names only part numbers the catalogue knows: everything
+ * else is counted, never quoted. Otherwise an order would be a way to text your own words to anybody.
+ * @param known the part numbers found in the catalogue
+ */
+export function orderSms(items, known = new Set(), max = 160) {
   const head = 'Din beställning av ';
   const mid = ' är mottagen.';
   const room = max - head.length - mid.length - SMS_TAIL.length;
-  const parts = items.map((it) => `${it.qty} st ${it.part_number || it.name}`);
-  let list = parts.join(', ');
-  if (list.length > room) {
-    let acc = ''; let n = 0;
-    for (const p of parts) { const next = acc ? `${acc}, ${p}` : p; if ((next + ` m.fl.`).length > room) break; acc = next; n++; }
-    list = n ? `${acc} m.fl.` : `${parts[0]}`.slice(0, Math.max(room - 1, 1)) + '…';
+  const parts = items.filter((it) => known.has(it.part_number)).map((it) => `${it.qty} st ${it.part_number}`);
+  let acc = ''; let n = 0;
+  for (const p of parts) {
+    const after = acc ? `${acc}, ${p}` : p;
+    if ((n + 1 < items.length ? `${after} m.fl.` : after).length > room) break;
+    acc = after; n++;
   }
+  const list = !n ? `${items.length} ${items.length === 1 ? 'artikel' : 'artiklar'}` : n < items.length ? `${acc} m.fl.` : acc;
   return head + list + mid + SMS_TAIL;
 }

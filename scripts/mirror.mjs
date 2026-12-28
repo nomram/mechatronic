@@ -7,10 +7,11 @@ import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import path from 'node:path';
 import { syncMirror, checkAnchors, TamperError } from './lib/mirror-core.mjs';
+import { dbConfig } from './lib/db-connect.mjs';
 
 const src = process.env.SOURCE_DATABASE_URL; const dst = process.env.TARGET_DATABASE_URL;
 if (!src || !dst) { console.error('SOURCE_DATABASE_URL and TARGET_DATABASE_URL must be set'); process.exit(2); }
-const connect = async (url) => { const c = new pg.Client({ connectionString: url, ssl: { rejectUnauthorized: false } }); await c.connect(); return c; };
+const connect = async (url) => { const c = new pg.Client(dbConfig(url)); await c.connect(); return c; };
 const wrap = (c) => ({ query: (s, p) => c.query(s, p) });
 
 let a; let b;

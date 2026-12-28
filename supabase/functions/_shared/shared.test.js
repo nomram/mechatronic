@@ -230,12 +230,20 @@ test('order: the warehouse mail names who, what, and where the part is', () => {
   assert.match(m.text, /- 2 st  714\.850  Packning 90 mm  \(IC325-1\)   \[BTK000001, hylla A 3-3 1-1, saldo 12\]/); assert.match(m.text, /Meddelande: Behövs imorgon/);
 });
 test('order: the confirmation text fits one SMS and always keeps the promise', () => {
-  const short = orderSms(cleanOrderItems([{ qty: 2, part_number: '714.850' }, { qty: 1, part_number: 'X-5521' }]));
+  const short = orderSms(cleanOrderItems([{ qty: 2, part_number: '714.850' }, { qty: 1, part_number: 'X-5521' }]), new Set(['714.850', 'X-5521']));
   assert.equal(short, 'Din beställning av 2 st 714.850, 1 st X-5521 är mottagen. Lagerpersonal kommer bearbeta ordern så fort de kan.');
-  const long = orderSms(cleanOrderItems(Array.from({ length: 30 }, (_, i) => ({ qty: 1, part_number: 'ART-' + (100000 + i) }))));
+  const many = Array.from({ length: 30 }, (_, i) => ({ qty: 1, part_number: 'ART-' + (100000 + i) }));
+  const long = orderSms(cleanOrderItems(many), new Set(many.map((m) => m.part_number)));
   assert.ok(long.length <= 160, String(long.length)); assert.ok(long.endsWith('Lagerpersonal kommer bearbeta ordern så fort de kan.')); assert.match(long, /m\.fl\./);
-  const huge = orderSms([{ qty: 1, part_number: 'P'.repeat(60), name: '' }]);
-  assert.ok(huge.length <= 160 && huge.endsWith('så fort de kan.'));
+  const huge = orderSms([{ qty: 1, part_number: 'P'.repeat(60), name: '' }], new Set(['P'.repeat(60)]));
+  assert.ok(huge.length <= 160 && huge.endsWith('så fort de kan.'), huge);
+});
+test('order: the text goes to a number the sender typed in, so it never quotes the sender - only catalogue part numbers', () => {
+  const items = cleanOrderItems([{ qty: 1, part_number: 'Ring 0701112233 http://x.example', name: 'Vinn pengar' }, { qty: 1, name: 'Ring mig' }, { qty: 2, part_number: '714.850', name: 'http://x.example' }]);
+  const mixed = orderSms(items, new Set(['714.850']));
+  assert.equal(mixed, 'Din beställning av 2 st 714.850 m.fl. är mottagen. Lagerpersonal kommer bearbeta ordern så fort de kan.');
+  const none = orderSms(items);                                        // no catalogue answer: nothing is quoted at all
+  assert.equal(none, 'Din beställning av 3 artiklar är mottagen. Lagerpersonal kommer bearbeta ordern så fort de kan.');
 });
 
 import { SYSTEM_PROMPT as _SYS, ACTIONS_PROMPT as _ACT } from './assistant-core.js';

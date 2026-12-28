@@ -13,6 +13,7 @@ import readline from 'node:readline';
 import { decryptBackup, rowCount } from '../modules/backup-format.js';
 import { BACKUP_TABLES } from '../modules/backup-tables.js';
 import { restoreInto } from './lib/restore-core.mjs';
+import { dbConfig } from './lib/db-connect.mjs';
 
 const arg = (n) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : null; };
 const has = (n) => process.argv.includes(n);
@@ -27,7 +28,7 @@ const key = arg('--key') || process.env.BACKUP_KEY || await ask('Backup key (hid
 let bytes;
 if (fromDb) {
   const url = process.env.BACKUP_TARGET_DATABASE_URL || await ask('Nhost connection string (hidden): ');
-  const c = new pg.Client({ connectionString: url, ssl: { rejectUnauthorized: false } });
+  const c = new pg.Client(dbConfig(url));
   try { await c.connect(); const r = await c.query('select data, updated_at from backup.files where name = $1', [arg('--name') || 'daily.bkp']); if (!r.rows[0]) { console.error('No such file in backup.files'); process.exit(1); } bytes = r.rows[0].data; console.log('Stored in the database at ' + r.rows[0].updated_at.toISOString()); }
   catch (e) { console.error('Could not read the backup database:', String(e.message).replace(/postgres(ql)?:\/\/\S+/gi, '[url]')); process.exit(1); }
   finally { await c.end().catch(() => {}); }
@@ -41,7 +42,7 @@ if (has('--info') || (!has('--json') && !has('--restore'))) {
 if (has('--json')) { fs.writeFileSync(arg('--json'), JSON.stringify(obj, null, 2)); console.log('written (unencrypted!): ' + arg('--json')); }
 if (has('--restore')) {
   const url = process.env.TARGET_DATABASE_URL; if (!url) { console.error('TARGET_DATABASE_URL must be set'); process.exit(2); }
-  const c = new pg.Client({ connectionString: url, ssl: { rejectUnauthorized: false } });
+  const c = new pg.Client(dbConfig(url));
   try {
     await c.connect(); await restoreInto({ query: (q, p) => c.query(q, p) }, obj, { log: (m) => console.log(m) });
     console.log('Restored. Invite the users again (Auth is not part of the backup), then run the audit chain check in the app.');

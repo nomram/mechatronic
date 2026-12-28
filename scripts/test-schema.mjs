@@ -20,7 +20,7 @@ create table auth.users (id uuid primary key default gen_random_uuid(), email te
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
 grant usage on schema auth, public to anon, authenticated;
 grant execute on function auth.uid() to anon, authenticated;
-create function auth.jwt() returns jsonb language sql stable as $$ select jsonb_build_object('iat', nullif(current_setting('request.jwt.claim.iat', true), '')::bigint) $$;
+create function auth.jwt() returns jsonb language sql stable as $$ select jsonb_build_object('iat', nullif(current_setting('request.jwt.claim.iat', true), '')::bigint, 'amr', nullif(current_setting('request.jwt.claim.amr', true), '')::jsonb) $$;
 grant execute on function auth.jwt() to anon, authenticated;
 -- Supabase's default privileges: everything new in public is open to the API roles - the schema must close it itself
 alter default privileges in schema public grant all on tables to anon, authenticated;
@@ -1010,6 +1010,11 @@ await ok('connect_equipment: staff only; equipment goes on a machine; asks befor
   const park = async (u) => (await as('authenticated', u, `select public.customer_park() as p`)).rows[0].p;
   const stateOf = async (u, n) => (await park(u)).find((m) => m.number === n).state;
   const nowIat = () => db.query(`select set_config('request.jwt.claim.iat', extract(epoch from now())::bigint::text, false)`);
+  // the password was typed this many seconds ago (by this method); the token itself is brand new, as after a refresh
+  const signedIn = async (ago, method = 'password') => {
+    await nowIat();
+    await db.query(`select set_config('request.jwt.claim.amr', jsonb_build_array(jsonb_build_object('method', $1::text, 'timestamp', extract(epoch from now())::bigint - $2::int))::text, false)`, [method, ago]);
+  };
   await nowIat();
 
   await ok('an admin makes customers (role user) and partners; a signup alone gets no rights', async () => {
@@ -1187,9 +1192,12 @@ await ok('connect_equipment: staff only; equipment goes on a machine; asks befor
 
   await denied('staff cannot use the delete-my-account function', () => as('authenticated', MECH, `select public.delete_my_account()`), /Bara ett kundkonto/);
   await ok('deleting an account asks for a fresh sign-in', async () => {
-    await db.query(`select set_config('request.jwt.claim.iat', (extract(epoch from now())::bigint - 3600)::text, false)`);
-    await assert.rejects(() => as('authenticated', C2, `select public.delete_my_account()`), /Logga in igen/);
-    await nowIat();
+    const refused = () => assert.rejects(() => as('authenticated', C2, `select public.delete_my_account()`), /Logga in igen/);
+    await refused();                                                      // no sign-in in the token at all
+    await signedIn(3600); await refused();                                // a fresh token from an old password sign-in (a refreshed session)
+    await signedIn(5, 'otp'); await refused();                            // not the password
+    await db.query(`select set_config('request.jwt.claim.amr', '"password"', false)`); await refused();
+    await signedIn(60);
   });
   await ok('deleting an account removes only that person: login, contact details, notices; old bookings stay without personal data', async () => {
     const before = (await db.query(`select (select count(*)::int from public.profiles) p, (select count(*)::int from public.machines) m, (select count(*)::int from public.booking_requests) r`)).rows[0];
@@ -1299,7 +1307,7 @@ await ok('connect_equipment: staff only; equipment goes on a machine; asks befor
   }, /annan bokning före/);
 
   await ok('deleting an account: not during a rental; what has not started is cancelled and the machine is free', async () => {
-    await db.query(`select set_config('request.jwt.claim.iat', extract(epoch from now())::bigint::text, false)`);
+    await db.query(`select set_config('request.jwt.claim.amr', jsonb_build_array(jsonb_build_object('method', 'password', 'timestamp', extract(epoch from now())::bigint))::text, false)`);
     const running = await ask(other, rig3.id, { start: day(0), end: day(3) }); await stage(running, 'godkand', rig3.id); await stage(running, 'skickad');
     await assert.rejects(() => as('authenticated', other, `select public.delete_my_account()`), /pågående hyra/);
     await stage(running, 'aterlamnad'); await stage(running, 'avslutad');

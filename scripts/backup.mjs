@@ -14,6 +14,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { runBackup } from './lib/backup-core.mjs';
 import { s3FromEnv, pgStore, pull, push } from './lib/backup-store.mjs';
+import { dbConfig } from './lib/db-connect.mjs';
 
 const arg = (n) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : null; };
 const clean = (m) => String(m || 'unknown error').replace(/postgres(ql)?:\/\/\S+/gi, '[url]');
@@ -25,7 +26,7 @@ const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 let src; let dst;
 try {
   const stores = [];
-  if (targetUrl) { dst = new pg.Client({ connectionString: targetUrl, ssl: { rejectUnauthorized: false } }); await dst.connect(); stores.push(['database', pgStore({ query: (s, p) => dst.query(s, p) })]); }
+  if (targetUrl) { dst = new pg.Client(dbConfig(targetUrl)); await dst.connect(); stores.push(['database', pgStore({ query: (s, p) => dst.query(s, p) })]); }
   if (s3) stores.push(['bucket', s3]);
   const out = arg('--out') || fs.mkdtempSync(path.join(os.tmpdir(), 'mp-backup-'));
   let prev = arg('--prev');
@@ -35,7 +36,7 @@ try {
   }
   if (!prev && stores.length) console.log('no previous backup found (first run)');
 
-  src = new pg.Client({ connectionString: url, ssl: { rejectUnauthorized: false } }); await src.connect();
+  src = new pg.Client(dbConfig(url)); await src.connect();
   await src.query('set default_transaction_read_only = on');
   const r = await runBackup({ db: { query: (s, p) => src.query(s, p) }, key, prevDir: prev, outDir: out, force: process.argv.includes('--force'), log: (m) => console.log(m) });
   const want = JSON.parse(fs.readFileSync(path.join(out, 'index.json'), 'utf8')).daily.sha256;

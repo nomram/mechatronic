@@ -120,6 +120,8 @@ Tell them, in person:
 4. GitHub **Settings > Secrets and variables > Actions > Secrets**: `SOURCE_DATABASE_URL` (from point 3) and `TARGET_DATABASE_URL` (from point 1).
 5. **Actions > mirror > Run workflow** and see that it turns green. Run **keepalive** and **anchor** once the same way.
 
+The jobs and `restore.mjs` check every database's certificate. Supabase hosts are checked against Supabase's own authority (`scripts/lib/supabase-ca.crt`, valid to April 2031), everything else against the public authorities. A host that signs its own certificate needs its authority as PEM text in the environment variable `DB_CA_CERT` (in a workflow, add it to the step's `env`). A job failing with *self-signed certificate* or *unable to get local issuer certificate* means the check is doing its work: find out why before changing anything.
+
 ### Daily backup to a bucket at another provider (free)
 
 Every night (03:17 UTC) the job `backup` writes an **encrypted** copy of all data into a private bucket at a provider other than Supabase and GitHub. It goes to the **Nhost** Postgres (and, if you like, also to a bucket). Two files are kept and nothing else: **daily.bkp** (tonight's, replacing last night's) and **keep.bkp** (held 14 days, then replaced by the newest). The file is read back and opened before it is stored, downloaded again after the upload and compared, and a copy that is empty or less than half the size of the last good one is refused (the old files stay). A failed night opens a GitHub issue (an e-mail).

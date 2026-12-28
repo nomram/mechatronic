@@ -4,6 +4,7 @@
 //   BACKUP_TARGET_DATABASE_URL=...  node scripts/nhost-keepalive.mjs
 import pg from 'pg';
 import { pathToFileURL } from 'node:url';
+import { dbConfig } from './lib/db-connect.mjs';
 
 /** the project's HTTPS addresses, worked out from its Postgres host (<project>.db.<region>.nhost.run); [] for anything that is not Nhost */
 export function nhostEndpoints(connectionString) {
@@ -19,7 +20,7 @@ async function main() {
   const url = process.env.BACKUP_TARGET_DATABASE_URL;
   if (!url) { console.log('No Nhost destination is set (BACKUP_TARGET_DATABASE_URL): nothing to keep awake.'); return 0; }
   let failed = 0;
-  const db = new pg.Client({ connectionString: url, ssl: { rejectUnauthorized: false }, connectionTimeoutMillis: 30000 });
+  const db = new pg.Client({ ...dbConfig(url), connectionTimeoutMillis: 30000 });
   try {
     await db.connect();
     const r = await db.query("select count(*)::int n, max(updated_at) last from backup.files").catch(() => db.query('select 1 n'));
