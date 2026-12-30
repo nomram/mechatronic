@@ -343,19 +343,21 @@ async function myPhone() {
   });
 }
 
-// "Byt lösenord": the person is already logged in (that is the proof of identity); the new one must be typed twice
+// "Byt lösenord": being logged in is not proof enough (a borrowed or stolen session is logged in too), so the current password is asked for
 function changePassword() {
   openDialog({
     body: html`<h2>Byt lösenord</h2><form class="stack" style="gap:14px">
-      <label class="field"><span>Nytt lösenord (minst 12 tecken)</span><input type="password" name="a" autocomplete="new-password" minlength="12" required autofocus></label>
+      <label class="field"><span>Nuvarande lösenord</span><input type="password" name="cur" autocomplete="current-password" required autofocus></label>
+      <label class="field"><span>Nytt lösenord (minst 12 tecken)</span><input type="password" name="a" autocomplete="new-password" minlength="12" required></label>
       <label class="field"><span>Upprepa lösenordet</span><input type="password" name="b" autocomplete="new-password" minlength="12" required></label>
+      <p class="muted" style="margin:0">Glömt det nuvarande? Logga ut och välj "Glömt lösenordet" på inloggningssidan.</p>
       <div class="actions"><button type="button" class="btn text" data-act="close">Avbryt</button><button class="btn primary" type="submit">Spara</button></div></form>`,
     onSubmit: async (form, c) => {
       const a = form.elements.a.value; const b = form.elements.b.value;
       if (a.length < 12) { toast('Lösenordet måste vara minst 12 tecken.', { error: true }); return; }
       if (a !== b) { toast('Lösenorden är inte lika.', { error: true }); return; }
-      try { await api.auth.setPassword(a); form.reset(); c.close(); toast('Lösenordet är ändrat'); }
-      catch (err) { toast('Lösenordet kunde inte sparas. Välj ett längre eller mer ovanligt lösenord.', { error: true }); }
+      try { await api.auth.setPassword(a, form.elements.cur.value); form.reset(); c.close(); toast('Lösenordet är ändrat'); }
+      catch (err) { toast(err.message || 'Lösenordet kunde inte sparas.', { error: true }); if (err.code === 'wrongpassword') { form.elements.cur.value = ''; form.elements.cur.focus(); } }
     },
   });
 }

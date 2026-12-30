@@ -243,7 +243,13 @@ export function createLocalApi(opts = {}) {
       },
       async logout() { me = null; if (emergency) { try { sessionStorage.removeItem('mp_emergency'); } catch { /* ignore */ } } try { localStorage.removeItem(SESSION_KEY); sessionStorage.removeItem(SESSION_KEY); } catch { /* nothing to clear */ } emit(); },
       async reset() { return true; },                                   // demo mode sends no mail
-      async setPassword(pw) { needStaff(); const u = db.users.find((x) => x.id === me.id); if (String(pw).length < 8) throw new ApiError('invalid', 'Minst 8 tecken.'); u.password = pw; save(); },
+      async setPassword(pw, current) {
+        const u = me && db.users.find((x) => x.id === me.id); if (!u) throw new ApiError('forbidden', 'Du är inte inloggad.');
+        if (u.password !== current) throw new ApiError('wrongpassword', 'Det nuvarande lösenordet stämmer inte.');
+        if (pw === current) throw new ApiError('invalid', 'Det nya lösenordet är samma som det nuvarande. Välj ett annat.');
+        if (String(pw).length < 8) throw new ApiError('invalid', 'Minst 8 tecken.');
+        u.password = pw; save();
+      },
     },
 
     async checkCountry() { return { allowed: true, country: 'SE' }; },

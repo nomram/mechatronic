@@ -121,7 +121,15 @@ export function createSupabaseApi(cfg) {
       },
       async logout() { try { await sb.auth.signOut(); } finally { wipePrivateData(); me = null; emit(); } },
       async reset(email) { await gate({ action: 'reset', email }); return true; },
-      async setPassword(pw) { unwrap(await sb.auth.updateUser({ password: pw })); },
+      // the server checks the current password too (Auth setting "Require current password when changing password"), so a stolen session is not enough
+      async setPassword(pw, current) {
+        const { error } = await sb.auth.updateUser({ password: pw, current_password: String(current || '') });
+        if (!error) return;
+        if (['current_password_invalid', 'current_password_required'].includes(error.code)) throw new ApiError('wrongpassword', 'Det nuvarande lösenordet stämmer inte.');
+        if (error.code === 'same_password') throw new ApiError('invalid', 'Det nya lösenordet är samma som det nuvarande. Välj ett annat.');
+        if (error.code === 'weak_password') throw new ApiError('invalid', 'Lösenordet är för svagt. Välj ett längre eller mer ovanligt lösenord.');
+        throw new ApiError('unknown', 'Lösenordet kunde inte sparas. Försök igen om en stund.');
+      },
     },
 
     async checkCountry() {

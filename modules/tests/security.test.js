@@ -96,3 +96,8 @@ test('no SQL file can put back the account deletion that trusts the age of the t
     assert.match(fn, /a ->> 'method' = 'password'/, f); assert.doesNotMatch(fn, />> 'iat'/, f);
   }
 });
+
+test('changing the password sends the current one to the server, so a stolen session is not enough', () => {
+  assert.match(read('js/api/supabase.js'), /updateUser\(\{ password: pw, current_password: /);
+  assert.match(read('js/main.js'), /setPassword\(a, form\.elements\.cur\.value\)/);
+});
