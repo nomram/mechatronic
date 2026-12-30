@@ -218,7 +218,7 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
   const inert = (el) => { el.querySelectorAll('.mk-x').forEach((x) => x.remove()); [el, ...el.querySelectorAll('*')].forEach((x) => ['data-act', 'data-drag', 'data-card', 'data-unit', 'href'].forEach((a) => x.removeAttribute(a))); el.classList.add('mk-flyer'); el.setAttribute('aria-hidden', 'true'); el.setAttribute('inert', ''); return el; };
   // the swap, in milliseconds: out until clear of the pile, the whole flight, how long the pile takes to close, and how much of that
   // happens while the flying card is still landing
-  const CLEAR = 330; const FLIGHT = 760; const SLIP = 320; const OVERLAP = 150;
+  const CLEAR = 330; const COVERED = 500; const FLIGHT = 760; const SLIP = 320; const OVERLAP = 150;
   //
   // Nobody has to wait for a card to land. Every pile has its own swap; a press in a pile that is moving starts the next one as soon as the
   // card on its way has changed place in the pile, and the rest of its landing is hurried so that it is home before the next card is
@@ -293,7 +293,9 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
       // picture and words, and the rest of the pile does not move either
       const front0 = old.querySelector('.mk-card:not(.mk-flyer)');
       const were = new Map([...old.querySelectorAll('.mk-under')].map((u) => [u.dataset.unit, getComputedStyle(u).transform]));
-      const before = inert(front0); before.style.boxShadow = rest; before.style.zIndex = 5;
+      // what is seen is what is pressed: its marks still work until the new card covers them, and nothing unseen can be hit
+      const before = front0; before.classList.add('mk-flyer', 'live'); delete before.dataset.card; delete before.dataset.drag;
+      before.querySelectorAll('.mk-x').forEach((x) => x.remove()); before.style.boxShadow = rest; before.style.zIndex = 5;
       st = swap(); st.classList.add('moving'); run.over = true; if (run.landing) run.pace(run.landing);
       const next = st.querySelector('.mk-holder'); const real = next.querySelector('.mk-card'); const slot = next.querySelector(`.mk-under[data-unit="${was}"]`);
       // held where they were by an animation alone. Their own style must never change: Firefox then runs the CSS transition when the move
@@ -302,10 +304,13 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
         const from = were.get(u.dataset.unit); const to = getComputedStyle(u).transform;
         return [u, from, to, u.animate([{ transform: from }, { transform: from }], { duration: 1, fill: 'both' })];
       });
-      real.style.opacity = 0; next.querySelectorAll('img').forEach((i) => { i.loading = 'eager'; }); fly.style.zIndex = 20;
-      if (slot) { slot.style.opacity = 0; next.appendChild(before); }
+      real.style.opacity = 0; real.style.pointerEvents = 'none'; next.querySelectorAll('img').forEach((i) => { i.loading = 'eager'; }); fly.style.zIndex = 20;
+      if (slot) { slot.style.opacity = 0; slot.style.pointerEvents = 'none'; next.appendChild(before); }
       next.appendChild(fly); run.hasSwapped();
-      await until(Math.max(0, FLIGHT - OVERLAP - (Number(flight.currentTime) || 0)));      // counted on the flight: redrawing the pile does not delay it
+      const reach = (at) => until(Math.max(0, at - (Number(flight.currentTime) || 0)));
+      await reach(COVERED);
+      inert(before); before.classList.remove('live'); real.style.pointerEvents = '';
+      await reach(FLIGHT - OVERLAP);      // counted on the flight: redrawing the pile does not delay it
       // 3. the old one starts slipping back behind while the new one is touching down, so one movement runs into the next
       const slip = { duration: SLIP, easing: 'cubic-bezier(.35, .1, .3, 1)' };
       const settle = held.map(([u, from, to, hold]) => play(u, [{ transform: from }, { transform: to }], slip).then((a) => { a.cancel(); hold.cancel(); }));
@@ -313,7 +318,7 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
         const to = getComputedStyle(slot); before.style.zIndex = to.zIndex; before.style.transformOrigin = 'top center';
         before.appendChild(headingOf(slot));
         // it wears the tab's heading from here, at once: the new card covers it, so it rises already looking like the tab. Fading one name into the other showed both, as a blink
-        settle.push(play(before, [{ transform: 'none', boxShadow: rest }, { transform: to.transform, boxShadow: to.boxShadow }], slip).then(() => { before.remove(); slot.style.opacity = ''; }));
+        settle.push(play(before, [{ transform: 'none', boxShadow: rest }, { transform: to.transform, boxShadow: to.boxShadow }], slip).then(() => { before.remove(); slot.style.opacity = ''; slot.style.pointerEvents = ''; }));
       }
       await Promise.race([flight.finished.catch(() => {}), until(OVERLAP + 150)]);
       // landed: the real card takes over, with a faint light passing over it
