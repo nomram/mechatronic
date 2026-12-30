@@ -14,7 +14,7 @@ export const approxTokens = (s) => Math.ceil(String(s || '').length / 2.8);     
 export const TOOL_SPECS = {
   sok_manual: { desc: 'sök i manualerna (text, artikelnummer, felkod)', args: { fraga: { max: 160, desc: 'sökord' }, modell: { max: 30, desc: 'modellkod, valfri' } } },
   sok_artikel: { desc: 'sök i artikelkatalogen', args: { fraga: { max: 120, desc: 'artikelnummer eller namn' } } },
-  maskinstatus: { desc: 'status för en maskin (ledig, uthyrd, service, försenat)', args: { nummer: { max: 40, desc: 'maskinnummer, t.ex. IC325-1' } } },
+  maskinstatus: { desc: 'status för en maskin (ledig, uthyrd, reserverad, service, försenat)', args: { nummer: { max: 40, desc: 'maskinnummer, t.ex. IC325-1' } } },
   visa_sida: { desc: 'länk till en sida i en manual', args: { modell: { max: 30, desc: 'modellkod' }, sida: { int: [1, 9999], desc: 'sidnummer' } } },
 };
 

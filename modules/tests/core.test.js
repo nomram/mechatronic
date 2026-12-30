@@ -7,7 +7,7 @@ import { parseMachineNumber, nextMachineNumber, formatMachineNumber, normalizeMo
 import { currentRecords, latestHours, oddHours } from '../service-due.js';
 import { countResults, maySign } from '../checklist.js';
 import { normalizePhone, smsLink, mailtoLink, telLink, prolongMessage, shareLinks } from '../contact-links.js';
-import { availability, daysRemainingLabel } from '../availability.js';
+import { availability, daysRemainingLabel, stateLabel, stateClass, bookedAfter, toApiShape } from '../availability.js';
 import { isLocked, lockLabel, progress, nextOpenIndex, DEFAULT_TEMPLATES } from '../checklist.js';
 import { verifyChain, nextLink, GENESIS } from '../hash-chain.js';
 import { stockholmToIso, isoToStockholm, buildEventRange, monthGrid, weekDays, eventOnDay, normalizeRange, formatRange } from '../calendar-range.js';
@@ -116,6 +116,18 @@ test('availability: free, rented with days left, service, chained bookings', () 
   assert.equal(future.state, 'ledig');
   assert.equal(future.nextKind, 'rental');
   assert.equal(availability([{ kind: 'rental', starts_at: 'junk', ends_at: 'junk' }], now).state, 'ledig');
+});
+test('availability: a reservation that covers now is not free, and what is really going on goes first', () => {
+  const now = new Date('2026-12-30T12:00:00Z'); const ev = (kind, a, b) => ({ kind, starts_at: a + 'T00:00:00Z', ends_at: b + 'T00:00:00Z' });
+  const res = ev('reserved', '2026-12-26', '2027-03-09');
+  const r = availability([res], now); assert.equal(r.state, 'reserverad'); assert.equal(r.until.toISOString(), '2027-03-09T00:00:00.000Z'); assert.equal(stateLabel(r), 'Reserverad'); assert.equal(stateClass(r), 'reserved');
+  assert.equal(availability([res, ev('rental', '2026-12-28', '2027-01-05')], now).state, 'uthyrd');
+  assert.equal(availability([res, ev('service', '2026-12-28', '2027-01-05')], now).state, 'service');
+  const chk = availability([res], now, { inspecting: true }); assert.equal(stateLabel(chk), 'Besiktas');
+  assert.equal(availability([res, ev('rental', '2027-03-09', '2027-04-01')], now).until.toISOString(), '2027-04-01T00:00:00.000Z');      // free first after the rental that follows
+  const later = availability([ev('reserved', '2027-01-10', '2027-01-20')], now); assert.equal(later.state, 'ledig'); assert.equal(later.nextKind, 'reserved');
+  const then = availability([ev('rental', '2026-12-20', '2027-01-05'), ev('reserved', '2027-01-05', '2027-01-20')], now);
+  assert.equal(then.until.toISOString(), '2027-01-05T00:00:00.000Z'); assert.equal(bookedAfter(toApiShape(then)), true); assert.equal(bookedAfter(toApiShape(r)), false);
 });
 
 // ---------- checklist lock ----------

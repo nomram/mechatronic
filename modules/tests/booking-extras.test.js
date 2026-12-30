@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { optionsOf, takenBy, freeUnit, unitsOf, bookingPlan, groupMates, cleanOptions } from '../booking-extras.js';
+import { optionsOf, takenBy, freeUnit, unitsOf, bookingPlan, groupMates, cleanOptions, joinTogether } from '../booking-extras.js';
 
 const model = { options: [
   { kind: 'item', label: 'DPV-H dataloggare', model: 'dpv-h' },
@@ -63,4 +63,18 @@ test('freeMachines: nothing booked inside the period, cancelled and archived one
   assert.deepEqual(freeMachines(ms, evs, D(11), D(13)).map((m) => m.id), ['b', 'c']);
   assert.deepEqual(freeMachines(ms, evs, D(12), D(13)).map((m) => m.id), ['a', 'b', 'c'], 'back to back is free');
   assert.deepEqual(freeMachines(ms, evs, D(11), D(13), ['c']).map((m) => m.id), ['b']);
+});
+
+test('the calendar: what was booked together is one line, the machine first', () => {
+  const e = (id, n, more = {}) => ({ id, machine_id: 'm-' + n, machine_number: n, kind: 'reserved', title: 'Bygget', starts_at: '2026-12-25T23:00:00+00:00', ends_at: '2027-03-08T23:00:00+00:00', group_id: 'g', options: [], cancelled_at: null, ...more });
+  const ev = [e('1', 'ID800-1', { options: ['Till MRC30-1'] }), e('2', 'MA5002ID-1', { options: ['Till MRC30-1'] }), e('3', 'MRC30-1', { options: ['Monterad: Rotator ID 800', 'Med Rotator ID 800'] }), e('4', 'IC325-1', { group_id: null })];
+  const lines = joinTogether(ev);
+  assert.deepEqual(lines.map((x) => x.machine_number), ['MRC30-1 + ID800-1 + MA5002ID-1', 'IC325-1']); assert.equal(lines[0].id, '3'); assert.equal(lines[0].together.length, 3);
+  // chosen in the filter: the whole line, and pressing it opens that machine's own booking
+  const one = joinTogether(ev, 'm-ID800-1'); assert.deepEqual(one.map((x) => [x.id, x.machine_number]), [['1', 'MRC30-1 + ID800-1 + MA5002ID-1']]);
+  // one that was moved, or is something else, stands on its own; a removed one is gone
+  assert.deepEqual(joinTogether([ev[2], e('1', 'ID800-1', { ends_at: '2027-02-01T23:00:00+00:00' }), e('2', 'MA5002ID-1', { cancelled_at: '2026-12-30T00:00:00Z' })]).map((x) => x.machine_number), ['MRC30-1', 'ID800-1']);
+  // an approved request: the others carry the id of the main booking, which has no group itself
+  assert.equal(joinTogether([e('b', 'ID800-1', { group_id: 'a' }), e('a', 'MRC30-1', { group_id: null })])[0].machine_number, 'MRC30-1 + ID800-1');
+  assert.deepEqual(joinTogether(null), []);
 });

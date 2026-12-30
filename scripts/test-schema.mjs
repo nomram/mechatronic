@@ -327,6 +327,16 @@ await ok('chained bookings read as one busy period', async () => {
   const r = (await publicPage('IC325-1')).rows[0].m;
   assert.ok(r.availability.days_remaining >= 9 && r.availability.days_remaining <= 10, 'days ' + r.availability.days_remaining);
 });
+await ok('a machine that is reserved now does not read as free; a rental on top of it goes first', async () => {
+  const id = (await db.query(`select id from public.machines where number = 'IC325-3'`)).rows[0].id; const av = async () => (await db.query('select public.machine_availability($1) as a', [id])).rows[0].a;
+  const add = async (kind, from, to) => (await as('authenticated', A, `insert into public.calendar_events (machine_id, kind, starts_at, ends_at, created_by) values ($1, $2, now() + $3::interval, now() + $4::interval, $5) returning id`, [id, kind, from, to, A])).rows[0].id;
+  assert.equal((await av()).state, 'ledig');
+  const later = await add('reserved', '20 days', '30 days'); assert.deepEqual([(await av()).state, (await av()).next_kind], ['ledig', 'reserved']);
+  const res = await add('reserved', '-1 day', '5 days 12 hours'); assert.deepEqual([(await av()).state, (await av()).days_remaining], ['reserverad', 6]);
+  assert.equal((await publicPage('IC325-3')).rows[0].m.availability.state, 'reserverad');
+  const hire = await add('rental', '-1 hour', '2 days 12 hours'); assert.deepEqual([(await av()).state, (await av()).days_remaining], ['uthyrd', 3]);
+  await as('authenticated', A, 'update public.calendar_events set cancelled_at = now() where id = any ($1)', [[later, res, hire]]); assert.equal((await av()).state, 'ledig');
+});
 await denied('an event cannot claim another user as its creator', () => as('authenticated', M, `insert into public.calendar_events (machine_id,kind,starts_at,ends_at,created_by) values ($1,'rental',now(),now()+interval '1 day',$2)`, [m1.id, A]));
 await denied('an event must end after it starts', () => as('authenticated', M, `insert into public.calendar_events (machine_id,kind,starts_at,ends_at,created_by) values ($1,'rental',now(),now()-interval '1 day',$2)`, [m1.id, M]));
 await denied('events are not deletable', () => as('authenticated', M, `delete from public.calendar_events`));

@@ -1,7 +1,7 @@
 // Maskiner: the fleet at a glance - filter by state, search, add a machine (admin).
 import { html, delegate, $, formField, fmtDateTime, modelPic } from '../util.js';
 import { icon, openDialog, confirmDialog, toast } from '../ui.js';
-import { stateLabel, daysRemainingLabel } from '../../modules/availability.js';
+import { stateLabel, stateClass, daysRemainingLabel } from '../../modules/availability.js';
 import { nextMachineNumber } from '../../modules/machine-number.js';
 import { dueTasks } from '../../modules/service-due.js';
 import { boardOrder, isLive, STATUS_LABEL as INSP_STATUS } from '../../modules/checklist.js';
@@ -46,13 +46,12 @@ export async function render(ctx) {
   const mem = ctx.mem || { get: (k, d) => d, set() {} };          // (an old main.js in a stale tab has none)
   let filter = mem.get('filter', 'alla'); let q = mem.get('q', '');      // kept when you open a machine and come back
   const stateOf = (m) => (m.availability || { state: 'ledig' }).state;
-  const stateClass = (s) => (s === 'ledig' ? 'ok' : s === 'service' ? 'service' : 'rental');
 
   const card = (m) => {
     const a = m.availability || { state: 'ledig' };
     return html`<a class="card click fleet-card plain" href="#/m/${encodeURIComponent(m.number)}">
       <div class="row fleet-head${equipmentOn(machines, m.id).length ? ' geared' : ''}" style="align-items:flex-start"><span class="fleet-pics">${modelPic(m.model_code, { cls: 'fleet-photo', size: 64 })}${equipmentOn(machines, m.id).map((g) => html`<span class="fleet-plus" aria-hidden="true">+</span><span class="gear-hit" data-act="opengear" data-n="${g.number}" title="Öppna ${g.number}">${modelPic(g.model_code, { cls: 'fleet-gear', size: 40 })}</span>`)}</span><div class="grow"><div class="no">${m.number}</div><div class="muted">${m.name || m.model_name}</div>${m.model_manufacturer ? html`<div class="muted small mfr">${m.model_manufacturer}</div>` : ''}</div>
-        <span class="badge ${stateClass(a.state)}"><span class="dot"></span>${stateLabel(a)}</span></div>
+        <span class="badge ${stateClass(a)}"><span class="dot"></span>${stateLabel(a)}</span></div>
       ${a.state !== 'ledig' && a.days_remaining ? html`<div class="small">${daysRemainingLabel(a.days_remaining)}</div>` : ''}
       ${(() => { const on = equipmentOn(machines, m.id); const host = hostOf(machines, m); return on.length ? html`<div class="small equip-note">Utrustad med ${on.map((g) => g.model_name || g.model_code).join(' + ')}</div>` : host ? html`<div class="small equip-note">Sitter på ${host.number}</div>` : ''; })()}
       <div class="meta"><span class="grow">${m.model_name}${m.serial ? ` · ${m.serial}` : ''}</span>${(m.accessories || []).map((x) => html`<span class="badge">${x}</span>`)}</div>
@@ -68,12 +67,12 @@ export async function render(ctx) {
     return rows.length ? html`${mach.length ? html`<div class="grid">${mach.map(card)}</div>` : ''}${gear.length ? html`<h3 class="fleet-sub">Tillbehör och utrustning <span class="count">${gear.length}</span></h3><div class="grid">${gear.map(card)}</div>` : ''}` : html`<div class="empty">${machines.length ? 'Inga maskiner matchar.' : 'Inga maskiner än.'}${ctx.isAdmin && !machines.length ? html`<br>Lägg till den första med knappen <b>Ny maskin</b>.` : ''}</div>`;
   };
 
-  const counts = { alla: machines.length, ledig: 0, uthyrd: 0, service: 0 };
+  const counts = { alla: machines.length, ledig: 0, uthyrd: 0, reserverad: 0, service: 0 };
   machines.forEach((m) => { counts[stateOf(m)]++; });
 
-  // the four tiles are the fleet's state at a glance AND its filter
-  const TILES = [['alla', 'Alla', 'all'], ['ledig', 'Lediga', 'ok'], ['uthyrd', 'Uthyrda', 'rental'], ['service', 'Service', 'service']];
-  const HEADING = { alla: 'Maskinpark', ledig: 'Lediga maskiner', uthyrd: 'Uthyrda maskiner', service: 'På service' };
+  // the tiles are the fleet's state at a glance AND its filter
+  const TILES = [['alla', 'Alla', 'all'], ['ledig', 'Lediga', 'ok'], ['uthyrd', 'Uthyrda', 'rental'], ['reserverad', 'Reserverade', 'reserved'], ['service', 'Service', 'service']];
+  const HEADING = { alla: 'Maskinpark', ledig: 'Lediga maskiner', uthyrd: 'Uthyrda maskiner', reserverad: 'Reserverade maskiner', service: 'På service' };
   const SIZE_ICON = { stora: 'cardbig', kompakt: 'cardmid', mini: 'cardsmall' };
   const today = todayStockholm();
   const dateLine = `${new Intl.DateTimeFormat('sv-SE', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/Stockholm' }).format(new Date())} · vecka ${isoWeek(today)}`;

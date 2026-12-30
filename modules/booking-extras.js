@@ -58,6 +58,29 @@ export function groupMates(events, event) {
   return (events || []).filter((x) => x.group_id === event.group_id && x.id !== event.id && !x.cancelled_at);
 }
 
+/**
+ * For the calendar: what was booked together is ONE line, "MRC30-1 + ID800-1 + MA5002ID-1", the machine first. Only bookings of the same kind and
+ * exactly the same period are joined, so one that was moved shows on its own. `machineId`: only lines that this machine is in.
+ * A line is the machine's own booking (its id opens it) with the numbers in machine_number and every booking in `together`. Cancelled ones are left out.
+ */
+export function joinTogether(events, machineId = '') {
+  const lines = new Map();
+  for (const e of events || []) {
+    if (e.cancelled_at) continue;
+    const key = [e.group_id || e.id, e.kind, new Date(e.starts_at).getTime(), new Date(e.ends_at).getTime()].join('|');      // the main booking of a request has no group of its own: the others carry its id
+    if (!lines.has(key)) lines.set(key, []); lines.get(key).push(e);
+  }
+  const out = [];
+  for (const list of lines.values()) {
+    if (machineId && !list.some((e) => e.machine_id === machineId)) continue;
+    const goesWith = (e) => list.some((x) => x !== e && (e.options || []).some((o) => o === `Till ${x.machine_number}` || o === `Med ${x.machine_number}`));
+    const rank = (e) => (e.group_id && e.group_id !== e.id && goesWith(e) ? 1 : 0);
+    const together = list.slice().sort((a, b) => rank(a) - rank(b) || (a.group_id ? 1 : 0) - (b.group_id ? 1 : 0) || String(a.machine_number).localeCompare(String(b.machine_number), 'sv', { numeric: true }));
+    out.push({ ...(together.find((e) => e.machine_id === machineId) || together[0]), machine_number: together.map((e) => e.machine_number).join(' + '), together });
+  }
+  return out;
+}
+
 /** at most 10 short option texts, as the database stores them */
 export function cleanOptions(list) {
   return (Array.isArray(list) ? list : []).map((x) => clean(x, 80)).filter(Boolean).slice(0, 10);

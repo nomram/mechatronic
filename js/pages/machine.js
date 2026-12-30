@@ -2,7 +2,7 @@
 // the QR label (#/m/IC325-1) or from the list. Tabs are routes: #/m/<number>/<tab>[/<id>].
 import { html, raw, delegate, $, formField, labelUrl, modelPic, fmtDate, fmtDateTime } from '../util.js';
 import { icon, openDialog, confirmDialog, toast } from '../ui.js';
-import { stateLabel, daysRemainingLabel } from '../../modules/availability.js';
+import { stateLabel, stateClass, bookedAfter, daysRemainingLabel } from '../../modules/availability.js';
 import { formatRange, isoToStockholm, stockholmToIso, todayStockholm } from '../../modules/calendar-range.js';
 import { rentalDays } from '../../modules/range-pick.js';
 import { dueTasks, sortDue, latestHours, oddHours, STATUS_LABEL } from '../../modules/service-due.js';
@@ -52,7 +52,7 @@ export async function render(ctx) {
       ${m.archived_at ? html`<span class="badge danger">Arkiverad</span>` : ''}
       <button class="btn" data-act="callmachine">${icon('phone', 18)} Samtal</button>
       <a class="btn" href="#/assistent?maskin=${encodeURIComponent(m.number)}">${icon('spark', 18)} Fråga om den</a>
-      <span class="badge ${m.availability.state === 'ledig' ? 'ok' : m.availability.state === 'service' ? 'service' : 'rental'}"><span class="dot"></span>${stateLabel(m.availability)}${m.availability.days_remaining ? ' · ' + daysRemainingLabel(m.availability.days_remaining) : ''}</span></div>
+      <span class="badge ${stateClass(m.availability)}"><span class="dot"></span>${stateLabel(m.availability)}${m.availability.days_remaining ? ' · ' + daysRemainingLabel(m.availability.days_remaining) : ''}</span></div>
     <nav class="tabs" aria-label="Maskinflikar">${TABS.map(([k, l]) => html`<a href="#/m/${encodeURIComponent(m.number)}${k ? '/' + k : ''}" aria-current="${(tab || '') === k || (k === 'besiktning' && tab === 'besiktning') ? 'page' : 'false'}">${l}</a>`)}</nav></div>`;
 
   const views = { '': overview, tillganglighet: availabilityTab, historik: historyTab, service: serviceTab, besiktning: inspectionTab, etikett: labelTab };
@@ -112,7 +112,7 @@ async function overview(ctx, m, fleet = []) {
         </div>
       </div>
       ${partners.length ? html`<section class="panel" id="fits"><div class="panel-head">${icon('machine', 20)}<h2>Passar bra med</h2><span class="count">${partners.length}</span><span class="grow"></span><span class="muted small">Hyr maskinen tillsammans med ${m.number}</span></div>
-        ${partners.map((p) => html`<div class="item"><a class="grow plain" href="#/m/${encodeURIComponent(p.number)}"><span class="title">${p.number}</span> <span class="muted">${p.name || p.model_name}</span> <span class="badge ${(p.availability || {}).state === 'ledig' ? 'ok' : (p.availability || {}).state === 'service' ? 'service' : 'rental'}"><span class="dot"></span>${stateLabel(p.availability || { state: 'ledig' })}</span></a>
+        ${partners.map((p) => html`<div class="item"><a class="grow plain" href="#/m/${encodeURIComponent(p.number)}"><span class="title">${p.number}</span> <span class="muted">${p.name || p.model_name}</span> <span class="badge ${stateClass(p.availability)}"><span class="dot"></span>${stateLabel(p.availability || { state: 'ledig' })}</span></a>
           <button class="btn sm primary" data-act="rentwith" data-id="${p.id}">${icon('basket', 16)} Hyr ut med ${m.number}</button></div>`)}</section>` : ''}
       ${running.length || notes.length || wanted.length ? html`<section class="panel"><div class="panel-head">${icon('wrench', 20)}<h2>Pågående arbete</h2><span class="grow"></span><span class="muted small">Syns bara för mekaniker</span></div>
         ${running.map((i) => html`<a class="item" href="${inspUrl(i.id)}">${icon('checklist', 20)}<span class="grow"><span class="title">${i.name}</span> <span class="badge ${i.status === 'paused' ? 'service' : ''}">${INSP_STATUS[i.status]}</span>${i.faults ? html` <span class="badge danger">${i.faults} fel</span>` : ''}<br><span class="muted small">Mottagen ${fmtDateTime(i.created_at)}${i.started_by_name ? ' av ' + i.started_by_name : ''} · ${i.done}/${i.total} signerade</span></span>${icon('next', 16)}</a>`)}
@@ -261,7 +261,7 @@ async function availabilityTab(ctx, m) {
   return {
     html: html`<div class="stack">
       <div class="card flat"><div class="row wrap"><div class="grow"><div style="font-size:22px;font-weight:500">${stateLabel(a)}${a.days_remaining ? ' · ' + daysRemainingLabel(a.days_remaining) : ''}</div>
-        <div class="muted">${a.inspecting ? 'Ledig när besiktningen är klar' : a.until ? 'Ledig igen ' + fmtDate(a.until) : a.next_start ? 'Nästa bokning ' + fmtDate(a.next_start) : 'Inga kommande bokningar'}</div></div>
+        <div class="muted">${a.inspecting ? 'Ledig när besiktningen är klar' : bookedAfter(a) ? 'Reserverad direkt efter, från ' + fmtDate(a.next_start) : a.until ? 'Ledig igen ' + fmtDate(a.until) : a.next_start ? 'Nästa bokning ' + fmtDate(a.next_start) : 'Inga kommande bokningar'}</div></div>
         <button class="btn primary" data-act="book">${icon('add', 18)} Ny bokning</button></div></div>
       ${events.length ? html`<div class="card"><div class="list">${events.map(row)}</div></div>` : html`<div class="empty">Inga bokningar de senaste 60 dagarna eller kommande året.</div>`}
     </div>`,

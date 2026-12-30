@@ -5,7 +5,7 @@ import { html, asHtml, modelPic } from './util.js';
 import { icon, openDialog, toast } from './ui.js';
 import { fits, takesEquipment, equipmentOn, locked, lockText } from '../modules/equipment.js';
 import { effective, check, stage, unstage, stale, describe, applyOrder, pileOrder, toFront } from '../modules/card-draft.js';
-import { stateLabel, daysRemainingLabel } from '../modules/availability.js';
+import { stateLabel, stateClass, daysRemainingLabel } from '../modules/availability.js';
 import { specItems } from '../modules/spec-list.js';
 import { DRILL_UNITS } from '../modules/drill-units.js';
 import { openEventDialog } from './pages/event-dialog.js';
@@ -43,7 +43,7 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
   const badge = (u) => {
     const a = u.availability || { state: 'ledig' };
     if (isGear(u) && hostNow(u.id) && a.state === 'ledig') return html`<span class="badge ok"><span class="dot"></span>Kopplad</span>`;
-    return html`<span class="badge ${a.state === 'ledig' ? 'ok' : a.state === 'service' ? 'service' : 'rental'}"><span class="dot"></span>${stateLabel(a)}</span>`;
+    return html`<span class="badge ${stateClass(a)}"><span class="dot"></span>${stateLabel(a)}</span>`;
   };
   // a round mark on the picture: what is connected (or, on a piece of equipment, the machine it is on) with its own small ×
   const tile = (u, m, cls) => {

@@ -3,7 +3,7 @@
 // It never shows repair history, notes, serial or order numbers: the database's public_machine() does not return them.
 import { html, raw, delegate, $, labelUrl, modelPic, fmtDate, formField } from '../util.js';
 import { icon, logoMark, openDialog, toast } from '../ui.js';
-import { stateLabel, daysRemainingLabel } from '../../modules/availability.js';
+import { stateLabel, bookedAfter, daysRemainingLabel } from '../../modules/availability.js';
 import { isJpegDataUrl } from '../../modules/machine-images.js';
 import { prolongMessage, mailtoLink, smsLink, telLink, shareLinks, normalizePhone } from '../../modules/contact-links.js';
 import { cleanUrl } from '../../modules/sanitize.js';
@@ -74,14 +74,14 @@ async function machinePage(ctx) {
         <div class="num">${m.number}</div>
         ${m.name ? html`<div class="muted">${m.name}</div>` : ''}
         <div class="spacer"></div>${stateBadge(a)}
-        ${a.state !== 'ledig' && a.until ? html`<p class="muted" style="margin-top:12px">Ledig igen ${fmtDate(a.until)}</p>` : ''}
+        ${a.state !== 'ledig' && a.until && !bookedAfter(a) ? html`<p class="muted" style="margin-top:12px">Ledig igen ${fmtDate(a.until)}</p>` : ''}
         ${a.inspecting ? html`<p class="muted" style="margin-top:12px">Kontrolleras efter återlämning</p>` : ''}
         ${a.next_start && a.state === 'ledig' ? html`<p class="muted" style="margin-top:12px">Nästa bokning börjar ${fmtDate(a.next_start)}</p>` : ''}
       </div>
 
       <div class="act-panel">
         ${canRing ? html`<button class="btn primary big act-main" data-act="ring">${icon('phone', 20)} Ring en mekaniker</button>` : ''}
-        ${a.state !== 'ledig' && !a.inspecting ? html`<button class="btn primary big act-main" data-act="prolong">${icon('calendar', 20)} Förläng hyran</button>` : ''}
+        ${a.state !== 'ledig' && a.state !== 'reserverad' && !a.inspecting ? html`<button class="btn primary big act-main" data-act="prolong">${icon('calendar', 20)} Förläng hyran</button>` : ''}
         <div class="actions-big">
         ${phone ? html`<a class="btn big" href="${telLink(phone)}" data-native="1">${icon('phone', 20)} Ring ${c.name || ''}</a>` : ''}
         ${m.manual_model ? html`<a class="btn big" href="#/manual/${encodeURIComponent(m.manual_model)}">${icon('book', 20)} Manual</a>` : manual ? html`<a class="btn big" href="${manual}" target="_blank" rel="noopener noreferrer" data-native="1">${icon('book', 20)} Manual</a>` : ''}

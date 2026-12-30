@@ -8,7 +8,7 @@ import { monthGrid, weekDays, monthName, normalizeRange, eventOnDay, formatRange
 import { addDays, dayInfo, isoWeek } from '../../modules/holidays-se.js';
 import { layoutWeek } from '../../modules/calendar-layout.js';
 import { weekEnd } from '../../modules/range-pick.js';
-import { freeMachines } from '../../modules/booking-extras.js';
+import { freeMachines, joinTogether } from '../../modules/booking-extras.js';
 
 const FULL_KEY = 'mp_cal_fullday';
 const FREE_KEY = 'mp_cal_free';
@@ -31,7 +31,7 @@ export async function render(ctx) {
   const first = state.view === 'month' ? weeks[0][0] : days7[0];
   const last = state.view === 'month' ? weeks[weeks.length - 1][6] : days7[6];
   const [machines, events] = await Promise.all([api.machines.list(), api.events.list({ from: stockholmToIso(addDays(first, -1), '00:00'), to: stockholmToIso(addDays(last, 2), '00:00') })]);
-  const evs = events.filter((e) => !state.machine || e.machine_id === state.machine);
+  const evs = joinTogether(events, state.machine);      // what was booked together is one line
   const byId = new Map(events.map((e) => [e.id, e]));
   // which machines are free on a day (when "Visa lediga" is on); with one machine chosen above, the OTHER machines are the interesting ones
   const others = machines.filter((m) => !state.machine || m.id !== state.machine);

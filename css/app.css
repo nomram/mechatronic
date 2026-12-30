@@ -169,6 +169,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .badge.ok { background: var(--ok-soft); color: var(--ok); }
 .badge.rental { background: var(--primary-soft); color: var(--rental); }
 .badge.service { background: var(--warn-soft); color: var(--warn); }
+.badge.reserved, .state.reserverad { background: color-mix(in srgb, var(--reserved) 14%, var(--bg)); color: color-mix(in srgb, var(--reserved) 78%, var(--text)); }
 .badge.danger { background: var(--danger-soft); color: var(--danger); }
 .count { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 7px; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: 12px; font-weight: 650; }
 .dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: currentColor; }
@@ -273,6 +274,7 @@ details.panel-foot summary { cursor: pointer; }
 .hero::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 4px; background: var(--ok); }
 .hero.uthyrd::before { background: var(--rental); }
 .hero.service::before { background: var(--service); }
+.hero.reserverad::before { background: var(--reserved); }
 .hero .num { font: 700 44px/1.1 var(--font-display); letter-spacing: -.03em; margin: 4px 0; }
 .state { display: inline-flex; align-items: center; gap: 10px; padding: 8px 16px; border-radius: 999px; font-size: 15px; font-weight: 600; }
 .list .state { padding: 4px 12px; font-size: 12.5px; gap: 7px; }
@@ -1833,7 +1835,7 @@ body:has(.mk-bar) .fab { display: none; }                  /* the bar takes thei
 .lock-note { display: flex; gap: 6px; align-items: flex-start; margin-top: 6px; font-size: 13px; color: var(--muted); }
 .lock-note svg { flex: none; margin-top: 2px; }
 .gear-lock { position: absolute; top: -5px; right: -5px; width: 18px; height: 18px; border-radius: 50%; background: #6d7587; color: #fff; display: grid; place-items: center; cursor: help; }
-.fleet-filter .dot.ok { background: var(--ok); } .fleet-filter .dot.rental { background: var(--rental); } .fleet-filter .dot.service { background: var(--service); }
+.fleet-filter .dot.ok { background: var(--ok); } .fleet-filter .dot.rental { background: var(--rental); } .fleet-filter .dot.service { background: var(--service); } .fleet-filter .dot.reserved { background: var(--reserved); }
 
 /* the audit log: what changed, field by field, and everything about a row when it is opened */
 table.t.audit td, table.t.audit th { padding-left: 8px; padding-right: 8px; }

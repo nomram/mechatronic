@@ -7,8 +7,9 @@ import { DRILL_UNITS } from '../modules/drill-units.js';
 import { html, modelPic } from './util.js';
 import { icon, openDialog, toast } from './ui.js';
 import { gearList, hostOf, fits } from '../modules/equipment.js';
+import { stateLabel } from '../modules/availability.js';
 
-const stateText = (a) => ({ ledig: 'Ledig', uthyrd: 'Uthyrd', service: 'På service' }[(a || {}).state] || '');
+const stateText = (a) => (a && stateLabel(a)) || '';
 
 /** @returns {Promise<boolean>} true when something was connected */
 export async function openConnectDialog({ api, machines, machine }) {

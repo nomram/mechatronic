@@ -56,7 +56,7 @@ export function createLookups({ api, rag, manualCodes, readManuals, nearManuals 
       const [tasks, records, evs, parts] = await Promise.all([api.service.tasks(m.model_code), api.service.records(m.id), events(today, end), once('parts', () => api.parts.list())]);
       const a = m.availability || {}; const due = dueTasks(tasks, records).filter((d) => d.status === 'overdue' || d.status === 'soon'); const host = hostOf(all, m); const gear = equipmentOn(all, m.id);
       const mine = evs.filter((e) => e.machine_id === m.id); const open = parts.filter((p) => p.machine_id === m.id && (p.status === 'requested' || p.status === 'ordered'));
-      const state = !a.state || a.state === 'ledig' ? 'ledig' : `${a.state === 'service' ? 'på service' : 'uthyrd'} till ${a.until ? eventDays({ starts_at: 0, ends_at: a.until }).to : 'vidare'}`;
+      const state = !a.state || a.state === 'ledig' ? 'ledig' : `${{ service: 'på service', reserverad: 'reserverad' }[a.state] || 'uthyrd'} till ${a.until ? eventDays({ starts_at: 0, ends_at: a.until }).to : 'vidare'}`;
       const text = [
         `${m.number} ${m.name || ''} (${m.model_code})${m.serial ? ', serienr ' + m.serial : ''}: ${state}.`,
         m.location_text ? `Plats: ${m.location_text}.` : 'Plats: inte angiven.',

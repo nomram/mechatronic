@@ -27,7 +27,7 @@ export function buildContext(d, { maxChars = 6500 } = {}) {
   for (const m of d.machines || []) {
     const a = m.availability || {}; const du = (d.due || {})[m.number] || {};
     const status = a.state === 'ledig' || !a.state ? `ledig${a.next_start ? `, nästa bokning ${todayStockholm(new Date(a.next_start))}` : ''}`
-      : `${a.state === 'service' ? 'på service' : 'uthyrd'} till ${String(a.until || '').slice(0, 10)} (${a.days_remaining} dagar kvar)`;
+      : `${{ service: 'på service', reserverad: 'reserverad' }[a.state] || 'uthyrd'} till ${String(a.until || '').slice(0, 10)} (${a.days_remaining} dagar kvar)`;
     const svc = du.overdue || du.soon ? `försenat ${du.overdue || 0}, snart ${du.soon || 0}${du.tasks && du.tasks.length ? ` [${du.tasks.slice(0, 2).map((x) => one(x, 50)).join('; ')}]` : ''}` : 'inget försenat';
     lines.push(`${m.number} | ${one(m.name, 40) || '-'} | ${m.model_code || m.model || '-'} | ${status} | ${svc}${m.notes ? ' | ' + one(m.notes, 90) : ''}${m.accessories && m.accessories.length ? ' | tillbehör: ' + m.accessories.join(', ') : ''}`);
   }
