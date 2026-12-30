@@ -1693,8 +1693,10 @@ form > .form-h:first-child { margin-top: 0; }
 .mk-under[data-i="2"] { z-index: 3; --y: -70px; --s: .9; }
 .mk-under[data-i="3"] { z-index: 2; --y: -104px; --s: .85; }
 .mk-tab { position: absolute; left: 0; right: 0; top: 0; z-index: 9; display: flex; align-items: flex-start; gap: 8px; height: 40px; padding: 7px 12px; background: var(--bg); text-align: left; }   /* the tab's heading, on a card that is on its way back */
-.mk-tab b { font-size: 14px; } .mk-tab small { margin-left: auto; font-size: 11.5px; font-weight: 700; color: var(--ok); white-space: nowrap; } .mk-tab.add small { color: var(--warn); } .mk-tab.drop small { color: var(--danger); }
-.mk-under > b { font-size: 14px; } .mk-under > small { margin-left: auto; font-size: 11.5px; font-weight: 700; color: var(--ok); white-space: nowrap; }
+.mk-tab b { font-size: 14px; } .mk-tab small { margin-left: auto; font-size: 11.5px; font-weight: 700; color: var(--st, var(--ok)); white-space: nowrap; } .mk-tab.add small { color: var(--warn); } .mk-tab.drop small { color: var(--danger); }
+.mk-under > b { font-size: 14px; } .mk-under > small { margin-left: auto; font-size: 11.5px; font-weight: 700; color: var(--st, var(--ok)); white-space: nowrap; }
+/* "Kopplad" has the colour of the state on the card in front */
+.mk-stack.st-rental { --st: var(--rental); } .mk-stack.st-service { --st: var(--warn); } .mk-stack.st-reserved { --st: color-mix(in srgb, var(--reserved) 78%, var(--text)); }
 .mk-under.add { border-style: dashed; } .mk-under.add > small { color: var(--warn); }
 .mk-under.drop { border-style: dashed; opacity: .6; } .mk-under.drop > small { color: var(--danger); }
 .mk-under.add, .mk-under.drop { border-top-style: solid; }
@@ -1720,9 +1722,13 @@ form > .form-h:first-child { margin-top: 0; }
 .mk-facts small { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
 .mk-facts b { display: block; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mk-tiles { position: absolute; right: 7px; bottom: 6px; display: flex; flex-direction: column; gap: 6px; }
+/* the round marks are as big as the picture has room for: one or two large, three smaller, four and more in two columns */
+.mk-tiles:has(> :nth-child(3)) { --b: 40px; gap: 4px; }
+.mk-tiles:has(> :nth-child(4)) { display: grid; grid-template-columns: auto auto; direction: rtl; } .mk-tile { direction: ltr; }
+@media (max-width: 600px) { .mk-tiles:not(:has(> :nth-child(3))) { --b: 60px; } }
 .mk-tile { position: relative; --t: var(--ok); } .mk-tile.add { --t: var(--warn); } .mk-tile.drop { --t: var(--danger); } .mk-tile.home { --t: var(--muted); }
 .mk-tile::before { content: ''; position: absolute; inset: -3px -14px; }                  /* "close to it" counts as on it */
-.mk-badge { position: relative; width: 48px; height: 48px; border-radius: 50%; border: 3px solid var(--c); background: #fff; padding: 5px; display: grid; place-items: center; overflow: hidden; cursor: pointer; box-shadow: 0 0 9px rgba(0, 0, 0, .28); transition: transform .2s, box-shadow .2s; }
+.mk-badge { position: relative; width: var(--b, 48px); height: var(--b, 48px); border-radius: 50%; border: 3px solid var(--c); background: #fff; padding: 5px; display: grid; place-items: center; overflow: hidden; cursor: pointer; box-shadow: 0 0 9px rgba(0, 0, 0, .28); transition: transform .2s, box-shadow .2s; }
 .mk-badge > .mk-pic, .mk-badge > .mk-pic img { width: 100% !important; height: 100% !important; object-fit: contain; border: 0; background: none; }
 .mk-badge > .mk-nopic svg { width: 26px; height: 26px; }
 .mk-tile.add .mk-badge { border-style: dashed; border-color: var(--warn); } .mk-tile.drop .mk-badge { border-style: dashed; border-color: var(--danger); opacity: .55; }   /* not sent yet */
@@ -1730,14 +1736,14 @@ form > .form-h:first-child { margin-top: 0; }
 .mk-tile em { display: none; position: absolute; right: calc(100% + 8px); top: 50%; transform: translateY(-50%); padding: 3px 10px; border-radius: 999px; background: var(--t); color: var(--bg); font: 700 11.5px var(--font); white-space: nowrap; pointer-events: none; }
 .mk-tile.lit em { display: block; }
 .mk-x { position: absolute; top: -3px; right: -3px; z-index: 1; width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 2px solid var(--bg); background: #6d7587; color: #fff; display: grid; place-items: center; opacity: 0; pointer-events: none; cursor: pointer; transition: opacity .15s; }
-.mk-x:not(.back)::before, .mk-x:not(.back)::after { content: ''; position: absolute; left: 50%; top: 50%; width: 10px; height: 2px; border-radius: 1px; background: currentColor; transform: translate(-50%, -50%) rotate(45deg); }   /* drawn, so it sits dead centre in every font */
-.mk-x:not(.back)::after { transform: translate(-50%, -50%) rotate(-45deg); }
+.mk-x:not(.mk-undo)::before, .mk-x:not(.mk-undo)::after { content: ''; position: absolute; left: 50%; top: 50%; width: 10px; height: 2px; border-radius: 1px; background: currentColor; transform: translate(-50%, -50%) rotate(45deg); }   /* drawn, so it sits dead centre in every font */
+.mk-x:not(.mk-undo)::after { transform: translate(-50%, -50%) rotate(-45deg); }
 .mk-x svg { display: block; }
 .mk-x:hover { background: #9a524d; }
 .mk-tile.near .mk-x, .mk-tile:focus-within .mk-x { opacity: 1; pointer-events: auto; }
 @media (hover: hover) { .mk-tile:hover .mk-x { opacity: 1; pointer-events: auto; } }
-:root[data-cards="mini"] .mk-x { width: 20px; height: 20px; top: -8px; right: -8px; }                  /* the small marks: the cross stays clear of their middle */
-@media (pointer: coarse) { .mk-x { width: 28px; height: 28px; top: -8px; right: -8px; } :root[data-cards="mini"] .mk-x { width: 24px; height: 24px; top: -11px; right: -11px; } }   /* a finger needs more to hit */
+.mk-tiles:has(> :nth-child(3)) .mk-x { width: 20px; height: 20px; top: -8px; right: -8px; }                  /* the small marks: the cross stays clear of their middle */
+@media (pointer: coarse) { .mk-x { width: 28px; height: 28px; top: -8px; right: -8px; } .mk-tiles:has(> :nth-child(3)) .mk-x { width: 24px; height: 24px; top: -11px; right: -11px; } }   /* a finger needs more to hit */
 /* the choices under a card come when it is pointed at (or reached with Tab). One row, so it fits in the space between the rows and never covers the next card */
 .mk-menu { position: absolute; top: 100%; left: -9px; right: -9px; z-index: 9; display: flex; justify-content: center; padding-top: 5px; visibility: hidden; opacity: 0; transform: translateY(-3px); transition: opacity .15s, transform .15s, visibility .15s; }
 .mk-stack:has(:focus-visible) .mk-menu { visibility: visible; opacity: 1; transform: none; }
@@ -1798,11 +1804,12 @@ form > .form-h:first-child { margin-top: 0; }
 :root[data-cards] .mk-top { padding: 7px 11px 0; }
 :root[data-cards] .mk-no { font-size: 17px; }
 :root[data-cards] .mk-art { flex: 1 1 0; min-height: 0; margin: 6px 8px 8px; }
-:root[data-cards] .mk-tiles { gap: 4px; } :root[data-cards] .mk-badge { width: 42px; height: 42px; padding: 4px; }
+:root[data-cards] .mk-tiles { gap: 4px; } :root[data-cards] .mk-tiles:not(:has(> :nth-child(3))) { --b: 56px; } :root[data-cards] .mk-badge { padding: 4px; }
+:root[data-cards] .mk-art.has > .mk-pic { transform: translateX(-9%) scale(.82); }      /* the machine makes room for them */
 :root[data-cards] .mk-menu { padding-top: 4px; }
 :root[data-cards] .mk-choices { gap: 2px; padding: 2px; }
 :root[data-cards] .mk-choices .btn { height: 32px; min-height: 32px; padding: 0 8px; font-size: 11.5px; }
-:root[data-cards] .mk-lock::after { width: 150px; }
+:root[data-cards] .mk-lock::after { width: 150px; right: 58px; }
 @media (max-width: 600px) {                                  /* a phone: two beside each other, the choices in two rows under each */
   :root[data-cards] .mk-grid { grid-template-columns: 1fr 1fr; gap: 86px 8px; padding-bottom: 88px; }
   :root[data-cards] .mk-stack { max-width: none; }
@@ -1811,7 +1818,8 @@ form > .form-h:first-child { margin-top: 0; }
   :root[data-cards] .mk-choices { width: 100%; flex-wrap: wrap; gap: 4px; padding: 0; border: 0; background: none; box-shadow: none; }
   :root[data-cards] .mk-choices .btn { flex: 1 1 40%; height: 36px; min-height: 36px; padding: 0 4px; }
 }
-@media (min-width: 601px) { :root[data-cards] .mk-choices:has(.btn:nth-child(4)) .mk-w { display: none; } }   /* four choices: + and − alone, or the row is wider than the card */
+@media (min-width: 601px) { :root[data-cards] .mk-choices:has(.btn:nth-child(4)) .mk-w { display: none; } }
+@media (max-width: 600px) { :root:not([data-cards]) .mk-choices:has(.btn:nth-child(4)) .mk-w { display: none; } }   /* four choices: + and − alone, or the row is wider than the card (and the words break in two) */
 /* "mini": smaller again, and the two accessory buttons are only + and − so that the choices still fit in one row under the card */
 :root[data-cards="mini"] .mk-grid { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 40px 6px; padding-bottom: 42px; }
 :root[data-cards="mini"] .mk-stack { max-width: 196px; padding-top: calc(var(--n, 0) * 28px); }
@@ -1822,9 +1830,9 @@ form > .form-h:first-child { margin-top: 0; }
 :root[data-cards="mini"] .mk-top { flex-direction: column; gap: 2px; padding: 5px 9px 0; } :root[data-cards="mini"] .mk-top small, :root[data-cards="mini"] .mk-w { display: none; }
 :root[data-cards="mini"] .mk-no { font-size: 15.5px; line-height: 1.25; } :root[data-cards="mini"] .mk-top .badge { font-size: 11px; padding: 1px 7px; min-height: 0; height: auto; }
 :root[data-cards="mini"] .mk-art { margin: 5px 6px 6px; border-radius: 9px; }
-:root[data-cards="mini"] .mk-tiles { right: 4px; bottom: 4px; gap: 2px; } :root[data-cards="mini"] .mk-badge { width: 32px; height: 32px; padding: 3px; border-width: 2px; }
+:root[data-cards="mini"] .mk-tiles { right: 4px; bottom: 4px; gap: 2px; } :root[data-cards="mini"] .mk-tiles:not(:has(> :nth-child(3))) { --b: 48px; } :root[data-cards="mini"] .mk-tiles:has(> :nth-child(3)) { --b: 33px; } :root[data-cards="mini"] .mk-badge { padding: 3px; }
 :root[data-cards="mini"] .mk-choices .btn { height: 28px; min-height: 28px; padding: 0 9px; }
-:root[data-cards="mini"] .mk-lock::after { width: 108px; right: 38px; bottom: -8px; padding: 6px 8px; font-size: 11px; }
+:root[data-cards="mini"] .mk-lock::after { width: 100px; right: 50px; bottom: -8px; padding: 6px 8px; font-size: 11px; }
 @media (max-width: 600px) {
   :root[data-cards="mini"] .mk-grid { grid-template-columns: 1fr 1fr; gap: 50px 8px; padding-bottom: 52px; }
   :root[data-cards="mini"] .mk-stack { max-width: none; }

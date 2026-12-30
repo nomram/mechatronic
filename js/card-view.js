@@ -40,9 +40,11 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
   const word = (g, m) => ({ ok: 'Kopplad', add: draft[g] && draft[g].base ? 'Flyttas hit' : 'Läggs till', drop: hostNow(g) ? `Flyttas till ${by(hostNow(g)).number}` : 'Tas bort' }[mode(g, m)]);
 
   const picture = (u, size) => modelPic(u.model_code, { cls: 'mk-pic', size }) || html`<span class="mk-nopic">${icon('machine', 40)}</span>`;
+  // the colour of a card's state. What is connected and has no booking of its own takes its machine's: nothing green on a machine that is rented out
+  const colour = (u) => { const own = stateClass(u.availability); const h = own === 'ok' && isGear(u) && hostNow(u.id); return h ? stateClass(by(h).availability) : own; };
   const badge = (u) => {
     const a = u.availability || { state: 'ledig' };
-    if (isGear(u) && hostNow(u.id) && a.state === 'ledig') return html`<span class="badge ok"><span class="dot"></span>Kopplad</span>`;
+    if (isGear(u) && hostNow(u.id) && a.state === 'ledig') return html`<span class="badge ${colour(u)}"><span class="dot"></span>Kopplad</span>`;
     return html`<span class="badge ${stateClass(a)}"><span class="dot"></span>${stateLabel(a)}</span>`;
   };
   // a round mark on the picture: what is connected (or, on a piece of equipment, the machine it is on) with its own small ×
@@ -55,7 +57,7 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
     const label = back ? `Ångra ändringen för ${gear.number}` : `Koppla loss ${gear.number} från ${by(m.id).number}`;
     return html`<span class="mk-tile ${cls}" style="--c:${tone(u)}">
       <button type="button" class="mk-badge" data-act="bring" data-unit="${u.id}" data-drag="${cls === 'home' ? '' : u.id}" aria-label="Lägg ${u.number} överst">${picture(u, 40)}</button>
-      <button type="button" class="mk-x ${back ? 'back' : ''}" data-act="${back ? 'undo' : 'off'}" data-unit="${gear.id}" aria-label="${label}" title="${label}">${cls === 'drop' ? icon('undo', 12) : ''}</button>
+      <button type="button" class="mk-x ${cls === 'drop' ? 'mk-undo' : ''}" data-act="${back ? 'undo' : 'off'}" data-unit="${gear.id}" aria-label="${label}" title="${label}">${cls === 'drop' ? icon('undo', 12) : ''}</button>
       <em>${u.number}</em></span>`;
   };
   // how long it is away, the serial number and what else is fitted - the same things the other lists show
@@ -93,7 +95,7 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
   };
   const stack = (m) => {
     const [f, ...behind] = pile(m);
-    return html`<div class="mk-stack" data-stack="${m.id}" style="--n:${Math.min(behind.length, 3)}"><div class="mk-holder">
+    return html`<div class="mk-stack st-${colour(by(f))}" data-stack="${m.id}" style="--n:${Math.min(behind.length, 3)}"><div class="mk-holder">
       ${behind.map((x, i) => html`<button type="button" class="mk-under ${x === m.id ? 'ok' : mode(x, m.id)}" data-i="${Math.min(i + 1, 3)}" data-act="bring" data-unit="${x}" data-drag="${x === m.id || locked(by(x)) ? '' : x}" style="--c:${tone(by(x))}" aria-label="Lägg ${by(x).number} överst"><b>${by(x).number}</b><small>${x === m.id ? 'Maskinen' : locked(by(x)) ? 'Sitter fast' : word(x, m.id)}</small></button>`)}
       <div class="mk-card" data-card="${f}" data-drag="${isGear(by(f)) && !locked(by(f)) ? f : ''}" style="--c:${tone(by(f))}">${face(m, f)}</div>
       </div><div class="mk-menu"><div class="mk-choices">${choices(m, f)}</div></div>

@@ -20,3 +20,13 @@ test('a card can be chosen while another is still landing: every pile has its ow
   assert.match(bring, /real\.style\.opacity = 0; real\.style\.pointerEvents = 'none'/); assert.match(bring, /slot\.style\.opacity = 0; slot\.style\.pointerEvents = 'none'/);
   assert.match(bring, /slot\.style\.opacity = ''; slot\.style\.pointerEvents = ''/); assert.match(read('css/app.css'), /\.mk-flyer\.live \.mk-badge/);
 });
+
+test('the small button on a moved card shares no class with the "back" links (their height made it an oval), and Kopplad follows the state', () => {
+  const js = read('js/card-view.js'); assert.doesNotMatch(js, /mk-x \$\{[^}]*'back'/); assert.match(js, /mk-stack st-\$\{colour\(by\(f\)\)\}/);
+  assert.match(read('css/app.css'), /\.mk-stack\.st-rental \{ --st: var\(--rental\)/);
+});
+
+test('the round marks have a size for one or two and a smaller one from three, in every card size', () => {
+  const css = read('css/app.css'); assert.match(css, /width: var\(--b, 48px\); height: var\(--b, 48px\)/); assert.match(css, /\n\.mk-tiles:has\(> :nth-child\(3\)\) \{ --b: 40px/);
+  assert.match(css, /data-cards="mini"\] \.mk-tiles:not\(:has\(> :nth-child\(3\)\)\) \{ --b: 48px/); assert.match(css, /max-width: 600px\) \{ \.mk-tiles:not\(:has\(> :nth-child\(3\)\)\) \{ --b: 60px/);
+});
