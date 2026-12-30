@@ -1085,6 +1085,21 @@ h2 > svg { margin-right: 4px; color: var(--primary); }
 /* the dates side by side (also when there are no times); with times it is two rows: start and end */
 .dt-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .dt-grid > .hidden { display: none; }
+.rp { isolation: isolate; }
+.m-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 7px 12px 7px 8px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.m-row:hover { border-color: var(--primary); }
+.m-row .grow { min-width: 0; } .m-row .grow b, .m-row .grow .muted { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-pic { width: 44px; height: 44px; flex: none; }
+.m-swap { color: var(--primary); font-weight: 600; font-size: 14px; }
+.m-ask { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.m-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 8px; margin-top: 8px; max-height: 46vh; overflow-y: auto; overscroll-behavior: contain; padding: 2px; }
+.m-title { grid-column: 1 / -1; font-size: 13px; font-weight: 650; color: var(--muted); margin-top: 4px; }
+.lens { gap: 8px; align-items: center; }
+.more-opts > summary { cursor: pointer; color: var(--primary); font-weight: 600; padding: 8px 0; }
+.more-opts[open] > summary { margin-bottom: 6px; }
+dialog .actions > .sumline { flex: 1 1 100%; font-weight: 600; font-size: 14px; }
+.sumline:empty { display: none; }
+.toast.undo { width: max-content; max-width: min(520px, calc(100vw - 24px)); }
 
 /* ---- the call button: same size and shape as the other bar buttons, but tinted in the accent colour ---------------------------------- */
 .icon-btn.call-btn { color: var(--primary); background: color-mix(in srgb, var(--primary) 13%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 28%, transparent); }

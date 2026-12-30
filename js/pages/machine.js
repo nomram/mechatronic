@@ -225,7 +225,7 @@ async function overview(ctx, m, fleet = []) {
         },
         book: async () => { const ms = await api.machines.list(); if (await openEventDialog({ api, machines: ms, machineId: m.id })) ctx.refresh(); },
         rent: async () => { const ms = await api.machines.list(); if (await openEventDialog({ api, machines: ms, machineId: m.id, kind: 'rental' })) ctx.refresh(); },
-        rentwith: async (el) => { const ms = await api.machines.list(); const p = ms.find((x) => x.id === el.dataset.id); if (p && await openEventDialog({ api, machines: ms, machineId: p.id, kind: 'rental', withItems: [m.model_code] })) ctx.refresh(); },
+        rentwith: async (el) => { const ms = await api.machines.list(); const p = ms.find((x) => x.id === el.dataset.id); if (p && await openEventDialog({ api, machines: ms, machineId: p.id, kind: 'rental', withItems: [m.model_code], withUnit: m.id })) ctx.refresh(); },
         svc: async () => { const ms = await api.machines.list(); if (await openEventDialog({ api, machines: ms, machineId: m.id, kind: 'service' })) ctx.refresh(); },
         share: async () => {
           const s = shareLinks({ number: m.number, url });

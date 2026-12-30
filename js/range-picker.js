@@ -14,7 +14,7 @@ const WD = ['m', 't', 'o', 't', 'f', 'l', 's'];
 /**
  * @param {{start:string, end:string, mode?:'days'|'weeks', events?:()=>object[], ignoreId?:string|null, onChange?:(r:{start:string,end:string,mode:string, final:boolean})=>void}} o
  */
-export function createRangePicker({ start, end, mode = 'days', events = () => [], ignoreId = null, onChange = () => {} }) {
+export function createRangePicker({ start, end, mode = 'days', events = () => [], ignoreId = null, min = '', onChange = () => {} }) {
   const el = document.createElement('div'); el.className = 'rp';
   let st = newState(start, end || start, mode);
   let view = { y: Number(st.start.slice(0, 4)), m: Number(st.start.slice(5, 7)) };
@@ -35,7 +35,7 @@ export function createRangePicker({ start, end, mode = 'days', events = () => []
       const isS = !st.picking ? d === st.start : d === st.anchor; const isE = !st.picking && d === st.end;
       const cls = ['rp-d', i >= 5 ? 'we' : '', info.red ? 'red' : '', d === today ? 'today' : '', inR ? 'in' : '', pv ? 'pv' : '', isS ? 's' : '', isE ? 'e' : '', i === 0 ? 'mon' : '', i === 6 ? 'sun' : '', b ? `busy b-${b}` : ''].filter(Boolean).join(' ');
       const label = `${weekdayName(d)} ${Number(d.slice(8))} ${monthName(m)}${info.name ? ', ' + info.name : ''}${b ? ', ' + KIND[b] : ''}`;
-      return html`<button type="button" class="${cls}" data-act="rp-day" data-d="${d}" aria-label="${label}" aria-pressed="${isS || isE}" title="${info.name || ''}">${Number(d.slice(8))}</button>`;
+      return html`<button type="button" class="${cls}" data-act="rp-day" data-d="${d}" aria-label="${label}" aria-pressed="${isS || isE}" title="${info.name || ''}" ${min && d < min ? 'disabled' : ''}>${Number(d.slice(8))}</button>`;
     })}`);
     return html`<div class="rp-m"><div class="rp-mt">${monthName(m)} ${y}</div>
       <div class="rp-g"><span class="rp-h">v.</span>${WD.map((d, i) => html`<span class="rp-h ${i >= 5 ? 'we' : ''}">${d}</span>`)}${rows}</div></div>`;
@@ -64,12 +64,13 @@ export function createRangePicker({ start, end, mode = 'days', events = () => []
       <div class="rp-legend"><span><i class="lg-we"></i>helg</span><span><i class="lg-red"></i>röd dag</span><span><i class="lg-busy"></i>maskinen är bokad</span></div>${summary()}`);
   }
 
-  const emit = (final) => onChange({ start: st.start, end: st.end, mode, final });
+  const emit = (final) => { if (min && st.start < min) { st = { ...st, start: min, end: st.end < min ? min : st.end }; render(); } onChange({ start: st.start, end: st.end, mode, final }); };
   function jumpTo(d) { const y = Number(d.slice(0, 4)); const m = Number(d.slice(5, 7)); const n = monthsShown(); const first = view.y * 12 + view.m; const cur = y * 12 + m; if (cur < first || cur > first + n - 1) view = { y, m }; }
 
   el.addEventListener('click', (e) => {
     const b = e.target.closest('[data-act]'); if (!b || !el.contains(b)) return; e.preventDefault();
     const act = b.dataset.act;
+    if (min && act === 'rp-wk' && weekEnd(b.dataset.d) < min) return;
     if (act === 'rp-prev') { shift(-1); hover = null; render(); }
     else if (act === 'rp-next') { shift(1); hover = null; render(); }
     else if (act === 'rp-today') { view = { y: Number(today.slice(0, 4)), m: Number(today.slice(5, 7)) }; render(); }

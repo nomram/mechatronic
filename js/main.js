@@ -377,6 +377,7 @@ async function refreshMsgBadge(force = false) {
   unreadAt = Date.now();
   try { unreadMsgs = isCustomer() ? (await seenApi().customer.notices()).filter((n) => !n.read).length : await api.messages.unread(); showUnread(); } catch { /* the number stays as it was */ }
 }
+window.addEventListener('mp:refresh', () => { if (!document.querySelector('dialog[open]')) refresh(); });      // something was undone from a toast
 window.addEventListener('mp:messages-changed', () => refreshMsgBadge(true));
 window.addEventListener('mp:notices-changed', () => refreshMsgBadge(true));
 

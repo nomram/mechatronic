@@ -3,7 +3,9 @@
 import { html, delegate, fmtDateTime } from '../util.js';
 import { icon, confirmDialog, openDialog, toast } from '../ui.js';
 import { STAGE_LABEL, NEXT_STAGES, RENT_TYPES } from '../../modules/customer-state.js';
-import { shortDay } from '../../modules/calendar-range.js';
+import { shortDay, buildEventRange } from '../../modules/calendar-range.js';
+import { addDays } from '../../modules/holidays-se.js';
+import { takenBy } from '../../modules/booking-extras.js';
 
 // the button text for moving a request to a step
 const DO = {
@@ -20,6 +22,16 @@ export async function render(ctx) {
   const [rows, park] = await Promise.all([api.requests.list(showAll), api.customer.park()]);
   const inCheck = park.filter((m) => m.state.state === 'reserverad' && m.state.why === 'kontroll');
   const same = (r) => park.filter((m) => m.model_code === r.model_code);
+  // what is booked in the days of the new requests, so the machine that is suggested is free then
+  const periodOf = (r) => { try { return buildEventRange({ startDate: r.start_date, endDate: r.rent_type === 'tillsvidare' ? addDays(r.start_date, 798) : r.end_date, allDay: true }); } catch { return null; } };
+  const wanted = ctx.isAdmin ? rows.filter((r) => r.status === 'ny').map(periodOf).filter(Boolean) : [];
+  const booked = wanted.length ? await api.events.list({ from: wanted.map((p) => p.starts_at).sort()[0], to: wanted.map((p) => p.ends_at).sort().pop() }).catch(() => null) : null;
+  const choose = (r) => {
+    const p = periodOf(r); const list = same(r).map((m) => ({ m, free: p && booked ? !takenBy(booked, m.id, p.starts_at, p.ends_at).length : null }));
+    const asked = list.find((x) => x.m.id === r.machine_id); const pick = asked && asked.free !== false ? asked : list.find((x) => x.free) || asked || list[0];
+    const note = !pick ? '' : pick.free === false ? 'Ingen maskin av modellen är ledig de dagarna.' : asked && pick !== asked ? `${asked.m.number} är upptagen de dagarna. ${pick.m.number} är ledig och därför vald.` : '';
+    return html`<label class="field" style="max-width:360px"><span>Maskin</span><select data-machine>${list.map((x) => html`<option value="${x.m.id}" ${x === pick ? 'selected' : ''}>${x.m.number}${x.free === null ? '' : x.free ? ' (ledig de dagarna)' : ' (upptagen de dagarna)'}</option>`)}</select></label>${note ? html`<div class="muted small">${note}</div>` : ''}`;
+  };
   const nextFor = (r) => (NEXT_STAGES[r.status] || []).filter((s) => s !== 'godkand' || ctx.isAdmin);      // approving is the administrator's (set_booking_stage)
   const dates = (r) => (r.rent_type === 'tillsvidare' ? `från ${d(r.start_date)}, tills vidare` : `${d(r.start_date)} - ${d(r.end_date)}`);
   const card = (r) => html`<div class="card stack" style="gap:8px" data-id="${r.id}">
@@ -32,7 +44,7 @@ export async function render(ctx) {
       <span class="muted">Vill bli kontaktad via ${r.preferred === 'phone' ? 'telefon' : 'e-post'}</span></div>
     ${r.location ? html`<div>${icon('pin', 16)} ${r.location}</div>` : ''}
     ${r.details ? html`<div style="white-space:pre-wrap">${r.details}</div>` : ''}
-    ${r.status === 'ny' && ctx.isAdmin ? html`<label class="field" style="max-width:360px"><span>Maskin</span><select data-machine>${same(r).map((m) => html`<option value="${m.id}" ${m.id === r.machine_id ? 'selected' : ''}>${m.number} (${m.state.state === 'ledig' ? 'ledig' : m.state.state === 'uthyrd' ? 'uthyrd' : 'reserverad'})</option>`)}</select></label>`
+    ${r.status === 'ny' && ctx.isAdmin ? choose(r)
       : r.machine_number ? html`<div class="muted">Maskin: <a href="#/m/${encodeURIComponent(r.machine_number)}"><b>${r.machine_number}</b></a></div>` : ''}
     ${r.staff_note ? html`<div class="muted small">Anteckning: ${r.staff_note}</div>` : ''}
     ${r.status === 'ny' && !ctx.isAdmin ? html`<div class="muted small">Väntar på att en administratör godkänner.</div>` : ''}

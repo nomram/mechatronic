@@ -12,7 +12,11 @@ import { buildPassages } from '../../modules/rag.js';
 import { icon, openDialog, confirmDialog, toast } from '../ui.js';
 import { TERMS, STAGES, STAGE_LABEL, STAGE_TEXT, ACCESS_STAGES, RENT_TYPES } from '../../modules/customer-state.js';
 import { monthGrid, monthName, eventOnDay, todayStockholm, shortDay, lastShortDay } from '../../modules/calendar-range.js';
+import { prettyDate } from '../../modules/calendar-range.js';
 import { addDays, dayInfo } from '../../modules/holidays-se.js';
+import { LENGTHS, firstFree, nextWorkday, rentTypeOf } from '../../modules/booking-defaults.js';
+import { conflicts, describeRange } from '../../modules/range-pick.js';
+import { createRangePicker } from '../range-picker.js';
 import { DRILL_HOST, DRILL_PREFIX, drillChoice } from '../../modules/drill-units.js';
 import { drillFields, wireDrill } from '../drill-fields.js';
 
@@ -20,6 +24,11 @@ const WHY = { bokad: 'Bokad', transport: 'Transport', kontroll: 'Kontroll', serv
 const ORDER = { ledig: 0, reserverad: 1, uthyrd: 2 };
 const dShort = (iso) => shortDay(iso);
 const cal = { anchor: null, machine: '' };
+let want = null;                                        // the days chosen in the park, { start, end }: they follow along to the request
+const span = (r) => (r.start === r.end ? prettyDate(r.start) : `${prettyDate(r.start)} – ${prettyDate(r.end)}`);
+/** the customer's periods as the picker knows bookings */
+const asBookings = (periods) => periods.map((p, i) => ({ id: 'p' + i, kind: p.kind === 'uthyrd' ? 'rental' : p.why === 'service' ? 'service' : 'reserved', title: '', starts_at: p.starts_at, ends_at: p.ends_at }));
+const lengthChips = (n) => html`${LENGTHS.map(([d, l]) => html`<button type="button" class="chip" data-act="len" data-n="${d}" aria-pressed="${d === n}">${l}</button>`)}`;
 
 /** One badge: "Ledig", "Uthyrd till 12 jan", "Uthyrd tillsvidare", "Reserverad · Kontroll". */
 function stateBadge(s) {
@@ -43,25 +52,51 @@ export async function render(ctx) {
 async function park(ctx) {
   const { api } = ctx; const mem = ctx.mem;
   const machines = (await api.customer.park()).sort((a, b) => ORDER[a.state.state] - ORDER[b.state.state] || a.number.localeCompare(b.number, 'sv', { numeric: true }));
-  let filter = mem.get('cfilter', 'alla');
-  const count = (k) => machines.filter((m) => k === 'alla' || m.state.state === k).length;
-  const FILTERS = [['alla', 'Alla'], ['ledig', 'Lediga'], ['reserverad', 'Reserverade'], ['uthyrd', 'Uthyrda']];
+  let filter = mem.get('cfilter', 'alla'); const today = todayStockholm();
+  if (want && want.start < today) want = null;
+  // with days chosen, "ledig" means free all those days
+  const periods = want ? await api.customer.calendar(new Date(`${want.start}T00:00:00`), new Date(`${addDays(want.end, 1)}T00:00:00`)).catch(() => null) : null;
+  if (periods) {
+    for (const m of machines) m.then = conflicts(want.start, want.end, asBookings(periods.filter((p) => p.machine_id === m.id))).length || (want.start === today && m.state.state !== 'ledig') ? 'upptagen' : 'ledig';
+    machines.sort((a, b) => (a.then === 'upptagen') - (b.then === 'upptagen') || a.number.localeCompare(b.number, 'sv', { numeric: true }));
+  }
+  const FILTERS = periods ? [['alla', 'Alla'], ['ledig', 'Lediga'], ['upptagen', 'Upptagna']] : [['alla', 'Alla'], ['ledig', 'Lediga'], ['reserverad', 'Reserverade'], ['uthyrd', 'Uthyrda']];
+  if (!FILTERS.some(([k]) => k === filter)) filter = 'alla';
+  const is = (m, k) => k === 'alla' || (periods ? m.then : m.state.state) === k;
+  const count = (k) => machines.filter((m) => is(m, k)).length;
   const card = (m) => html`<a class="card click fleet-card plain" href="#/m/${encodeURIComponent(m.number)}">
     <div class="row fleet-head" style="align-items:flex-start"><span class="fleet-pics">${modelPic(m.model_code, { cls: 'fleet-photo', size: 64 })}</span>
-      <div class="grow"><div class="no">${m.number}</div></div>${stateBadge(m.state)}</div>
+      <div class="grow"><div class="no">${m.number}</div></div>${!periods ? stateBadge(m.state) : m.then === 'ledig' ? html`<span class="badge ok"><span class="dot"></span>Ledig då</span>` : html`<span class="badge service"><span class="dot"></span>Upptagen då</span>`}</div>
     ${m.equipped.length ? html`<div class="small equip-note">Utrustad med ${m.equipped.join(' + ')}</div>` : ''}
     <div class="meta"><span class="grow">${m.model_name}${m.manufacturer ? ` · ${m.manufacturer}` : ''}</span></div></a>`;
-  const body = () => { const rows = machines.filter((m) => filter === 'alla' || m.state.state === filter); return rows.length ? html`<div class="grid">${rows.map(card)}</div>` : html`<div class="empty">Inga maskiner här just nu.</div>`; };
+  const body = () => { const rows = machines.filter((m) => is(m, filter)); return rows.length ? html`<div class="grid">${rows.map(card)}</div>` : html`<div class="empty">Inga maskiner här just nu.</div>`; };
   return {
     title: 'Maskinpark',
     html: html`<div class="stack"><div class="page-head"><h1 class="grow">Maskinpark</h1></div>
-      <p class="muted">Här ser du vilka maskiner som är lediga. Välj en maskin för att se tekniska uppgifter och kalender, och för att begära offert eller boka.</p>
+      <p class="muted">Välj dagar så ser du vad som är ledigt då. Tryck på en maskin för att boka eller begära offert.</p>
+      <div class="row wrap" style="gap:8px"><button class="btn ${want ? '' : 'primary'}" type="button" data-act="days">${icon('calendar', 18)} ${want ? span(want) : 'När behöver du maskinen?'}</button>${want ? html`<button class="btn text" type="button" data-act="nodays">Rensa dagar</button>` : ''}</div>
       <div class="row wrap" style="gap:8px" role="group" aria-label="Visa">${FILTERS.map(([k, l]) => html`<button class="chip" type="button" data-act="filter" data-k="${k}" aria-pressed="${filter === k}">${l} <span class="count">${count(k)}</span></button>`)}</div>
       <div id="fleet">${body()}</div>${termsHelp()}</div>`,
     mount(root) {
-      delegate(root, { filter: (el) => { filter = el.dataset.k; mem.set('cfilter', filter); root.querySelectorAll('[data-act="filter"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === filter))); root.querySelector('#fleet').innerHTML = asHtml(body()); } });
+      delegate(root, { days: async () => { if (await pickDays()) ctx.refresh(); }, nodays: () => { want = null; ctx.refresh(); }, filter: (el) => { filter = el.dataset.k; mem.set('cfilter', filter); root.querySelectorAll('[data-act="filter"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.k === filter))); root.querySelector('#fleet').innerHTML = asHtml(body()); } });
     },
   };
+}
+
+/** the days the customer needs a machine; true when they were chosen */
+async function pickDays() {
+  const today = todayStockholm(); const first = firstFree([], { from: nextWorkday(today), days: 7 }); let r = want || first; let picker;
+  return !!(await openDialog({
+    body: html`<h2>När behöver du maskinen?</h2><div class="stack" style="gap:12px"><div class="row wrap lens" role="group" aria-label="Hur länge?">${lengthChips(describeRange(r.start, r.end).days)}</div><div id="rp"></div>
+      <div class="actions"><button type="button" class="btn text" data-act="close">Avbryt</button><button type="button" class="btn primary" data-act="show">Visa lediga</button></div></div>`,
+    on: { show: (el, e, c) => { want = { start: r.start, end: r.end }; c.close(true); },
+      len: (el, e, c) => { r = { start: r.start, end: addDays(r.start, Number(el.dataset.n) - 1) }; picker.setRange(r.start, r.end); c.dlg.__len(); } },
+    onOpen: (dlg) => {
+      dlg.__len = () => dlg.querySelectorAll('[data-act="len"]').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.n) === describeRange(r.start, r.end).days)));
+      picker = createRangePicker({ start: r.start, end: r.end, min: today, onChange: (x) => { r = { start: x.start, end: x.end }; dlg.__len(); } });
+      dlg.querySelector('#rp').appendChild(picker.el);
+    },
+  }));
 }
 
 // ---- one machine ------------------------------------------------------------------------------------------------------------------------------
@@ -126,36 +161,65 @@ async function openRequest(ctx, m, kind, info, periods) {
   // the MR C 30: which rotary head or drifter (what is on it today is ticked from the start)
   const rig = m.model_code === DRILL_HOST; const on = rig ? ((m.equipped || []).find((e) => e.model_code === 'ID800' || e.model_code === 'MA5002ID') || {}).model_code || '' : '';
   const drill = { chosen: on ? [on] : [], mount: on, own: false };
-  const n = (i) => (rig && i > 1 ? i + 1 : i);
+  const busy = asBookings(periods); const earliest = nextWorkday(today);
+  let len = want ? describeRange(want.start, want.end).days : 7; let open = false; let touched = !!want;
+  const first = want || firstFree(busy, { from: earliest, days: len }) || { start: earliest, end: addDays(earliest, len - 1) };
+  let r = { start: first.start, end: first.end }; let picker;
+  const known = !!String(info.name || '').trim() && !!user.email;           // then the contact details are one line that can be opened
+  const phoneField = html`<label class="field grow"><span>Mobilnummer ${needPhone ? '(valfritt)' : '(sparat)'}</span><input type="tel" name="phone" maxlength="20" value="${info.phone || ''}" placeholder="+46 70 123 45 67" autocomplete="tel"></label>`;
   await openDialog({
     body: html`<h2>${kind === 'book' ? 'Boka' : 'Begär offert'}: ${m.number}</h2>
-      <p class="muted">${kind === 'book' ? 'Din bokning är preliminär tills vi har godkänt den.' : 'Vi återkommer med pris och villkor.'} ${m.state.state === 'ledig' ? '' : 'Maskinen är inte ledig just nu - välj gärna ett datum när den är det.'}</p>
+      <p class="muted">${kind === 'book' ? 'Din bokning är preliminär tills vi har godkänt den.' : 'Vi återkommer med pris och villkor.'}</p>
       <form class="stack" style="gap:12px" data-warn>
-        <h3 class="form-h">1. När behöver du maskinen?</h3>
-        <div class="row wrap" style="gap:12px"><label class="field grow"><span>Typ av hyra</span><select name="rent_type">${Object.entries(RENT_TYPES).map(([k, l]) => html`<option value="${k}">${l}</option>`)}</select></label>
-          <label class="field grow"><span>Från och med</span><input type="date" name="start_date" value="${today}" min="${today}" max="${addDays(today, 730)}" required></label>
-          <label class="field grow" id="endf"><span>Till och med</span><input type="date" name="end_date" value="${addDays(today, 6)}" min="${today}" max="${addDays(today, 1460)}"></label></div>
-        ${rig ? html`<h3 class="form-h">2. Rotator eller borrhammare</h3><div id="drillbox">${drillFields(drill, on)}</div>` : ''}
-        <h3 class="form-h">${n(2)}. Var och till vad?</h3>
-        <label class="field"><span>Plats (adress eller ort där maskinen ska användas)</span><input type="text" name="location" maxlength="200" autocomplete="street-address"></label>
-        <label class="field"><span>Meddelande (vad ska maskinen användas till?)</span><textarea name="details" rows="3" maxlength="${rig ? 1800 : 2000}"></textarea></label>
-        <h3 class="form-h">${n(3)}. Dina uppgifter</h3>
+        <h3 class="form-h">När?</h3>
+        <div class="row wrap lens" role="group" aria-label="Hur länge?">${lengthChips(len)}<button type="button" class="chip" data-act="open" aria-pressed="false">Tills vidare</button></div>
+        <div id="rp"></div><label class="field hidden" id="startf"><span>Från och med</span><input type="date" name="start_date" value="${r.start}" min="${today}" max="${addDays(today, 730)}"></label>
+        <div id="fix" class="muted small" aria-live="polite"></div>
+        ${rig ? html`<h3 class="form-h">Rotator eller borrhammare</h3><div id="drillbox">${drillFields(drill, on)}</div>` : ''}
+        <h3 class="form-h">Var och till vad?</h3>
+        <label class="field"><span>Plats (adress eller ort, valfritt)</span><input type="text" name="location" maxlength="200" autocomplete="street-address"></label>
+        <label class="field"><span>Vad ska maskinen användas till? (valfritt)</span><textarea name="details" rows="2" maxlength="${rig ? 1800 : 2000}"></textarea></label>
+        <h3 class="form-h">Dina uppgifter</h3>
+        ${needPhone ? phoneField : ''}
+        <details class="more-opts" id="who" ${known ? '' : 'open'}><summary>${known ? html`Vi svarar till ${info.name}, ${user.email}. Ändra` : 'Vem ska vi svara?'}</summary><div class="stack" style="gap:12px">
         <div class="row wrap" style="gap:12px"><label class="field grow"><span>Namn</span><input type="text" name="name" maxlength="80" value="${info.name || ''}" autocomplete="name" required></label>
           <label class="field grow"><span>Företag (valfritt)</span><input type="text" name="company" maxlength="80" value="${info.company || ''}" autocomplete="organization"></label></div>
         <div class="row wrap" style="gap:12px"><label class="field grow"><span>E-post</span><input type="email" name="email" maxlength="254" value="${user.email || ''}" autocomplete="email" required></label>
-          <label class="field grow"><span>Mobilnummer ${needPhone ? '' : '(sparat)'}</span><input type="tel" name="phone" maxlength="20" value="${info.phone || ''}" placeholder="+46 70 123 45 67" autocomplete="tel" ${needPhone ? '' : ''}></label></div>
+          ${needPhone ? '' : phoneField}</div>
         <fieldset class="field" style="border:0;padding:0;margin:0"><span class="muted small">Hur vill du bli kontaktad?</span>
-          <div class="row wrap" style="gap:16px"><label class="check"><input type="radio" name="preferred" value="email" checked> E-post</label><label class="check"><input type="radio" name="preferred" value="phone"> Telefon</label></div></fieldset>
-        <label class="check"><input type="checkbox" name="consent" required> Jag godkänner att uppgifterna jag lämnat sparas för att behandla förfrågan. Läs mer i <a href="#/villkor" target="_blank" rel="noopener">integritetspolicyn</a>.</label>
-        <div class="actions"><button type="button" class="btn text" data-act="close">Avbryt</button><button class="btn primary" type="submit">${kind === 'book' ? 'Skicka bokning' : 'Skicka förfrågan'}</button></div></form>`,
+          <div class="row wrap" style="gap:16px"><label class="check"><input type="radio" name="preferred" value="email" checked> E-post</label><label class="check"><input type="radio" name="preferred" value="phone"> Telefon</label></div></fieldset></div></details>
+        <label class="check"><input type="checkbox" name="consent" required><span>Jag godkänner att uppgifterna jag lämnat sparas för att behandla förfrågan. Läs mer i <a href="#/villkor" target="_blank" rel="noopener">integritetspolicyn</a>.</span></label>
+        <div class="actions"><div id="sumline" class="sumline" aria-live="polite"></div><button type="button" class="btn text" data-act="close">Avbryt</button><button class="btn primary" type="submit">${kind === 'book' ? 'Skicka bokning' : 'Skicka förfrågan'}</button></div></form>`,
     onOpen: (dlg) => {
-      const sel = dlg.querySelector('[name="rent_type"]'); const end = dlg.querySelector('#endf'); const start = dlg.querySelector('[name="start_date"]'); const endIn = dlg.querySelector('[name="end_date"]');
-      const sync = () => { const open = sel.value === 'tillsvidare'; end.classList.toggle('hidden', open); endIn.required = !open; if (!open && sel.value === 'dag') endIn.value = start.value; else if (!open && sel.value === 'vecka') endIn.value = addDays(start.value, 6); };
-      sel.addEventListener('change', sync); start.addEventListener('change', () => { endIn.min = start.value; if (start.value) endIn.max = addDays(start.value, 730); sync(); }); sync();
+      const start = dlg.querySelector('[name="start_date"]');
+      const sync = () => {
+        const days = describeRange(r.start, r.end).days; start.value = r.start;
+        dlg.querySelectorAll('[data-act="len"]').forEach((b) => b.setAttribute('aria-pressed', String(!open && Number(b.dataset.n) === days)));
+        dlg.querySelector('[data-act="open"]').setAttribute('aria-pressed', String(open));
+        dlg.querySelector('#rp').classList.toggle('hidden', open); dlg.querySelector('#startf').classList.toggle('hidden', !open);
+        // taken those days: say so, and offer the next time it is free
+        const last = open ? addDays(r.start, 798) : r.end; const fix = dlg.querySelector('#fix'); const hit = !(picker && picker.picking) && conflicts(r.start, last, busy).length;
+        const p = hit ? firstFree(busy, { from: r.start, days: open ? 799 : days }) : null;
+        fix.innerHTML = asHtml(hit ? html`Maskinen är upptagen då. ${p ? html`<button type="button" class="chip" data-act="moveto" data-s="${p.start}">${icon('calendar', 16)} Ta ${open ? 'från ' + prettyDate(p.start) : span(p)} i stället</button>` : ''}` : !touched && busy.length ? html`Första lediga tiden är ifylld. Ändra om du vill.` : '');
+        dlg.querySelector('#sumline').textContent = `${m.number}, ${open ? `från ${prettyDate(r.start)}, tills vidare` : span(r)}`;
+      };
+      const place = (s) => { r = { start: s, end: addDays(s, len - 1) }; picker.setRange(r.start, r.end); sync(); };
+      picker = createRangePicker({ start: r.start, end: r.end, min: today, events: () => busy, onChange: (x) => { touched = true; r = { start: x.start, end: x.end }; len = describeRange(r.start, r.end).days; sync(); } });
+      dlg.querySelector('#rp').appendChild(picker.el);
+      start.addEventListener('change', () => { if (start.value) { touched = true; place(start.value); } });
+      const free = (days) => (touched ? null : firstFree(busy, { from: earliest, days }));
+      dlg.__len = (n) => { open = false; len = n; place((free(n) || r).start); };
+      dlg.__open = () => { open = true; const p = free(799); if (p) r = { ...r, start: p.start }; sync(); };
+      dlg.__move = (s) => { touched = true; place(s); };
+      // a field that is wrong inside the folded part: unfold it, or the browser could not point at it
+      dlg.querySelector('form').addEventListener('invalid', (e) => { const d = e.target.closest('details'); if (d) d.open = true; }, true);
+      sync();
       if (rig) wireDrill(dlg.querySelector('#drillbox'), drill);
     },
+    on: { len: (el, e, c) => c.dlg.__len(Number(el.dataset.n)), open: (el, e, c) => c.dlg.__open(), moveto: (el, e, c) => c.dlg.__move(el.dataset.s) },
     onSubmit: async (form, c) => {
       const f = { ...formField(form), preferred: form.elements.preferred.value };           // formField would give the last radio button, not the chosen one
+      f.start_date = r.start; f.end_date = open ? '' : r.end; f.rent_type = rentTypeOf(r.start, r.end, open);
       if (f.preferred === 'phone' && !String(f.phone).trim()) { toast('Ange ett mobilnummer om vi ska ringa dig.', { error: true }); return; }
       let details = f.details;
       if (rig) {
@@ -169,7 +233,6 @@ async function openRequest(ctx, m, kind, info, periods) {
         const what = di.name ? `${di.name} (helgdag)` : `en ${di.weekdayName}${di.red ? ' (röd dag)' : ''}`;
         if (!(await confirmDialog({ title: 'Röd dag eller helg', text: `${f.start_date} är ${what}. Är du säker på att du vill fortsätta?`, ok: 'Ja, fortsätt', cancel: 'Ändra datum' }))) return;
       }
-      if (needPhone && !String(f.phone).trim() && !(await confirmDialog({ title: 'Inget nummer angivet', text: 'Utan nummer kan vi bara svara via e-post. Skicka ändå?', ok: 'Skicka ändå', cancel: 'Ange nummer' }))) return;
       try {
         await api.customer.request({ machine_id: m.id, kind, rent_type: f.rent_type, start_date: f.start_date, end_date: f.end_date, location: f.location, details, name: f.name, company: f.company, phone: f.phone, email: f.email, preferred: f.preferred, consent: f.consent });
         c.close(); toast(kind === 'book' ? 'Tack! Vi har tagit emot din bokning och återkommer.' : 'Tack! Vi har tagit emot din förfrågan och återkommer.'); ctx.go('#/bokningar');

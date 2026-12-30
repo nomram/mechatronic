@@ -24,6 +24,8 @@ export function wireDrill(box, current) {
       state.own = t.checked; if (t.checked) state.chosen = [];
     } else if (t.name === 'drillmount') state.mount = t.value;
     else return;
+    if (!state.chosen.includes(state.mount)) state.mount = state.chosen[0] || '';
+    for (const x of box.querySelectorAll('[name="drillmount"]')) x.checked = x.value === state.mount;
     for (const x of box.querySelectorAll('[data-drill]')) x.checked = state.chosen.includes(x.dataset.drill);
     const own = box.querySelector('[data-drill-own]'); if (own) own.checked = state.own;
     const m = box.querySelector('.drill-mount'); if (m) m.classList.toggle('hidden', state.own || state.chosen.length < 2);

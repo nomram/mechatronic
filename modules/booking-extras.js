@@ -29,9 +29,10 @@ export function takenBy(events, machineId, startIso, endIso, ignore = []) {
     && new Date(x.starts_at).getTime() < e && new Date(x.ends_at).getTime() > s);
 }
 
-/** the first unit of a model that is free in the period, else null. `machines` rows carry model_code and number. */
-export function freeUnit(machines, events, modelCode, startIso, endIso, exclude = []) {
-  const units = (machines || []).filter((m) => m.model_code === modelCode && !m.archived_at && !exclude.includes(m.id));
+/** a unit of a model that is free in the period, else null: the one asked for (`prefer`), then the one that sits on the machine (`hostId`), then a loose one, and last one that sits on another machine */
+export function freeUnit(machines, events, modelCode, startIso, endIso, exclude = [], { hostId = '', prefer = '' } = {}) {
+  const rank = (m) => (prefer && m.id === prefer ? 0 : hostId && m.host_id === hostId ? 1 : !m.host_id ? 2 : 3);
+  const units = (machines || []).filter((m) => m.model_code === modelCode && !m.archived_at && !exclude.includes(m.id)).sort((a, b) => rank(a) - rank(b));
   return units.find((m) => !takenBy(events, m.id, startIso, endIso).length) || null;
 }
 
