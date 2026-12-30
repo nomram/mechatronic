@@ -102,7 +102,7 @@ export function toast(msg, { error = false, ms = 3800, action = '', onAction = n
     toastHost.querySelectorAll('.toast.undo').forEach((t) => t.remove());     // only the latest thing can be undone from here
     el.classList.add('undo');
     const b = document.createElement('button'); b.type = 'button'; b.textContent = action;
-    b.addEventListener('click', () => { el.remove(); onAction(); });
+    b.addEventListener('click', () => { el.remove(); onAction(); }, { once: true });      // a double press acts once
     el.appendChild(b);
   }
   toastHost.appendChild(el);
@@ -143,6 +143,7 @@ export function trackDialog(dlg) {
   return () => { const i = openStack.indexOf(entry); if (i >= 0) openStack.splice(i, 1); return history.state && history.state.mpDialog && !entry.viaBack ? stepBack() : Promise.resolve(); };
 }
 
+let titleNo = 0;
 /**
  * Opens a modal dialog. `body` is an html`` value. `on` maps data-act names to handlers; `onSubmit` handles the form (the submit
  * buttons are disabled while it runs, so a double tap can never save twice). Resolves when closed (Esc, backdrop, Back, dlg.close()).
@@ -152,6 +153,7 @@ export function openDialog({ body, wide = false, on = {}, onSubmit = null, onOpe
     const dlg = document.createElement('dialog');
     dlg.className = wide ? 'wide' : '';
     dlg.innerHTML = `<div class="dlg">${asHtml(body)}</div>`;
+    const heading = dlg.querySelector('h2'); if (heading) { if (!heading.id) heading.id = `dlg-title-${++titleNo}`; dlg.setAttribute('aria-labelledby', heading.id); }      // what a screen reader says when it opens
     document.body.appendChild(dlg);
 
     const native = typeof dlg.showModal === 'function';

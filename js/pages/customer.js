@@ -24,7 +24,7 @@ const WHY = { bokad: 'Bokad', transport: 'Transport', kontroll: 'Kontroll', serv
 const ORDER = { ledig: 0, reserverad: 1, uthyrd: 2 };
 const dShort = (iso) => shortDay(iso);
 const cal = { anchor: null, machine: '' };
-let want = null;                                        // the days chosen in the park, { start, end }: they follow along to the request
+let want = null; let wantOf = '';                                        // the days chosen in the park, { start, end }: they follow along to the request
 const span = (r) => (r.start === r.end ? prettyDate(r.start) : `${prettyDate(r.start)} – ${prettyDate(r.end)}`);
 /** the customer's periods as the picker knows bookings */
 const asBookings = (periods) => periods.map((p, i) => ({ id: 'p' + i, kind: p.kind === 'uthyrd' ? 'rental' : p.why === 'service' ? 'service' : 'reserved', title: '', starts_at: p.starts_at, ends_at: p.ends_at }));
@@ -44,6 +44,7 @@ function explain(s) {
 const termsHelp = () => html`<details class="terms-help"><summary>Vad betyder orden?</summary><dl>${['ledig', 'uthyrd', 'reserverad', 'bokad', 'transport', 'kontroll', 'service', 'tillsvidare'].map((k) => html`<dt>${TERMS[k][0]}</dt><dd>${TERMS[k][1]}</dd>`)}</dl></details>`;
 
 export async function render(ctx) {
+  const me = ctx.api.auth.user()?.id || ''; if (me !== wantOf) { want = null; wantOf = me; }      // another person on the same phone starts afresh
   const view = { park, machine, calendar, bookings, notices, account, assistant }[ctx.view] || park;
   return view(ctx);
 }
@@ -193,7 +194,7 @@ async function openRequest(ctx, m, kind, info, periods) {
     onOpen: (dlg) => {
       const start = dlg.querySelector('[name="start_date"]');
       const sync = () => {
-        const days = describeRange(r.start, r.end).days; start.value = r.start;
+        const days = describeRange(r.start, r.end).days; if (start.value !== r.start) start.value = r.start;
         dlg.querySelectorAll('[data-act="len"]').forEach((b) => b.setAttribute('aria-pressed', String(!open && Number(b.dataset.n) === days)));
         dlg.querySelector('[data-act="open"]').setAttribute('aria-pressed', String(open));
         dlg.querySelector('#rp').classList.toggle('hidden', open); dlg.querySelector('#startf').classList.toggle('hidden', !open);
@@ -206,7 +207,7 @@ async function openRequest(ctx, m, kind, info, periods) {
       const place = (s) => { r = { start: s, end: addDays(s, len - 1) }; picker.setRange(r.start, r.end); sync(); };
       picker = createRangePicker({ start: r.start, end: r.end, min: today, events: () => busy, onChange: (x) => { touched = true; r = { start: x.start, end: x.end }; len = describeRange(r.start, r.end).days; sync(); } });
       dlg.querySelector('#rp').appendChild(picker.el);
-      start.addEventListener('change', () => { if (start.value) { touched = true; place(start.value); } });
+      start.addEventListener('change', () => { if (start.value >= today && start.value <= start.max) { touched = true; place(start.value); } });      // not while the year is half typed
       const free = (days) => (touched ? null : firstFree(busy, { from: earliest, days }));
       dlg.__len = (n) => { open = false; len = n; place((free(n) || r).start); };
       dlg.__open = () => { open = true; const p = free(799); if (p) r = { ...r, start: p.start }; sync(); };
@@ -219,6 +220,7 @@ async function openRequest(ctx, m, kind, info, periods) {
     on: { len: (el, e, c) => c.dlg.__len(Number(el.dataset.n)), open: (el, e, c) => c.dlg.__open(), moveto: (el, e, c) => c.dlg.__move(el.dataset.s) },
     onSubmit: async (form, c) => {
       const f = { ...formField(form), preferred: form.elements.preferred.value };           // formField would give the last radio button, not the chosen one
+      if (open && form.elements.start_date.value !== r.start) { toast('Ange ett startdatum från och med i dag.', { error: true }); return; }
       f.start_date = r.start; f.end_date = open ? '' : r.end; f.rent_type = rentTypeOf(r.start, r.end, open);
       if (f.preferred === 'phone' && !String(f.phone).trim()) { toast('Ange ett mobilnummer om vi ska ringa dig.', { error: true }); return; }
       let details = f.details;

@@ -6,18 +6,20 @@
 //   isRedDay('2026-12-24')      -> false (Christmas Eve is an eve, not a red day - flagged separately)
 
 const pad = (n) => String(n).padStart(2, '0');
-const iso = (y, m, d) => `${y}-${pad(m)}-${pad(d)}`;
+const iso = (y, m, d) => `${String(y).padStart(4, '0')}-${pad(m)}-${pad(d)}`;
 
-// Pure calendar arithmetic through UTC so daylight-saving changes never matter.
+// Pure calendar arithmetic through UTC so daylight-saving changes never matter. A year being typed passes through 0002, 0020 and 0202: those are dates
+// too (Date.UTC would read 2 as 1902), so nothing here may loop or slip on them.
+const utc = (y, m, d) => { const t = new Date(0); t.setUTCFullYear(y, m - 1, d); return t; };
 export function addDays(isoDate, n) {
   const [y, m, d] = isoDate.split('-').map(Number);
-  const t = new Date(Date.UTC(y, m - 1, d + n));
+  const t = utc(y, m, d + n);
   return iso(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate());
 }
 // 0 = Sunday ... 6 = Saturday
 export function weekdayOf(isoDate) {
   const [y, m, d] = isoDate.split('-').map(Number);
-  return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  return utc(y, m, d).getUTCDay();
 }
 
 // Anonymous Gregorian algorithm (Meeus/Jones/Butcher): Easter Sunday as 'YYYY-MM-DD'.
@@ -42,7 +44,7 @@ export function easterSunday(year) {
 // The first Saturday on or after the given day (Midsummer Day / All Saints' Day are "the Saturday between ...").
 function saturdayFrom(year, month, day) {
   let d = iso(year, month, day);
-  while (weekdayOf(d) !== 6) d = addDays(d, 1);
+  for (let n = 0; n < 7 && weekdayOf(d) !== 6; n++) d = addDays(d, 1);
   return d;
 }
 
@@ -108,9 +110,9 @@ export const isRedDay = (isoDate) => dayInfo(isoDate).red;
 // ISO 8601 week number (Swedish calendars show it).
 export function isoWeek(isoDate) {
   const [y, m, d] = isoDate.split('-').map(Number);
-  const t = new Date(Date.UTC(y, m - 1, d));
+  const t = utc(y, m, d);
   const dayNum = t.getUTCDay() || 7;
   t.setUTCDate(t.getUTCDate() + 4 - dayNum);
-  const yearStart = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
+  const yearStart = utc(t.getUTCFullYear(), 1, 1);
   return Math.ceil(((t - yearStart) / 86400000 + 1) / 7);
 }

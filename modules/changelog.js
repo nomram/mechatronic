@@ -2,6 +2,12 @@
 // what only an administrator gets - administrator improvements are one general line). Plain Swedish, short, no technical words.
 // To release: put a new entry FIRST with a new `id` (the date, with -2, -3 for another release the same day) - people who have not seen that id get the notice once.
 export const CHANGELOG = [
+  { id: '2026-12-30-4', title: 'Rättningar i bokningen', items: [
+    'Appen hänger sig inte längre när man skriver ett årtal för hand i ett datumfält.',
+    'Det går inte längre att boka innan maskinens andra bokningar har lästs in.',
+    'Trycker du på ett veckonummer markeras hela veckan direkt.',
+    'Dagar som har passerat visas nedtonade när de inte går att välja.',
+  ] },
   { id: '2026-12-30-3', title: 'Enklare att boka', items: [
     'Välj maskin, så fyller appen i resten: första lediga tiden och de tillbehör som sitter på maskinen. Allt går att ändra innan du bokar.',
     'Maskinen väljs i en lista med bilder där de lediga ligger först.',

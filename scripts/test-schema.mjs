@@ -338,6 +338,17 @@ await ok('a machine that is reserved now does not read as free; a rental on top 
   await as('authenticated', A, 'update public.calendar_events set cancelled_at = now() where id = any ($1)', [[later, res, hire]]); assert.equal((await av()).state, 'ledig');
 });
 await denied('an event cannot claim another user as its creator', () => as('authenticated', M, `insert into public.calendar_events (machine_id,kind,starts_at,ends_at,created_by) values ($1,'rental',now(),now()+interval '1 day',$2)`, [m1.id, A]));
+await denied('an option text on a booking has a sensible length', () => as('authenticated', M, `insert into public.calendar_events (machine_id,kind,starts_at,ends_at,created_by,options) values ($1,'rental',now()+interval '300 days',now()+interval '301 days',$2,$3)`, [m1.id, M, ['x'.repeat(5000)]]), /för långt/);
+await denied('nobody hangs a booking of their own on a customer\'s', async () => {
+  const c = await mk('hang@test.se'); const e = (await db.query(`insert into public.calendar_events (machine_id,kind,starts_at,ends_at,created_by) values ($1,'reserved',now()+interval '400 days',now()+interval '401 days',$2) returning id`, [m1.id, A])).rows[0].id;
+  const r = (await db.query(`insert into public.booking_requests (user_id, machine_id, model_code, kind, rent_type, start_date, end_date, status, event_id, consent_at) values ($1,$2,'IC325','book','dag',current_date + 400,current_date + 401,'godkand',$3,now()) returning id`, [c, m1.id, e])).rows[0].id;
+  try { await as('authenticated', M, `insert into public.calendar_events (machine_id,kind,starts_at,ends_at,created_by,group_id) values ($1,'rental',now()+interval '300 days',now()+interval '301 days',$2,$3)`, [m1.id, M, e]); }
+  finally { await db.query('delete from public.booking_requests where id = $1', [r]); await db.query('update public.calendar_events set cancelled_at = now() where id = $1', [e]); }
+}, /kunds förfrågan/);
+await ok('the time a booking was made is the database\'s own', async () => {
+  const r = (await as('authenticated', M, `insert into public.calendar_events (machine_id,kind,starts_at,ends_at,created_by,created_at) values ($1,'rental',now()+interval '300 days',now()+interval '301 days',$2,'2020-01-01') returning id, created_at`, [m1.id, M])).rows[0];
+  assert.ok(Date.now() - new Date(r.created_at).getTime() < 60000); await as('authenticated', M, 'update public.calendar_events set cancelled_at = now() where id = $1', [r.id]);
+});
 await denied('an event must end after it starts', () => as('authenticated', M, `insert into public.calendar_events (machine_id,kind,starts_at,ends_at,created_by) values ($1,'rental',now(),now()-interval '1 day',$2)`, [m1.id, M]));
 await denied('events are not deletable', () => as('authenticated', M, `delete from public.calendar_events`));
 await denied('there is no public list of the fleet any more', () => as('anon', '', `select public.public_fleet()`));

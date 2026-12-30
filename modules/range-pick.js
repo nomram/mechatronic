@@ -12,7 +12,8 @@ export const weekEnd = (d) => addDays(weekStart(d), 6);
 export const isWeekend = (d) => { const w = weekdayOf(d); return w === 0 || w === 6; };
 export const daysBetween = (a, b) => {
   const [y1, m1, d1] = a.split('-').map(Number); const [y2, m2, d2] = b.split('-').map(Number);
-  return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000);
+  const at = (y, m, d) => new Date(0).setUTCFullYear(y, m - 1, d);            // Date.UTC would read the year 2 as 1902
+  return Math.round((at(y2, m2, d2) - at(y1, m1, d1)) / 86400000);
 };
 
 const snapStart = (d, mode) => (mode === 'weeks' ? weekStart(d) : d);

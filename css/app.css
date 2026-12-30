@@ -833,6 +833,7 @@ body:has(.cl-bar) .toasts { bottom: calc(150px + env(safe-area-inset-bottom)); }
 /* booking picker: drag from day to day, undoable choices, rental days */
 .rp { user-select: none; -webkit-user-select: none; }
 .rp-d[data-act="rp-day"] { cursor: pointer; }
+.rp-d[data-act="rp-day"]:disabled { opacity: .35; cursor: default; outline: none; }
 .rp.dragging, .rp.dragging .rp-d { cursor: grabbing; }
 .rp-opts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .rp-opts .chip { height: 32px; font-size: 13px; }

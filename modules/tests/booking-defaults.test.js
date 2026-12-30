@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { firstFree, workday, nextWorkday, mountedGear, sameModelFree, rentTypeOf, titlesOf, usualDays } from '../booking-defaults.js';
 import { freeUnit } from '../booking-extras.js';
 import { stockholmToIso } from '../calendar-range.js';
+import { describeRange } from '../range-pick.js';
+import { addDays, dayInfo, holidaysSE } from '../holidays-se.js';
 
 const busy = (a, b, more = {}) => ({ starts_at: stockholmToIso(a, '00:00'), ends_at: stockholmToIso(b, '00:00'), ...more });      // b = the day after the last
 
@@ -34,4 +36,9 @@ test('what sits on the machine comes along; what sits on another machine is take
 test('the rest follows from the dates and from earlier bookings', () => {
   assert.equal(rentTypeOf('2027-01-11', '2027-01-15'), 'dag'); assert.equal(rentTypeOf('2027-01-11', '2027-01-17'), 'vecka'); assert.equal(rentTypeOf('2027-01-11', '', true), 'tillsvidare');
   assert.deepEqual(titlesOf([{ title: 'Skanska', starts_at: '1' }, { title: 'NCC', starts_at: '3' }, { title: 'skanska', starts_at: '2' }, { title: 'Bokning', starts_at: '4' }, { title: '', starts_at: '5' }]), ['NCC', 'skanska']);
+});
+
+test('a year that is half typed (0002, 0020, 0202) is a date like any other: nothing hangs or slips', () => {
+  for (const d of ['0002-03-04', '0020-03-04', '0202-03-04', '0001-01-01']) { assert.equal(addDays(addDays(d, 400), -400), d); assert.ok(describeRange(d, '2027-03-01').days > 600000); assert.ok(dayInfo(d).weekdayName); }
+  assert.equal(addDays('0202-01-01', 1), '0202-01-02'); assert.equal(dayInfo('2027-01-01').weekdayName, 'fredag'); assert.ok(holidaysSE(NaN));
 });

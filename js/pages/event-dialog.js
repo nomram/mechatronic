@@ -6,7 +6,7 @@ import { openDialog, toast, confirmDialog, icon } from '../ui.js';
 import { buildEventRange, checkBookingDates, formatRange, isoToStockholm, todayStockholm, stockholmToIso } from '../../modules/calendar-range.js';
 import { addDays, dayInfo } from '../../modules/holidays-se.js';
 import { createRangePicker } from '../range-picker.js';
-import { weekEnd, weekStart } from '../../modules/range-pick.js';
+import { daysBetween, weekEnd, weekStart } from '../../modules/range-pick.js';
 import { describeHistory, changeLines } from '../../modules/event-history.js';
 import { describeRange, rentalDays, freeDayList } from '../../modules/range-pick.js';
 import { optionsOf, takenBy, freeUnit, bookingPlan, groupMates } from '../../modules/booking-extras.js';
@@ -50,7 +50,7 @@ export async function openEventDialog({ api, machines, event = null, machineId =
   const pastLocked = !!event && ended(event);
   let touched = !!event || !!range;                            // the dates were chosen by a person: then nothing here moves them
   let len = usualDays(v.kind); let lenChosen = false;
-  let choosing = !v.machine_id; let loaded = false;            // the list of machines is open; the bookings have been read
+  let choosing = !v.machine_id; let loaded = false; let failed = false;            // the list of machines is open; the bookings have been read
   machines = machines.filter((m) => !locked(m) || (event && event.machine_id === m.id));      // built on another machine: it goes with that one
   let machineEvents = [];
   let saved = false;
@@ -132,7 +132,7 @@ export async function openEventDialog({ api, machines, event = null, machineId =
       dlg.querySelector('#rpbox').appendChild(picker.el);
       // the dates can also be typed; the picker follows
       const ISO = /^\d{4}-\d{2}-\d{2}$/;
-      const fromInputs = () => { const s = f.elements.startDate.value; const e2 = f.elements.endDate.value; touched = true; if (ISO.test(s) && ISO.test(e2) && e2 >= s) picker.setRange(s, e2); };
+      const fromInputs = () => { const s = f.elements.startDate.value; const e2 = f.elements.endDate.value; touched = true; if (ISO.test(s) && ISO.test(e2) && e2 >= s && s >= '2020-01-01') picker.setRange(s, e2); };      // not while the year is half typed
       const setRange = (s, e2) => { picker.setRange(s, e2); const r = picker.range; f.elements.startDate.value = r.start; f.elements.endDate.value = r.end; sync(); };
       dlg.__range = setRange;
       // the machine and what sits on it have to be free together. After a rental come the days when it is checked, so a new rental does not start on them.
@@ -145,10 +145,11 @@ export async function openEventDialog({ api, machines, event = null, machineId =
       };
       const suggestion = (m) => firstFree(m ? busyOf(m) : [], { from: todayStockholm(), days: len });
       // nobody has chosen dates yet: the first period the machine is free
+      const NOT_READ = 'Bokningarna gick inte att läsa just nu. Tiden kan vara upptagen.';
       const suggest = () => {
         if (touched) return;
         const p = suggestion(machineOf(machineNow())); if (p) setRange(p.start, p.end);
-        dlg.querySelector('#why').textContent = p && machineNow() && loaded ? 'Första lediga tiden är ifylld. Ändra om du vill.' : '';
+        dlg.querySelector('#why').textContent = failed ? NOT_READ : p && machineNow() && loaded ? 'Första lediga tiden är ifylld. Ändra om du vill.' : '';
       };
       dlg.__suggest = suggest;
       dlg.__length = () => {
@@ -196,7 +197,9 @@ export async function openEventDialog({ api, machines, event = null, machineId =
         const m = machineOf(machineNow()); const box = dlg.querySelector('#sumline'); if (!box || event) return;
         const drill = m && asksDrill(m) && pick.drill && !pick.drill.own ? pick.drill.chosen.length : 0; const n = [...pick.items].filter((c) => !(m && asksDrill(m) && isDrill(c))).length + pick.extras.length + drill;
         const s = f.elements.startDate.value; const e2 = f.elements.endDate.value;
-        box.textContent = m && s && e2 ? `${KIND_WORD[v.kind]}: ${m.number}${n ? ` + ${n} tillbehör` : ''}, ${s === e2 ? prettyDate(s) : `${prettyDate(s)} – ${prettyDate(e2)}`}` : 'Välj en maskin';
+        const bad = !s || !e2 ? 'Välj datum' : e2 < s ? 'Slutet är före starten' : s < '2020-01-01' ? 'Kontrollera datumen' : '';
+        const year = s.slice(0, 4) !== e2.slice(0, 4) && daysBetween(s, e2) > 300 ? ` ${e2.slice(0, 4)}` : '';
+        box.textContent = !m ? 'Välj en maskin' : bad || `${KIND_WORD[v.kind]}: ${m.number}${n ? ` + ${n} tillbehör` : ''}, ${s === e2 ? prettyDate(s) : `${prettyDate(s)} – ${prettyDate(e2)}${year}`}`;
       };
       f.elements.startDate.addEventListener('change', fromInputs); f.elements.endDate.addEventListener('change', fromInputs);
       const rangeNow = () => { try { return buildEventRange({ startDate: f.elements.startDate.value, startTime: f.elements.startTime.value, endDate: f.elements.endDate.value, endTime: f.elements.endTime.value, allDay: f.elements.allDay.checked }); } catch { return null; } };
@@ -241,13 +244,16 @@ export async function openEventDialog({ api, machines, event = null, machineId =
           ${event.cancelled_at || pastLocked ? '' : html`<div><button type="button" class="btn danger" data-act="cancelall">${icon('trash', 18)} Ta bort hela bokningen (${mates.length + 1})</button></div>`}`;
       };
       renderMachines(); renderOpts(); renderExtras();
+      // the days that are filled in are a guess until the bookings have been read: the button waits for that
+      const book = event ? null : f.querySelector('[type="submit"]'); if (book) { book.disabled = true; book.textContent = 'Läser bokningar…'; }
+      const ready = () => { if (book) { book.disabled = false; book.textContent = 'Boka'; } };
       wireDrill(dlg.querySelector('#mopts'), () => pick.drill);
       // switching to weeks: whole weeks, Monday to Sunday, always whole days - Saturday and Sunday come with them
       dlg.__setMode = (m) => { picker.setMode(m); sync(); };
       // the machine's other bookings (shown in the picker so you can see what is taken); a failure here only means no markings
       const today = todayStockholm();
       Promise.resolve(api.events.list({ from: stockholmToIso(addDays(today, -62), '00:00'), to: stockholmToIso(addDays(today, 500), '00:00') })).then((l) => { machineEvents = Array.isArray(l) ? l : []; loaded = true; picker.refresh(); suggest(); sync(); renderMachines(); renderOpts(); renderExtras(); renderGroup(); renderFix(); renderSum();
-        dlg.querySelector('#ev-titles').innerHTML = html`${titlesOf(machineEvents).map((t) => html`<option value="${t}"></option>`)}`; }).catch(() => {});
+        dlg.querySelector('#ev-titles').innerHTML = html`${titlesOf(machineEvents).map((t) => html`<option value="${t}"></option>`)}`; }).catch(() => { failed = true; suggest(); sync(); dlg.querySelector('#why').textContent = NOT_READ; }).finally(ready);
       // what this save would change, shown before saving: "Slut: 5 mar → 7 mar"
       const showDiff = () => {
         const box = dlg.querySelector('#diff'); if (!box || !event) return;

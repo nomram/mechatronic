@@ -22,6 +22,9 @@ export function createRangePicker({ start, end, mode = 'days', events = () => []
   let weekendFrom = null;                       // the end date before "with Saturday and Sunday" was switched on (so it can be switched off again)
   let drag = null;                              // mouse / pen: press on one day, release on another
   let countHolidays = false; try { countHolidays = localStorage.getItem('mp_count_holidays') === '1'; } catch { /* default: not counted */ }
+  // a pressed week number is a finished choice, shown as such - a second week can still be added to it
+  const weekHeld = () => st.picking && mode === 'days' && st.end > st.start;
+  const open = () => st.picking && !weekHeld();
   const today = todayStockholm();
   const monthsShown = () => (el.clientWidth >= 520 || (!el.clientWidth && window.innerWidth >= 700) ? 2 : 1);
   const shift = (n) => { const d = new Date(Date.UTC(view.y, view.m - 1 + n, 1)); view = { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1 }; };
@@ -31,8 +34,8 @@ export function createRangePicker({ start, end, mode = 'days', events = () => []
     const rows = monthGrid(y, m).map((w) => html`<button type="button" class="rp-wk" data-act="rp-wk" data-d="${w[0]}" aria-label="Vecka ${isoWeek(w[0])}, markera hela veckan">${isoWeek(w[0])}</button>${w.map((d, i) => {
       if (!d.startsWith(prefix)) return html`<span class="rp-d blank"></span>`;
       const info = dayInfo(d); const b = busy.get(d);
-      const inR = !st.picking && d >= st.start && d <= st.end; const pv = hover && d >= hover.start && d <= hover.end;
-      const isS = !st.picking ? d === st.start : d === st.anchor; const isE = !st.picking && d === st.end;
+      const inR = !open() && d >= st.start && d <= st.end; const pv = hover && d >= hover.start && d <= hover.end;
+      const isS = !open() ? d === st.start : d === st.anchor; const isE = !open() && d === st.end;
       const cls = ['rp-d', i >= 5 ? 'we' : '', info.red ? 'red' : '', d === today ? 'today' : '', inR ? 'in' : '', pv ? 'pv' : '', isS ? 's' : '', isE ? 'e' : '', i === 0 ? 'mon' : '', i === 6 ? 'sun' : '', b ? `busy b-${b}` : ''].filter(Boolean).join(' ');
       const label = `${weekdayName(d)} ${Number(d.slice(8))} ${monthName(m)}${info.name ? ', ' + info.name : ''}${b ? ', ' + KIND[b] : ''}`;
       return html`<button type="button" class="${cls}" data-act="rp-day" data-d="${d}" aria-label="${label}" aria-pressed="${isS || isE}" title="${info.name || ''}" ${min && d < min ? 'disabled' : ''}>${Number(d.slice(8))}</button>`;
@@ -42,12 +45,12 @@ export function createRangePicker({ start, end, mode = 'days', events = () => []
   }
 
   function summary() {
-    const hasRange = !st.picking;
-    if (st.picking) return html`<div class="rp-sum"><b>${mode === 'weeks' ? 'Välj sista veckan' : 'Välj slutdatum'}</b> <span class="muted">Start: ${longDate(st.start)}. Tryck på samma ${mode === 'weeks' ? 'vecka' : 'dag'} igen för bara ${mode === 'weeks' ? 'den' : 'en dag'}.</span></div>`;
+    const hasRange = !open();
+    if (open()) return html`<div class="rp-sum"><b>${mode === 'weeks' ? 'Välj sista veckan' : 'Välj slutdatum'}</b> <span class="muted">Start: ${longDate(st.start)}. Tryck på samma ${mode === 'weeks' ? 'vecka' : 'dag'} igen för bara ${mode === 'weeks' ? 'den' : 'en dag'}.</span></div>`;
     const d = describeRange(st.start, st.end);
     const cs = hasRange ? conflicts(st.start, st.end, events(), { ignoreId }) : [];
     const endsFriday = weekdayOf(st.end) === 5 && st.start <= st.end;
-    return html`<div class="rp-sum"><b>${d.span}</b>
+    return html`<div class="rp-sum"><b>${d.span}</b>${weekHeld() ? html` <span class="muted">Tryck på en vecka till för en längre tid.</span>` : ''}
       <div class="rp-opts">
         ${(endsFriday && d.days > 1) || weekendFrom ? html`<button type="button" class="chip" data-act="rp-weekend" aria-pressed="${!!weekendFrom}">${weekendFrom ? icon('check', 14) : ''} Med lördag och söndag</button>` : ''}
       </div>
@@ -74,7 +77,7 @@ export function createRangePicker({ start, end, mode = 'days', events = () => []
     if (act === 'rp-prev') { shift(-1); hover = null; render(); }
     else if (act === 'rp-next') { shift(1); hover = null; render(); }
     else if (act === 'rp-today') { view = { y: Number(today.slice(0, 4)), m: Number(today.slice(5, 7)) }; render(); }
-    else if (act === 'rp-day') { if (justDragged) return; st = pickDay(st, b.dataset.d, mode); weekendFrom = null; hover = null; render(); emit(!st.picking); }
+    else if (act === 'rp-day') { if (justDragged) return; st = pickDay(weekHeld() ? { ...st, picking: false } : st, b.dataset.d, mode); weekendFrom = null; hover = null; render(); emit(!st.picking); }
     else if (act === 'rp-wk') {                                   // a week number: the whole week, Monday to Sunday (a second one extends it)
       const mon = b.dataset.d;
       if (st.picking && mode === 'weeks') st = pickDay(st, mon, 'weeks');
@@ -115,7 +118,7 @@ export function createRangePicker({ start, end, mode = 'days', events = () => []
   };
   document.addEventListener('pointerup', endDrag); document.addEventListener('pointercancel', () => { drag = null; el.classList.remove('dragging'); });
   el.addEventListener('pointerover', (e) => {
-    if (drag || !st.picking || e.pointerType === 'touch') return;
+    if (drag || !open() || e.pointerType === 'touch') return;
     const c = e.target.closest('[data-d]'); const d = c && c.dataset.act === 'rp-day' ? c.dataset.d : null; if (!d || (hover && d === hover.hoverDay)) return;
     hover = previewRange(st, d, mode); if (hover) hover.hoverDay = d;
     el.querySelectorAll('.rp-d[data-d]').forEach((x) => x.classList.toggle('pv', !!hover && x.dataset.d >= hover.start && x.dataset.d <= hover.end));
@@ -127,7 +130,7 @@ export function createRangePicker({ start, end, mode = 'days', events = () => []
   return {
     el,
     get range() { return { start: st.start, end: st.end }; },
-    get picking() { return st.picking; },
+    get picking() { return open(); },
     setRange(s, e2) { st = newState(s, e2 || s, mode); weekendFrom = null; jumpTo(st.start); render(); },
     setMode(m) { mode = m; st = withMode({ ...st, picking: false }, m); hover = null; render(); emit(true); },
     refresh() { render(); },

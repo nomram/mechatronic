@@ -2552,6 +2552,7 @@ begin
         or (p_stage = 'avbruten' and r.status in ('ny', 'godkand', 'kontroll_klar', 'skickad'));
   if not ok then raise exception 'Det går inte att gå från % till %.', r.status, p_stage using errcode = 'P0001'; end if;
   if p_stage = 'godkand' and not public.is_admin() then raise exception 'Bara en administratör kan godkänna en bokning.' using errcode = '42501'; end if;
+  if p_stage = 'godkand' then perform pg_advisory_xact_lock(hashtext('maskinpark.approve')); end if;      -- two approvals at the same moment: the second one waits, and then sees what the first one booked
   select * into m from public.machines where id = coalesce(p_machine, r.machine_id) and archived_at is null;
   if p_stage = 'godkand' then
     if not found then raise exception 'Välj vilken maskin bokningen gäller.' using errcode = '22023'; end if;
@@ -2839,6 +2840,12 @@ create or replace function public.calendar_events_write_guard() returns trigger
 language plpgsql set search_path = public, pg_temp as $$
 begin
   if current_user <> 'authenticated' then return new; end if;
+  -- the calendar is read by every signed-in member of staff at once: nothing in it may be huge
+  if exists (select 1 from unnest(new.options) as o where o is null or char_length(o) > 200) then raise exception 'Ett val på bokningen är för långt.' using errcode = '22023'; end if;
+  if tg_op = 'INSERT' then
+    new.created_at := now();
+    if new.group_id is not null and public.event_has_open_request(new.group_id) then raise exception 'Den bokningen hör till en kunds förfrågan. Boka för sig.' using errcode = 'P0001'; end if;
+  end if;
   if tg_op = 'UPDATE' then
     if new.cancelled_at is not null and old.cancelled_at is null and public.event_has_open_request(coalesce(old.group_id, old.id)) then
       raise exception 'Den här bokningen hör till en kunds förfrågan. Avbryt eller avsluta den under Förfrågningar.' using errcode = 'P0001';
