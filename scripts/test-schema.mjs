@@ -1242,6 +1242,23 @@ await ok('connect_equipment: staff only; equipment goes on a machine; asks befor
   await denied('only an admin changes who is responsible for a machine', () => as('authenticated', mech, `update public.machines set assigned_to = $1 where id = $2`, [mech, rig.id]), /ansvarig/);
   await ok('... and an admin does', async () => { await as('authenticated', boss, `update public.machines set assigned_to = $1 where id = $2`, [mech, rig.id]); await db.query('update public.machines set assigned_to = null where id = $1', [rig.id]); });
   await denied("staff cannot take a colleague's name", () => as('authenticated', mech, `update public.profiles set display_name = ' sweep admin ' where id = $1`, [mech]), /redan av en kollega/);
+  await ok('an administrator sets anybody\'s name, also a missing one and their own; the log says who changed it from what to what', async () => {
+    const rename = async (by, id, n) => (await as('authenticated', by, `select public.admin_set_name($1, $2) as n`, [id, n])).rows[0].n;
+    const nameNow = async (id) => (await db.query('select display_name d from public.profiles where id = $1', [id])).rows[0].d;
+    const [was, mine] = [await nameNow(mech), await nameNow(boss)];
+    await db.query(`update public.profiles set display_name = '' where id = $1`, [mech]);
+    assert.equal(await rename(boss, mech, '  Nytt\n Namn '), 'Nytt Namn'); assert.equal(await nameNow(mech), 'Nytt Namn');
+    const log = (await db.query(`select actor, details from public.audit_log where entity = 'profiles' and entity_id = $1 order by id desc limit 1`, [mech])).rows[0];
+    assert.equal(log.actor, boss); assert.deepEqual(log.details.changes.display_name, { from: '', to: 'Nytt Namn' });
+    await rename(boss, boss, 'Chefen Själv'); assert.equal(await nameNow(boss), 'Chefen Själv');
+    await assert.rejects(() => rename(boss, mech, 'chefen  själv'), /redan av en kollega/);
+    await assert.rejects(() => rename(boss, boss, 'nytt namn'), /redan av en kollega/);
+    await assert.rejects(() => rename(boss, mech, 'Administratör'), /går inte att använda/);
+    await assert.rejects(() => rename(boss, mech, ' \u200b '), /Skriv ett namn/);
+    await assert.rejects(() => rename(mech, boss, 'Kapad'), /admin only/); await assert.rejects(() => rename(mech, mech, 'Kapad'), /admin only/);
+    await assert.rejects(() => as('anon', null, `select public.admin_set_name($1, 'x')`, [mech]), /permission denied/);
+    await rename(boss, mech, was); await rename(boss, boss, mine);
+  });
   await ok('... but may change their own name otherwise', async () => { await as('authenticated', mech, `update public.profiles set display_name = 'Sweep M' where id = $1`, [mech]); });
   const req = (await one(`insert into public.booking_requests (user_id, kind, model_code, machine_id, rent_type, start_date, end_date, status) values ($1, 'book', 'IC310', null, 'dag', current_date + 500, current_date + 501, 'ny') returning id`, [cust])).id;
   await denied('an approval must be for the model that was asked for', () => as('authenticated', boss, `select public.set_booking_stage($1, 'godkand', $2, null)`, [req, rig.id]), /annan modell/);

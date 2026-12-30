@@ -768,6 +768,16 @@ export function createLocalApi(opts = {}) {
         if (!u || u.role !== 'user') throw new ApiError('invalid', 'Bara kundkonton kan vara partner.');
         u.partner = !!partner; await audit('customer.partner', 'profiles', id, { partner: !!partner }); save();
       },
+      async setName(id, name) {
+        needAdmin(); const u = db.users.find((x) => x.id === id); if (!u) throw new ApiError('notfound', 'Användaren finns inte.');
+        const nm = cleanText(name, { max: 60 }); if (!nm) throw new ApiError('invalid', 'Skriv ett namn.');
+        const staff = (x) => ['mechanic', 'admin'].includes(x.role); const key = (s) => String(s || '').normalize('NFKC').toLowerCase();
+        if (u.role !== 'admin' && ['admin', 'administratör', 'administrator', 'system'].includes(key(nm))) throw new ApiError('invalid', 'Det namnet går inte att använda.');
+        if (staff(u) && db.users.some((x) => x.id !== id && staff(x) && key(x.display_name) === key(nm))) throw new ApiError('invalid', 'Det namnet används redan av en kollega.');
+        if (u.display_name !== nm) { const from = u.display_name; u.display_name = nm; await audit('update', 'profiles', id, { changes: { display_name: { from, to: nm } } }); save(); }
+        if (me.id === id) { me = pub(u); emit(); }
+        return nm;
+      },
       async reset(id) { needAdmin(); await audit('client.admin.password_reset', 'client', null, { user: id }); return true; },
     },
 

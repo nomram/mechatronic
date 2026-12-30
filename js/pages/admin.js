@@ -29,7 +29,7 @@ async function usersTab(ctx) {
       <div class="row"><div class="grow muted">Roller: <b>Kund</b> ser bara om maskiner är lediga, kan begära offert eller boka och följa sina bokningar (en <b>partner</b> är en kund med fler assistentfrågor och, senare, egna priser), <b>Mekaniker</b> ser och arbetar med hela maskinparken, <b>Administratör</b> kan dessutom hantera maskiner, användare och inställningar och läsa granskningsloggen. Ingen kan ändra granskningsloggen.</div>
         <button class="btn primary" data-act="invite">${icon('add', 18)} Bjud in</button></div>
       <div class="card scroll-x"><table class="t t-cards"><thead><tr><th>Namn</th><th>E-post</th><th>Roll</th><th>Status</th><th></th></tr></thead><tbody>
-        ${users.map((u) => html`<tr><td data-l="Namn">${u.display_name || '-'}${u.id === ctx.user.id ? html` <span class="badge">du</span>` : ''}</td><td data-l="E-post">${u.email}</td>
+        ${users.map((u) => html`<tr><td data-l="Namn">${u.display_name || ''}${u.id === ctx.user.id ? html` <span class="badge">du</span>` : ''} <button class="btn text sm" data-act="rename" data-id="${u.id}" aria-label="${u.display_name ? `Ändra namnet ${u.display_name}` : `Lägg till namn för ${u.email}`}">${u.display_name ? 'Ändra' : 'Lägg till namn'}</button></td><td data-l="E-post">${u.email}</td>
           <td data-l="Roll"><select data-act-change="role" data-id="${u.id}" ${u.id === ctx.user.id ? 'disabled' : ''}>${Object.entries(ROLE).map(([k, l]) => html`<option value="${k}" ${u.role === k ? 'selected' : ''}>${l}</option>`)}</select></td>
           <td data-l="Status">${u.active ? html`<span class="badge ok">Aktiv</span>` : html`<span class="badge danger">Inaktiv</span>`}${u.role === 'user' ? html` <label class="check" style="display:inline-flex"><input type="checkbox" data-act-change="partner" data-id="${u.id}" ${u.partner ? 'checked' : ''}> Partner</label>` : ''}</td>
           <td class="t-actions" style="text-align:right;white-space:nowrap"><button class="btn text" data-act="reset" data-id="${u.id}">Skicka lösenordslänk</button>
@@ -48,6 +48,18 @@ async function usersTab(ctx) {
                 <label class="check"><input type="checkbox" name="partner"> Partner (bara för kunder)</label>
                 <div class="actions"><button type="button" class="btn text" data-act="close">Avbryt</button><button class="btn primary" type="submit">Skicka inbjudan</button></div></form>`,
             onSubmit: async (form, c) => { await api.users.invite(formField(form)); toast('Inbjudan skickad'); c.close(); ctx.refresh(); },
+          });
+        },
+        rename: async (el) => {
+          const u = users.find((x) => x.id === el.dataset.id);
+          await openDialog({
+            body: html`<h2>${u.display_name ? 'Ändra namn' : 'Lägg till namn'}</h2><p class="muted">${u.email}. Namnet syns för kollegor på signaturer, bokningar och meddelanden, även på det som redan är gjort. Ändringen sparas i granskningsloggen.</p>
+              <form class="stack" style="gap:14px"><label class="field"><span>Namn</span><input type="text" name="display_name" maxlength="60" value="${u.display_name || ''}" autocomplete="off" required autofocus></label>
+                <div class="actions"><button type="button" class="btn text" data-act="close">Avbryt</button><button class="btn primary" type="submit">Spara</button></div></form>`,
+            onSubmit: async (form, c) => {
+              try { await api.users.setName(u.id, form.elements.display_name.value); toast('Namnet är sparat'); c.close(); ctx.refresh(); }
+              catch (err) { toast(err.message, { error: true }); }
+            },
           });
         },
         reset: (el) => act(() => api.users.reset(el.dataset.id), 'Länk för nytt lösenord skickad'),

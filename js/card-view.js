@@ -132,6 +132,13 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
     </div>`);
     box.querySelectorAll('.mk-under').forEach(peek);
   }
+  // one pile drawn again and nothing else, so a card on its way in another pile is left alone
+  const redraw = (m) => {
+    const old = box.querySelector(`[data-stack="${m.id}"]`); if (!old) return null;
+    const t = document.createElement('div'); t.innerHTML = asHtml(stack(m)); const st = t.firstElementChild;
+    old.replaceWith(st); st.querySelectorAll('.mk-under').forEach(peek);
+    return st;
+  };
 
   // ---- planning changes -----------------------------------------------------------------------------------------------------------
   const plan = (gearId, hostId) => { draft = stage(machines, draft, gearId, hostId); if (hostId) putFront(by(hostId), hostId); draw(); };
@@ -208,22 +215,48 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
   }
 
   // ---- pulling a card out of the pile ----------------------------------------------------------------------------------------------
-  const play = async (el, frames, opts) => {
-    const a = el.animate(frames, { fill: 'both', easing: 'ease-in-out', ...opts });
-    await Promise.race([a.finished.catch(() => {}), new Promise((r) => setTimeout(r, opts.duration + 150))]);
-    return a;
-  };
   const inert = (el) => { el.querySelectorAll('.mk-x').forEach((x) => x.remove()); [el, ...el.querySelectorAll('*')].forEach((x) => ['data-act', 'data-drag', 'data-card', 'data-unit', 'href'].forEach((a) => x.removeAttribute(a))); el.classList.add('mk-flyer'); el.setAttribute('aria-hidden', 'true'); el.setAttribute('inert', ''); return el; };
   // the swap, in milliseconds: out until clear of the pile, the whole flight, how long the pile takes to close, and how much of that
   // happens while the flying card is still landing
   const CLEAR = 330; const FLIGHT = 760; const SLIP = 320; const OVERLAP = 150;
+  //
+  // Nobody has to wait for a card to land. Every pile has its own swap; a press in a pile that is moving starts the next one as soon as the
+  // card on its way has changed place in the pile, and the rest of its landing is hurried so that it is home before the next card is
+  // laid on top. (A card still slipping back must arrive first: it is the one that is asked for.) Of several presses the last one counts.
+  const runs = new Map(); const asked = new Map();
+  const HURRY = 4; const LANDING = 2;
+  function newRun(id, was) {
+    const run = { id, was, rate: 1, moves: new Set() };
+    run.pace = (rate) => { run.rate = rate; run.moves.forEach((a) => { a.playbackRate = rate; }); };
+    run.track = (a) => { a.playbackRate = run.rate; run.moves.add(a); a.finished.catch(() => {}).then(() => run.moves.delete(a)); return a; };
+    run.play = async (el, frames, opts) => {
+      const a = run.track(el.animate(frames, { fill: 'both', easing: 'ease-in-out', ...opts }));
+      await Promise.race([a.finished.catch(() => {}), new Promise((r) => setTimeout(r, opts.duration + 150))]);
+      return a;
+    };
+    run.swapped = new Promise((r) => { run.hasSwapped = r; }); run.done = new Promise((r) => { run.isDone = r; });
+    return run;
+  }
+  const moving = (el) => { const st = el.closest('.mk-stack'); return !!st && runs.has(st.dataset.stack); };
   async function bring(el) {
     if (busy) return;
-    const old = el.closest('.mk-stack'); const m = by(old.dataset.stack); const id = el.dataset.unit; const was = frontOf(m);
-    const swap = () => { putFront(m, id); draw(); return box.querySelector(`[data-stack="${m.id}"]`); };
+    const m = by(el.closest('.mk-stack').dataset.stack); const id = el.dataset.unit;
+    const prev = runs.get(m.id);
+    if (prev) {
+      if (prev.id === id) { asked.delete(m.id); return; }                    // it is already on its way
+      const mine = {}; asked.set(m.id, mine);
+      const back = prev.was === id;
+      prev.landing = back ? HURRY : LANDING; prev.pace(prev.over ? prev.landing : HURRY);
+      await (back ? prev.done : prev.swapped);
+      if (asked.get(m.id) !== mine) return;
+      asked.delete(m.id);
+    }
+    const old = box.querySelector(`[data-stack="${m.id}"]`); const was = frontOf(m);
+    if (!old || was === id) return;
+    const swap = () => { putFront(m, id); return redraw(m); };
     const under = old.querySelector(`.mk-under[data-unit="${id}"]`);
     if (!under || still() || !under.animate) return void swap();
-    busy = true; quiet = true;
+    const run = newRun(id, was); const { play } = run; runs.set(m.id, run); quiet = true;
     let st = old;
     try {
       // 1. a full copy of the card stands in for it, still behind the others, and is pulled out to the left - the side it peeks out on
@@ -245,21 +278,23 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
       const rest = getComputedStyle(old.querySelector('.mk-card:not(.mk-flyer)')).boxShadow;
       const peak = `translate(-70px, -30px) rotate(1deg) scale(${(size + 1) / 2})`;
       fly.style.transformOrigin = '50% 0';
-      const flight = fly.animate([
+      const flight = run.track(fly.animate([
         { transform: t0, boxShadow: at.boxShadow, easing: 'cubic-bezier(.4, 0, .7, .9)' },
         { transform: out, boxShadow: getComputedStyle(fly).boxShadow, offset: CLEAR / FLIGHT, easing: 'cubic-bezier(.3, .1, .7, .8)' },
         { transform: peak, offset: 0.72, easing: 'cubic-bezier(.3, .2, .4, 1)' },
         { transform: 'none', boxShadow: rest },
-      ], { duration: FLIGHT, fill: 'both' });
+      ], { duration: FLIGHT, fill: 'both' }));
       const until = (ms) => play(fly, [{ opacity: 1 }, { opacity: 1 }], { duration: ms });      // a moment in the flight, on the animation's own clock
       await until(CLEAR);
+      if (prev) await prev.done;
+      if (!old.isConnected) throw new Error('the page was drawn again');
       worn.remove();
       // clear of the pile: now it goes on top. Until it has all but landed, the card that was in front stays where it is with its
       // picture and words, and the rest of the pile does not move either
       const front0 = old.querySelector('.mk-card:not(.mk-flyer)');
       const were = new Map([...old.querySelectorAll('.mk-under')].map((u) => [u.dataset.unit, getComputedStyle(u).transform]));
       const before = inert(front0); before.style.boxShadow = rest; before.style.zIndex = 5;
-      st = swap(); st.classList.add('moving');
+      st = swap(); st.classList.add('moving'); run.over = true; if (run.landing) run.pace(run.landing);
       const next = st.querySelector('.mk-holder'); const real = next.querySelector('.mk-card'); const slot = next.querySelector(`.mk-under[data-unit="${was}"]`);
       // held where they were by an animation alone. Their own style must never change: Firefox then runs the CSS transition when the move
       // is over, which showed as the card jumping back and sliding into place a second time
@@ -267,9 +302,9 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
         const from = were.get(u.dataset.unit); const to = getComputedStyle(u).transform;
         return [u, from, to, u.animate([{ transform: from }, { transform: from }], { duration: 1, fill: 'both' })];
       });
-      real.style.visibility = 'hidden'; next.querySelectorAll('img').forEach((i) => { i.loading = 'eager'; }); fly.style.zIndex = 20;
-      if (slot) { slot.style.visibility = 'hidden'; next.appendChild(before); }
-      next.appendChild(fly);
+      real.style.opacity = 0; next.querySelectorAll('img').forEach((i) => { i.loading = 'eager'; }); fly.style.zIndex = 20;
+      if (slot) { slot.style.opacity = 0; next.appendChild(before); }
+      next.appendChild(fly); run.hasSwapped();
       await until(Math.max(0, FLIGHT - OVERLAP - (Number(flight.currentTime) || 0)));      // counted on the flight: redrawing the pile does not delay it
       // 3. the old one starts slipping back behind while the new one is touching down, so one movement runs into the next
       const slip = { duration: SLIP, easing: 'cubic-bezier(.35, .1, .3, 1)' };
@@ -278,22 +313,25 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
         const to = getComputedStyle(slot); before.style.zIndex = to.zIndex; before.style.transformOrigin = 'top center';
         before.appendChild(headingOf(slot));
         // it wears the tab's heading from here, at once: the new card covers it, so it rises already looking like the tab. Fading one name into the other showed both, as a blink
-        settle.push(play(before, [{ transform: 'none', boxShadow: rest }, { transform: to.transform, boxShadow: to.boxShadow }], slip).then(() => { before.remove(); slot.style.visibility = ''; }));
+        settle.push(play(before, [{ transform: 'none', boxShadow: rest }, { transform: to.transform, boxShadow: to.boxShadow }], slip).then(() => { before.remove(); slot.style.opacity = ''; }));
       }
       await Promise.race([flight.finished.catch(() => {}), until(OVERLAP + 150)]);
       // landed: the real card takes over, with a faint light passing over it
-      real.style.visibility = ''; fly.remove();
-      const shine = document.createElement('i'); shine.className = 'mk-shine'; real.appendChild(shine);
-      await Promise.all([...settle, play(shine, [{ transform: 'translateX(-160%) skewX(-18deg)' }, { transform: 'translateX(360%) skewX(-18deg)' }], { duration: 650, easing: 'ease-out' })]);
-      shine.remove();
-    } catch { putFront(m, id); draw(); }
-    st.classList.remove('moving'); busy = false;
+      real.style.opacity = ''; fly.remove();
+      if (runs.get(m.id) === run) {                                             // nobody waits for the light
+        const shine = document.createElement('i'); shine.className = 'mk-shine'; real.appendChild(shine);
+        play(shine, [{ transform: 'translateX(-160%) skewX(-18deg)' }, { transform: 'translateX(360%) skewX(-18deg)' }], { duration: 650, easing: 'ease-out' }).then(() => shine.remove());
+      }
+      await Promise.all(settle);
+    } catch { if (runs.get(m.id) === run) st = swap() || st; }
+    if (runs.get(m.id) === run) { runs.delete(m.id); st.classList.remove('moving'); }
+    run.hasSwapped(); run.isDone();
   }
 
   // ---- pointing: the card that belongs to a mark slides out to the side like an index tab --------------------------------------------
   const unlight = () => box.querySelectorAll('.lit, .near').forEach((x) => x.classList.remove('lit', 'near'));
   function light(el, held) {
-    const st = el.closest('.mk-stack'); if (!st || busy) return;
+    const st = el.closest('.mk-stack'); if (!st || busy || moving(el)) return;
     unlight();
     st.querySelectorAll(`.mk-under[data-unit="${el.dataset.unit}"]`).forEach((x) => x.classList.add('lit'));
     st.querySelectorAll(`.mk-badge[data-unit="${el.dataset.unit}"]`).forEach((x) => { x.parentElement.classList.add('lit'); if (held) x.parentElement.classList.add('near'); });
@@ -351,7 +389,7 @@ export function mountCards(box, { ctx, machines, models, narrowed }) {
     if (t.dataset.drop === 'tray') disconnect(d.id); else connect(d.id, t.dataset.stack);
   }
   box.addEventListener('pointerdown', (e) => {
-    const el = e.target.closest('[data-drag]'); if (!el || !el.dataset.drag || busy || e.button > 0 || e.target.closest('.mk-x, a')) return;
+    const el = e.target.closest('[data-drag]'); if (!el || !el.dataset.drag || busy || moving(el) || e.button > 0 || e.target.closest('.mk-x, a')) return;
     end();
     drag = { id: el.dataset.drag, el, pointer: e.pointerId, touch: e.pointerType !== 'mouse', x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, ghost: null, moved: false };
     if (drag.touch) drag.timer = setTimeout(lift, 350);

@@ -12,3 +12,8 @@ test('card size: the buttons have names, also where a choice under a card is onl
   const page = read('js/pages/dashboard.js'); assert.match(page, /data-act="cardsize"[^>]*aria-pressed=[^>]*aria-label=/);
   assert.match(read('js/card-view.js'), /title="\$\{title\}" aria-label="\$\{title\}"/);
 });
+
+test('a card can be chosen while another is still landing: every pile has its own swap, and a swap draws only its own pile', () => {
+  const s = read('js/card-view.js'); const bring = s.slice(s.indexOf('async function bring('), s.indexOf('// ---- pointing'));
+  assert.doesNotMatch(bring, /busy = true|[^e]draw\(\)/); assert.match(bring, /prev\.swapped/); assert.match(bring, /runs\.delete\(m\.id\)/);
+});

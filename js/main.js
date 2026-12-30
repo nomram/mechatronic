@@ -461,6 +461,7 @@ async function boot() {
     const left = !!whose && whose !== (u ? u.id : '');
     whose = u ? u.id : '';
     if (left) { sayAfterRestart('Utloggad'); startOver(); }
+    const menu = document.querySelector('[data-act="usermenu"]'); if (menu && u) menu.title = u.display_name || u.email;      // a new name shows at once
   });
   const geo = await api.checkCountry();
   if (!geo.allowed) {

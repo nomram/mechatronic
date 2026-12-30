@@ -448,6 +448,12 @@ export function createSupabaseApi(cfg) {
       async setMyPhone(phone, optin) { unwrap(await sb.rpc('set_my_phone', { p_phone: phone || '', p_optin: !!optin })); },
       async setRole(id, role, active = true) { await invoke('admin-users', { action: 'set_role', user_id: id, role, active }); },
       async setPartner(id, partner) { unwrap(await sb.rpc('admin_set_partner', { p_user: id, p_partner: !!partner })); },
+      async setName(id, name) {
+        const saved = unwrap(await sb.rpc('admin_set_name', { p_user: id, p_name: cleanText(name, { max: 60 }) }));
+        namesAt = 0;                                                  // signatures show the new name at once, not in a minute
+        if (me && me.id === id) { me = { ...me, display_name: saved }; emit(); }
+        return saved;
+      },
       async reset(id) { await invoke('admin-users', { action: 'reset', user_id: id }); return true; },
     },
 
